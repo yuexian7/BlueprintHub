@@ -172,18 +172,60 @@ stream 6 = 异常记录（`code` 在 +8、`ExceptionAddress` 在 +24、参数从
 ## 本地怎么测（没有游戏也要测）
 | 闸门 | 命令 | 钉住什么 |
 |---|---|---|
-| 读侧算术 | `dotnet run --project tests/t3 -c Release` | 解析 / 排序 / 分页 / 量化 / 桥层键名，282 条断言；同一份 `Bpc/*.cs` 两边编，不写桩 |
+| 读侧算术 | `dotnet run --project tests/t3 -c Release` | 解析 / 排序 / 分页 / 量化 / 桥层键名 / 地形晕渲，294 条断言；同一份 `Bpc/*.cs` 两边编，不写桩 |
 | 端到端投递 | `dotnet run --project tests/t3 -c Release -- --draft <目录>` → `node scripts/ingest-draft.mjs <该目录>` | 用**真的**编码链造一张草稿，再走 ingest + 工坊 builder：格式一改这条就会红 |
-| 文案 | `node tools/check-copy.mjs` | **12 份**面板词条表键集一致（125 条 × 12 语言）、没有裸 slug 上界面、没有硬编码句子、占位符白名单、CAT_/DESC_/SORT_/SECTION_ 与 id 表互相对得上、三处版本号一致 |
+| 文案 | `node tools/check-copy.mjs` | **12 份**面板词条表键集一致（129 条 × 12 语言）、没有裸 slug 上界面、没有硬编码句子、占位符白名单、CAT_/DESC_/SORT_/SECTION_ 与 id 表互相对得上、三处版本号一致 |
 | CSS | `node tools/check-css.mjs` | Cohtml 吃不下的一切写法（shorthand 里的 `var()`、逗号兜底、data URI、未支持属性、token 白名单） |
-| 交互后状态 | `node tools/dev-preview.mjs &` 然后 `node tools/verify-ui.mjs` | 45 条 DOM 断言：下拉互斥、点外面收起、u 面积与两位小数、上传四态、4×5 网格与首页/末页直跳、详情页三态、个人页、**切语言时玩家数据必须原样不动** |
+| 交互后状态 | `node tools/dev-preview.mjs &` 然后 `node tools/verify-ui.mjs` | 52 条 DOM 断言：下拉互斥、点外面收起、u 面积与两位小数、上传四态、4×5 网格与首页/末页直跳、详情页三态、个人页、**切语言时玩家数据必须原样不动** |
 | 实拍 | `node tools/shot.mjs` | 同一批状态出图（`?act=` 驱动页面自己点），给人眼复核布局 |
 | 有目录可读 | `node tools/seed-dev-catalog.mjs --yes-dev-data` | 假蓝图喂进**真的**工坊 builder 再复制成 dev-catalog，杜绝「开发机能跑、线上不能跑」。**注意**：dev-catalog 在玩家机器上不存在，所以它只会出现在开发者的面板上（顶栏挂「测试数据」标签）—— 报 bug 前先确认这个标签有没有亮 |
 
 这套全绿只说明**前端、桥层与数据面自洽**。ECS 采集、`InfoSectionBase` 注入、Cohtml 的字体与 rem 基准仍然只能实机验 —— 这三处是本仓库已知的、机器测不到的部分。
 
+## 样式与区面板条目：0.5.5 从实机日志里挖出来的两条根因
+0.5.0 实机后作者报「区面板的上传按钮测试好多次都没有」「面板没什么设计感」。两份日志把根因钉死了：
+
+- **`Logs/BlueprintHub.log`**：section 已注册、登录态与头像都正常 —— 排除 C# 侧。
+- **`Player.log`** 一行 `While executing JS coui://ui-mods/BlueprintHub.mjs:1311:23` —— 正是 JS 往 `<head>`
+  appendChild 那个 `<style>` 的那一行。catch 住了异常，但**样式一份都没进去**：面板在游戏里是裸的，
+  「没设计感」不是审美问题，是 CSS 根本没加载。
+
+两条修法都有外部证据，不是猜的：
+
+1. **样式改走官方通路**：loader 读模块导出的 `hasCSS`，为真时把模块 URL 的 `.mjs` 换成 `.css` 去 XHR，
+   200 才挂 `<link>`、才继续跑各家 registrar（官方研究语料 `ui-build-and-devloop.md` finding 8a/8b，
+   FindIt / HallOfFame 等上架模组同款）。`.css` 由 `tools/emit-css.mjs` 从 `styles.ts` 的 `PANEL_CSS` 落盘
+   （单一来源不变，check-css / 预览台 / verify-ui 都还读 styles.ts），csproj 里**.css 缺失是 Error 不是
+   Warning** —— finding 8b 钉死：`hasCSS=true` 而 .css 404 时 loadCss 的回调永不触发，loader 计数器永远
+   差一，**所有模组的 registrar 都不跑**。JS 注入那条路（`ensureStyles`）已删。
+2. **区面板条目改成原地写活 map**：`extend` 的实现只是 `override(path, name, cb(current))`，而「导出被读过
+   一次就是值，不是订阅」—— 游戏面板模块在初始化时拿走了 map 的**引用**，我们 0.5.0 的回调返回的是
+   **副本**，键写进了没人看的对象：extend 成功、无报错、section 不出现。语料里七个上架模组
+   （Anarchy / Recolor / Platter / InfoLoom / Time2Work …）的回调都是原地改再 return 同一个对象；
+   TransitTimetables 更进一步直接 `getModule` 拿活 map 写键。现在三条腿：`registry.get` 拿活 map 原地写 →
+   `cs2/modding` 的 `getModule` 兜底 → `extend`（回调同样原地改），最后**读回 map 验证**再报 `hookok`，
+   回执进 `BlueprintHub.log`，下次实机一眼能看出挂没挂上。
+
+## 地形预览与套用（0.5.5 需求 5 的结论）
+**套用能不能打通**：道路 / 建筑 / 摆件的放置预览是各自工具自带的 gizmo，套用走游戏的放置入口即可；
+地形不一样 —— `Game.Tools.TerrainToolSystem` 的预览是**跟着鼠标走的笔刷圈**（`TerraformingBrushValues` /
+`TerrainToolTooltipSystem`），没有任何入口接受一张外部高程图「先看看」。所以：
+
+- **预览自己带**：蓝图的地形节本来就存了一张 cm 精度的高差网格（`meta: nx/ny/stepCm/origin` +
+  `h: i16 高差`，见 `BpcCodec.EncodeTerrain`）。`Bpc/TerrainKit.cs` 把它解出来、降采样成 24×24、
+  按西北光做 Lambert 着色，详情页 2/3 的图区里画成晕渲图 —— 玩家先看清这块地是堆山还是挖湖。
+  纯函数，t3 钉死「同输入两次逐字节相同」「全平给中灰不给全黑」「坏节 false 不抛」。
+- **上限与实话**：地形节超过 512 KB 不下载，界面写「{kb} KB，超过预览上限，略过」；读不到就写「略过」。
+  不偷偷拖慢打开详情页，也不拿一张空图冒充预览。
+- **套用时的地形**（M4）：写进游戏自己的高程修改入口、**单一可撤销事务**，套坏了一次 Ctrl+Z 回到原样；
+  动手前先把当前地面采样出来与蓝图高程做差，差值超过阈值就在套用确认里报出来 —— 预览解决「看」，
+  这一步解决「落下去之前再确认一次」。
+
 ## 当前状态
-**0.5.0**（详情 / 个人页 + 一轮性能与卸载体检）：按作者点名的九条改完并本地测过 ——
+**0.5.5**（实机反馈五条）：区面板按钮真的挂上、样式走官方 .css 通路、默认头像、上传视图与地形晕渲预览；0.5.0 的九条不变 ——
+①~⑨ 见下（0.5.0 记录）。
+
+**0.5.0**
 ① 搜索结果不再被拉到底：网格拆成「可滚动外层 + 按内容长高的内层」（0.4.0 那层既撑满又裁切，两个职责叠在一起就是那个样子）；
 ② 入口图案改成「蓝图 + HUB」（仍然是一个随包的 `.svg` 文件，只用 `M/H/V/L` + `rect`/`circle`）；
 ③ 区块数保留两位小数（整块仍然写整数）；

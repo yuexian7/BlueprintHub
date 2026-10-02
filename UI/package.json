@@ -4,8 +4,8 @@
   "private": true,
   "engines": { "node": ">=18" },
   "scripts": {
-    "build": "webpack",
-    "dev": "webpack --watch"
+    "build": "webpack && node ../tools/emit-css.mjs",
+    "dev": "webpack --watch && node ../tools/emit-css.mjs"
   },
   "dependencies": {
     "react": "^18.2.0",

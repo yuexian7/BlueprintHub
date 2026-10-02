@@ -65,6 +65,19 @@ namespace BlueprintHub.Workshop
             public readonly List<AssetRow> Assets = new List<AssetRow>();
             public long TotalBytes;
             public int Missing;
+
+            // ---- 地形晕渲预览（0.5.5 需求 5）----
+            // 游戏没有可编程的地形预览钩子（TerrainToolSystem 的预览是跟鼠标的笔刷圈），
+            // 所以预览自己带：把蓝图地形节的 cm 高差网格解出来画晕渲。字段全为空 = 这张蓝图没动地形。
+            public string TerrainB64 = string.Empty;      // 24×24 灰度格，base64
+            public int TerrainCells;
+            public int TerrainMinCm;
+            public int TerrainMaxCm;
+            public double TerrainStepM;
+            public int TerrainNx;
+            public int TerrainNy;
+            public string TerrainNote = string.Empty;     // "" | "big" | "missing"
+            public long TerrainKb;
         }
 
         public sealed class AssetRow
@@ -125,6 +138,8 @@ namespace BlueprintHub.Workshop
 
                 Doc d = Parse(root);
                 if (gen != Volatile.Read(ref s_Gen)) return;
+                await LoadTerrainPreview(d, gen, token).ConfigureAwait(false);
+                if (gen != Volatile.Read(ref s_Gen)) return;
                 s_Doc = d;                 // 先填完整再发布引用
                 Loading = false;
                 Error = string.Empty;
@@ -135,6 +150,63 @@ namespace BlueprintHub.Workshop
             {
                 BlueprintHubMod.log.Warn("detail " + bpId + ": " + ex.GetType().Name);
                 Fail(gen, ex.GetType().Name);
+            }
+        }
+
+        /// <summary>
+        /// 地形晕渲预览（0.5.5 需求 5）。只在地形节存在且不超过上限时下载；
+        /// 任何一步失败都降级成「预览略过」的一句实话，绝不让整页详情跟着失败。
+        /// 下载走 GetSectionAsync：哈希复核 + 本机 blob 缓存，第二次打开零网络请求。
+        /// </summary>
+        private static async System.Threading.Tasks.Task LoadTerrainPreview(Doc d, int gen, CancellationToken token)
+        {
+            int ti = Array.IndexOf(BpcCodec.kSectionNames, "terrain");
+            if (ti < 0) return;
+            long bytes = d.SectionBytes[ti];
+            string sha = d.SectionSha16[ti];
+            if (bytes <= 0L || string.IsNullOrEmpty(sha)) return;          // 这张蓝图没动地形
+            if (bytes > Bpc.TerrainKit.MaxPreviewBytes)
+            {
+                d.TerrainNote = "big";
+                d.TerrainKb = bytes / 1024L;
+                return;
+            }
+            try
+            {
+                string path = await WorkshopClient.GetSectionAsync(sha, bytes, token).ConfigureAwait(false);
+                if (gen != Volatile.Read(ref s_Gen)) return;
+                if (string.IsNullOrEmpty(path)) { d.TerrainNote = "missing"; return; }
+                byte[] blob;
+                using (var fs = new System.IO.FileStream(path, System.IO.FileMode.Open, System.IO.FileAccess.Read))
+                {
+                    if (fs.Length > Bpc.TerrainKit.MaxPreviewBytes) { d.TerrainNote = "big"; d.TerrainKb = fs.Length / 1024L; return; }
+                    blob = new byte[fs.Length];
+                    int read = 0;
+                    while (read < blob.Length)
+                    {
+                        int n = fs.Read(blob, read, blob.Length - read);
+                        if (n <= 0) break;
+                        read += n;
+                    }
+                }
+                Bpc.TerrainKit.Grid g;
+                if (!Bpc.TerrainKit.TryParseGrid(blob, out g)) { d.TerrainNote = "missing"; return; }
+                int minCm, maxCm;
+                string b64 = Bpc.TerrainKit.HillshadeBase64(g, Bpc.TerrainKit.PreviewCells, out minCm, out maxCm);
+                if (string.IsNullOrEmpty(b64)) { d.TerrainNote = "missing"; return; }
+                d.TerrainB64 = b64;
+                d.TerrainCells = Bpc.TerrainKit.PreviewCells;
+                d.TerrainMinCm = minCm;
+                d.TerrainMaxCm = maxCm;
+                d.TerrainStepM = g.StepCm / 100d;
+                d.TerrainNx = g.Nx;
+                d.TerrainNy = g.Ny;
+            }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception ex)
+            {
+                BlueprintHubMod.log.Warn("地形预览降级：" + ex.GetType().Name);
+                d.TerrainNote = "missing";
             }
         }
 

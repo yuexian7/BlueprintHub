@@ -69,6 +69,17 @@ function modVersion() {
 }
 const MODVER = modVersion();
 
+/**
+ * 面板样式：0.5.5 起游戏里走官方 hasCSS + <link>，模组 bundle 不再往 <head> 注 <style>。
+ * 预览台是浏览器，直接读 styles.ts 里那份 PANEL_CSS 塞进页面 —— 与 emit-css.mjs 同一条来源，
+ * 保证「拍到的版面」和「游戏里加载的 .css」是同一份字节。
+ */
+const PANEL_CSS = (() => {
+  const src = readIf(path.join(ROOT, "UI/src/styles.ts")) || "";
+  const m = src.match(/PANEL_CSS = `([\s\S]*?)`;/);
+  return m ? m[1] : "";
+})();
+
 // ---------------- 词典：从 Locale.cs 现读，杜绝两份文案漂移 ----------------
 // 12 个官方语言 → Locale.cs 里那 12 份表的方法名（需求 5）。预览台按同一份路由取词，
 // 这样 ?lang=de-DE 拍出来的就是模组真会给德国玩家看的东西，而不是又一份手抄。
@@ -300,7 +311,47 @@ async function buildState() {
     view: session.view,
     detail: session.view === "detail" ? detailPayload(src) : undefined,
     profile: session.view === "profile" ? profilePayload(src) : undefined,
+    uploadview: session.view === "upload" ? uploadViewPayload() : undefined,
   };
+}
+
+/** 上传视图（0.5.5 需求 4）：区界轮廓是 0..1000 的 "x,y;x,y"，这里给一条确定的假区界。 */
+function uploadViewPayload() {
+  const ring = [];
+  const poly = [[60, 120], [420, 90], [700, 210], [880, 420], [760, 780], [430, 900], [150, 760], [40, 420]];
+  for (const [x, y] of poly) ring.push(x + "," + y);
+  return {
+    districtName: session.district.name,
+    ring: ring.join(";"),
+    areaU: session.district.areaU,
+    tiles: (Math.round((session.district.areaU / 6070.44) * 100) / 100).toFixed(2),
+    phase: session.upload.phase, detail: session.upload.detail,
+    draftPath: session.upload.path, bpId: session.upload.bpId,
+    missing: String(session.upload.missing || 0), bytes: String(session.upload.bytes || 0),
+    loggedIn: session.loggedIn ? "1" : "0",
+  };
+}
+
+/** 24×24 晕渲格的确定假数据：一个偏心的丘 + 一条谷，base64 与 C# 的 TerrainKit 同口径（每格一字节）。 */
+function terrainPayload() {
+  const n = 24;
+  const bytes = Buffer.alloc(n * n);
+  for (let y = 0; y < n; y++) {
+    for (let x = 0; x < n; x++) {
+      const dx = (x - 9) / 6, dy = (y - 10) / 6;
+      const hill = 6 * Math.exp(-(dx * dx + dy * dy));
+      const vx = (x - 17) / 4, vy = (y - 16) / 9;
+      const valley = -3 * Math.exp(-(vx * vx + vy * vy));
+      const l = 0.6, lz = 0.53;
+      const gx = -(hill * dx / 6) + (valley * vx / 4);
+      const gy = -(hill * dy / 6) + (valley * vy / 9);
+      const dot = (l * -gx + l * -gy + lz) / Math.sqrt(gx * gx + gy * gy + 1);
+      let v = 0.5 + 0.9 * (dot - lz);
+      v = Math.max(0, Math.min(1, v));
+      bytes[y * n + x] = Math.round(v * 255);
+    }
+  }
+  return { b64: bytes.toString("base64"), cells: n, minCm: -310, maxCm: 620, stepM: 2, nx: 96, ny: 96, note: "", kb: 0 };
 }
 
 /** 详情页的 meta.json：预览台按 bpId 现算一份确定值（真实现是 DetailService 拉仓库里的那个文件）。 */
@@ -335,6 +386,7 @@ function detailPayload(src) {
   return {
     open: true, loading: false, error: "",
     item: cardOf(it, src),
+    terrain: terrainPayload(),
     gameBuild: "1.3.0f1", generator: MODVER,
     createdAt: String(it.createdAt || "").slice(0, 10),
     districtName: "滨江新区 " + (1 + seed(9)),
@@ -387,6 +439,8 @@ async function onCmd(raw) {
   // 需求 4：已登录时点右上角那颗 = 进**模组自己的**个人页（真实现不再打平台账号页）
   else if (kind === "profile") { session.view = "profile"; session.profile.open = true; }
   else if (kind === "back") { session.view = "list"; session.detail = { open: false, loading: false, error: "", bpId: "" }; }
+  // 0.5.5 需求 4：市辖区面板那颗按钮把人带进上传视图（真实现里 C# 还会先验有没有选中区）
+  else if (kind === "upform") { session.view = "upload"; }
   // 需求 4：顶栏那颗按钮 = 个人资料。预览台不能真登录（也不该真登录），点一下就把登录态翻面 ——
   // 目的是「未登录显示登录 / 已登录显示头像」两态都能拍到，不是冒充平台流程。
   else if (kind === "account") { session.loggedIn = true; session.avatar = session.avatar || "/files/avatar.svg"; }
@@ -533,6 +587,7 @@ const PAGE = (state, locale, native, neighbors, dpanel, acts) => {
   // 尤其 >*{margin:0 6rem 6rem 0} 这条，它就是「左上角这一排本来自动排、模组不该自己算 left」的证据本体。
   return `<!doctype html><html><head><meta charset="utf-8"><title>BlueprintHub 预览台</title>
 <style>
+${PANEL_CSS}
 html{font-size:1px}body{margin:0;height:100vh;overflow:hidden;
   background:url('/files/preview-bg.svg') center/cover no-repeat,#0b1118;
   font:14px "Microsoft YaHei","Noto Sans CJK SC",sans-serif;color:#dfe8f0}
@@ -654,6 +709,16 @@ const SECTIONS_PATH = "game-ui/game/components/selected-info-panel/selected-info
 let sectionMap = {};
 const registry = {
   append(slot, comp) { comps[slot] = comp; if (roots[slot]) roots[slot].render(React.createElement(comp)); },
+  // 0.5.5：前端先拿活 map 原地写键（游戏面板在模块初始化时就拿走了这张 map 的引用，返回副本等于没写）。
+  // 预览台把同一份 sectionMap 交出去，才能拍到「挂上了」这条路径。
+  // ?nohook=1 模拟「游戏改了内部模块路径，我们整条挂不上」：get 与 extend 一起不给，
+  // 前端才会报 hookok|0、主面板才出兜底入口 —— 与真机同形。
+  ${session.hook ? `registry: {
+    get(p) {
+      if (p !== SECTIONS_PATH) return null;
+      return { selectedInfoSectionComponents: sectionMap };
+    },
+  },` : ""}
   ${session.hook ? `extend(p, name, fn) {
     if (p !== SECTIONS_PATH || name !== "selectedInfoSectionComponents") throw new Error("预览台只 extend selectedInfoSectionComponents");
     sectionMap = fn(sectionMap) || {};
@@ -691,6 +756,7 @@ function renderDistrict() {
 }
 
 register(registry);
+renderDistrict();          // 活 map 直写不经过 extend 回调，这里补一次渲染
 window.__rerender = () => {
   for (const [slot, comp] of Object.entries(comps)) if (roots[slot]) roots[slot].render(React.createElement(comp));
   renderDistrict();
@@ -748,7 +814,7 @@ const server = http.createServer((req, res) => {
     // 需求 2：市辖区那条钩子（nohook=1 用来拍主面板的兜底入口）
     session.hook = url.searchParams.get("nohook") !== "1";
     // 需求 4/7：三屏各拍一张。?view=detail&did=<id>（不给 did 就用目录第一张）/?view=profile
-    session.view = ["list", "detail", "profile"].includes(g("view", "list")) ? g("view", "list") : "list";
+    session.view = ["list", "detail", "profile", "upload"].includes(g("view", "list")) ? g("view", "list") : "list";
     session.detail = {
       open: session.view === "detail", loading: false,
       error: session.view === "detail" ? g("derr", "") : "",

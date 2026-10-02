@@ -139,7 +139,9 @@ else bad("这些词条没人引用（要么删掉，要么确实是漏接）: " 
 console.log("\n[3] 模板占位符只允许已知的几个");
 // 0.4.0 的面积一律按 u 讲：m2 / wan / km2 / tilem2 那四个占位符随「㎡ 说法」一起退役，
 // 留在白名单里只会让旧写法悄悄过关，所以这里同时是「删过的项目不许回来」的清单。
-const ALLOWED = new Set(["u", "tiles", "tileu", "cellm", "n", "total", "max", "key", "path", "err"]);
+const ALLOWED = new Set(["u", "tiles", "tileu", "cellm", "n", "total", "max", "key", "path", "err",
+  // 0.5.5 需求 5：地形晕渲那句要的三个数（C# 从蓝图自己的地形节解出来）
+  "min", "step", "kb"]);
 const stray = [];
 for (const [name, tbl] of ALL_TABLES) {
   for (const [k, v] of Object.entries(tbl)) {

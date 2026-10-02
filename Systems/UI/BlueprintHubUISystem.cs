@@ -296,10 +296,17 @@ namespace BlueprintHub.Systems.UI
                     case "detail": OpenDetail(svc, arg); break;
                     case "profile": OpenProfile(); break;
                     case "back": GoList(); break;
+                    // 0.5.5 需求 4：市辖区面板里只留一颗按钮 + 一行状态，表单搬进我们自己的面板视图，
+                    // 才有地方放「图 2/3 + 信息 1/3」的版面（游戏的侧栏窄得放不下）。
+                    case "upform": OpenUpload(); break;
 
                     // ---- 0.4.0：右上角那颗是账号按钮；上传在市辖区面板（需求 2/3/4）----
                     // 前端把它那半条钩子挂上没有：两边都成了才算「市辖区面板里有按钮」
                     case "hookok":
+                        // 0.5.5：回执进日志。0.5.0 实机「按钮没有」查了半天的教训就是这里没留证据：
+                        // 前端现在报的是**活 map 里到底有没有我们的键**，不是「extend 没抛」。
+                        if ((arg == "1") != m_JsHookOk)
+                            BlueprintHubMod.log.Info("区面板钩子回执：" + (arg == "1" ? "挂上了" : "没挂上"));
                         m_JsHookOk = arg == "1";
                         // 明确听到 0 才把区面板那颗按钮也关掉：C# 写了 section 而 JS 里没有对应组件，
                         // 游戏的 selectedInfoSectionComponents[type] 取到 undefined 就是一条控制台报错（需求 9）。
@@ -408,6 +415,21 @@ namespace BlueprintHub.Systems.UI
         {
             m_View = "profile";
             ProfileService.Refresh(false);
+            Bump();
+        }
+
+        /// <summary>
+        /// 上传视图（0.5.5 需求 4）：市辖区面板那颗按钮只负责把人带到这里。
+        /// 没有选中市辖区时不给开：表单填了也采集不了，直接一句实话顶回去。
+        /// </summary>
+        private void OpenUpload()
+        {
+            if (UploadService.ReadyDistrict == Unity.Entities.Entity.Null)
+            {
+                Toast("DUPLOAD_NONE", "warn");
+                return;
+            }
+            m_View = "upload";
             Bump();
         }
 
@@ -619,9 +641,10 @@ namespace BlueprintHub.Systems.UI
             for (int i = 0; i < res.Slice.Count; i++) WriteItem(w, res.Slice[i], svc, now);
             w.End();
 
-            // ---- 详情 / 个人页：只在真站着那一屏时才发（需求 8：列表页每帧的 JSON 不该被资产表撑胖）----
+            // ---- 详情 / 个人页 / 上传：只在真站着那一屏时才发（需求 8：列表页每帧的 JSON 不该被资产表撑胖）----
             if (m_View == "detail") WriteDetail(w, svc, now);
             else if (m_View == "profile") WriteProfile(w, svc, now);
+            else if (m_View == "upload") WriteUpload(w);
 
             w.End();
             return w.Finish();
@@ -699,12 +722,69 @@ namespace BlueprintHub.Systems.UI
                 }
                 w.End();
                 w.Num("assetTotal", d.Assets.Count);
+
+                // ---- 地形晕渲预览（0.5.5 需求 5）：游戏没有可编程的地形预览，预览自己带 ----
+                w.BeginObj("terrain");
+                w.Str("b64", d.TerrainB64 ?? string.Empty);
+                w.Num("cells", d.TerrainCells);
+                w.Num("minCm", d.TerrainMinCm);
+                w.Num("maxCm", d.TerrainMaxCm);
+                w.Num("stepM", Round1(d.TerrainStepM));
+                w.Num("nx", d.TerrainNx);
+                w.Num("ny", d.TerrainNy);
+                w.Str("note", d.TerrainNote ?? string.Empty);
+                w.Num("kb", d.TerrainKb);
+                w.End();
             }
             w.End();
         }
 
         /// <summary>资产表发多少行：一张大区的蓝图能有几百个不同资产，全发会让这条 JSON 变成几百 KB。</summary>
         private const int MAX_DETAIL_ASSETS = 200;
+
+        /// <summary>
+        /// 上传视图那一段 JSON（0.5.5 需求 4）。区名 / 面积 / 轮廓都来自 DistrictUploadSection 的缓存，
+        /// 这里只做搬运；相位与草稿路径来自 UploadService，登录态来自 AccountKit。
+        /// 句子一个不写：前端按 slug 取词。
+        /// </summary>
+        private void WriteUpload(JsonWriter w)
+        {
+            w.BeginObj("uploadview");
+            string name = string.Empty, ring = string.Empty, phase = string.Empty, detail = string.Empty;
+            string path = string.Empty, bpId = string.Empty, missing = "0", bytes = "0", loggedIn = "0";
+            long areaU = 0L;
+            try
+            {
+                name = DistrictUploadSection.ReadyName ?? string.Empty;
+                ring = DistrictUploadSection.ReadyRingPts ?? string.Empty;
+                areaU = DistrictUploadSection.ReadyAreaU;
+                phase = UploadService.PhaseName ?? string.Empty;
+                detail = UploadService.Detail ?? string.Empty;
+                path = UploadService.DraftPath ?? string.Empty;
+                bpId = UploadService.BpId ?? string.Empty;
+                missing = UploadService.MissingCount.ToString(CultureInfo.InvariantCulture);
+                bytes = UploadService.TotalBytes.ToString(CultureInfo.InvariantCulture);
+                loggedIn = Platform.AccountKit.LoggedIn ? "1" : "0";
+            }
+            catch (Exception ex)
+            {
+                BlueprintHubMod.log.Warn("uploadview: " + ex.GetType().Name);
+            }
+            w.Str("districtName", name);
+            w.Str("ring", ring);
+            w.Num("areaU", areaU);
+            w.Str("tiles", areaU > 0L
+                ? BrowseKit.TilesValue((long)Math.Round(areaU * CatalogKit.U_AREA_M2), CatalogKit.TILE_AREA_M2)
+                : string.Empty);
+            w.Str("phase", phase);
+            w.Str("detail", detail);
+            w.Str("draftPath", path);
+            w.Str("bpId", bpId);
+            w.Str("missing", missing);
+            w.Str("bytes", bytes);
+            w.Str("loggedIn", loggedIn);
+            w.End();
+        }
 
         /// <summary>个人页：草稿箱（本机目录）+ 我发布的（目录里作者键等于本机键的那些）。</summary>
         private void WriteProfile(JsonWriter w, CatalogService svc, DateTime now)

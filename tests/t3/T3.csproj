@@ -22,5 +22,7 @@
 		<Compile Include="..\..\Bpc\BpcCodec.cs" />
 		<Compile Include="..\..\Bpc\MetaWriter.cs" />
 		<Compile Include="..\..\Bpc\CoverSvg.cs" />
+		<!-- 0.5.5 需求 5：地形晕渲是纯函数（解码 + 降采样 + Lambert 着色），离线钉死 -->
+		<Compile Include="..\..\Bpc\TerrainKit.cs" />
 	</ItemGroup>
 </Project>

@@ -1,15 +1,19 @@
 import React from "react";
 import { cmd, useUiState, type UploadState } from "./api";
-import { useT, type LArgs } from "./l10n";
-import { IconUpload, IconClose, IconWarning, IconSpinner } from "./icons";
+import { useT } from "./l10n";
+import { IconUpload, IconWarning, IconSpinner } from "./icons";
+import { failSlug, failArgs } from "./upload";
 
 /**
- * 市辖区面板底部那一排里的「上传蓝图」条目（需求 2）。
+ * 市辖区面板底部那一排里的「上传蓝图」条目（需求 2，0.5.5 瘦身）。
  *
  * 这条目是本模组 C# 侧的一个 Game.UI.InGame.InfoSectionBase（DistrictUploadSection），
  * 由 SelectedInfoUISystem.AddBottomSection 注册；游戏把它序列化成一个 section，
  * **键 = 那个 C# 类的全名**（FACT：InfoSectionBase.Write 用 writer.TypeBegin(GetType().FullName)）。
- * 所以 index.tsx 里必须用同一个字符串去 extend selectedInfoSectionComponents —— 类名改了这里就得改。
+ * 所以 index.tsx 里必须用同一个字符串去写 selectedInfoSectionComponents —— 类名改了这里就得改。
+ *
+ * 0.5.5 需求 4：这里只留**一颗按钮 + 一行状态**。表单搬进了我们自己的面板视图（cmd("upform")），
+ * 游戏的侧栏窄得放不下「图 2/3 + 信息 1/3」的版面，硬塞只会两边都丑。
  *
  * props 全部来自 DistrictUploadSection.OnWriteProperties，都是字符串（游戏的 JSON 通道就这么窄）：
  *   districtName / areaU / phase / detail / draftPath / bpId / missing / bytes / loggedIn
@@ -31,103 +35,9 @@ export interface DistrictSectionProps {
   [k: string]: unknown;
 }
 
-/** 采集失败的那些键 → 玩家看得懂的词条。too-big:* 单独走「太大」那一句。 */
-function failSlug(detail: string): string {
-  if (!detail) return "DUPLOAD_FAIL";
-  if (detail.indexOf("too-big") === 0) return "DUPLOAD_TOO_BIG";
-  if (detail === "not-district" || detail === "empty") return "DUPLOAD_NONE";
-  return "DUPLOAD_FAIL";
-}
-
-/**
- * 失败键的占位符参数。C# 给的形状是 too-big:<哪一类>:<多少>:<上限>（DistrictCapture.Oversize），
- * 「太大」那句要的是后两个数 —— 上限是**条目数**不是面积 u，所以句子和这里必须一起改，
- * 不然玩家会看到「太大（u）」这种驴唇不对马嘴的提示。
- */
-function failArgs(detail: string, path: string): LArgs {
-  const seg = String(detail || "").split(":");
-  const a: LArgs = { err: seg[0] || detail || "", path: path || "" };
-  if (seg[0] === "too-big") { a.n = seg[2] || ""; a.max = seg[3] || ""; }
-  return a;
-}
-
-const UploadForm = ({ p, onClose }: { p: DistrictSectionProps; onClose: () => void }) => {
-  const t = useT();
-  const st = useUiState();
-  const cats = (st.categories || []).filter((c) => c.id && c.id !== "all");
-  const [name, setName] = React.useState<string>(p.districtName || "");
-  const [cat, setCat] = React.useState<string>(cats.length ? cats[0].id : "residential");
-  const [desc, setDesc] = React.useState<string>("");
-
-  const submit = () => {
-    // 命令形状 upload|名称|类型|简介 —— C# 按前两个 | 切三段，简介允许含 |（见 SubmitUpload）
-    cmd("upload", (name || "").trim() + "|" + cat + "|" + (desc || "").trim());
-    onClose();
-  };
-
-  return (
-    <div className="bph-form">
-      <div className="bph-form-row">
-        <span className="bph-form-label">{t("DUPLOAD_NAME_LABEL")}</span>
-        <input className="bph-input" type="text" value={name} maxLength={48}
-          onInput={(e: any) => setName(String(e?.target?.value ?? ""))}
-          onChange={(e: any) => setName(String(e?.target?.value ?? ""))} />
-      </div>
-      <div className="bph-form-row">
-        <span className="bph-form-label">{t("DUPLOAD_CAT_LABEL")}</span>
-        <div className="bph-chips">
-          {cats.map((c) => (
-            <button key={c.id} type="button"
-              className={"bph-chip" + (cat === c.id ? " bph-chip-on" : "")}
-              onClick={() => setCat(c.id)}>{t(c.slug)}</button>
-          ))}
-        </div>
-      </div>
-      <div className="bph-form-row">
-        <span className="bph-form-label">{t("DUPLOAD_DESC_LABEL")}</span>
-        <textarea className="bph-input bph-textarea" value={desc} maxLength={2000} rows={2}
-          onInput={(e: any) => setDesc(String(e?.target?.value ?? ""))}
-          onChange={(e: any) => setDesc(String(e?.target?.value ?? ""))} />
-      </div>
-      {/* 需求 7：封面与截图的规格写在上传界面里，而不是让人猜 ——
-          数字来自 C#（SPEC_* 词条只放句子，尺寸与上限由 Locale 里写清，改标准时三处一起改）。 */}
-      <div className="bph-spec">
-        <div className="bph-spec-h">{t("SPEC_TITLE")}</div>
-        <div className="bph-spec-l">{t("SPEC_COVER")}</div>
-        <div className="bph-spec-l">{t("SPEC_SHOTS")}</div>
-        <div className="bph-spec-l">{t("SPEC_LIMIT")}</div>
-        <div className="bph-spec-l">{t("SPEC_TEXT")}</div>
-      </div>
-      <div className="bph-form-foot">
-        <button type="button" className="bph-btn bph-btn-main" onClick={submit}>{t("DUPLOAD_SUBMIT")}</button>
-        <button type="button" className="bph-btn" onClick={onClose}>{t("DUPLOAD_CANCEL")}</button>
-      </div>
-    </div>
-  );
-};
-
-const DoneBlock = ({ p }: { p: DistrictSectionProps }) => {
-  const t = useT();
-  const box = React.useRef<HTMLInputElement | null>(null);
-  const select = () => { try { const el = box.current; if (el) el.select(); } catch (e) { /* 选不中也还能用鼠标 */ } };
-  const missing = parseInt(p.missing || "0", 10) || 0;
-  return (
-    <div className="bph-done">
-      <div className="bph-done-title">{t("DUPLOAD_OK", { path: p.draftPath || "" })}</div>
-      {missing > 0 ? <div className="bph-warn-line"><IconWarning size={14} />{t("DUPLOAD_PARTIAL", { n: String(missing) })}</div> : null}
-      <div className="bph-hint-line">{t("DUPLOAD_OUTBOX")}</div>
-      <div className="bph-path-row">
-        <input ref={box} className="bph-input bph-path" type="text" readOnly value={p.draftPath || ""} />
-        <button type="button" className="bph-btn" onClick={select}>{t("DUPLOAD_COPY")}</button>
-      </div>
-    </div>
-  );
-};
-
 export const DistrictUploadSectionView = (props: DistrictSectionProps) => {
   const t = useT();
   const st = useUiState();
-  const [open, setOpen] = React.useState<boolean>(false);
   const phase: string = (props.phase || st.upload?.phase || "idle") as string;
   const p: DistrictSectionProps = {
     ...props,
@@ -146,22 +56,29 @@ export const DistrictUploadSectionView = (props: DistrictSectionProps) => {
 
   return (
     <div className="bph-dpanel">
-      {done ? <DoneBlock p={p} /> : null}
       {failed ? (
         <div className="bph-fail">
           <IconWarning size={14} />
           <span>{t(failSlug(p.detail || ""), failArgs(p.detail || "", p.draftPath || ""))}</span>
         </div>
       ) : null}
-      {!done && !failed && open ? <UploadForm p={p} onClose={() => setOpen(false)} /> : null}
-      {!done && !busy && (
+      {done ? (
+        <div className="bph-dokbox">
+          <div className="bph-dok"><span>{t("DUPLOAD_OK", { path: p.draftPath || "" })}</span></div>
+          {/* 缺采计数就在按按钮的这一块说：玩家是在这里点的上传，也该在这里看到「有几项没采到」 */}
+          {(parseInt(p.missing || "0", 10) || 0) > 0
+            ? <div className="bph-warn-line"><IconWarning size={13} /><span>{t("DUPLOAD_PARTIAL", { n: p.missing || "0" })}</span></div>
+            : null}
+        </div>
+      ) : null}
+      {!done && !failed && (
         <div className="bph-drow">
-          <button type="button" className={"bph-btn bph-btn-main" + (open ? " bph-btn-off" : "")}
-            disabled={!signed}
+          <button type="button" className="bph-btn bph-btn-main"
+            disabled={!signed || busy}
             title={signed ? t("DUPLOAD_TITLE") : t("ACCOUNT_LOGIN_TIP")}
-            onClick={() => { if (signed) setOpen(!open); }}>
-            {open ? <IconClose size={14} /> : <IconUpload size={14} />}
-            <span>{open ? t("DUPLOAD_CANCEL") : t("DUPLOAD_BTN")}</span>
+            onClick={() => { if (signed && !busy) cmd("upform"); }}>
+            <IconUpload size={14} />
+            <span>{t("DUPLOAD_BTN")}</span>
           </button>
           {p.areaU ? <span className="bph-darea">{p.areaU}u</span> : null}
           {!signed ? <span className="bph-dneed">{t("ACCOUNT_LOGIN_TIP")}</span> : null}
@@ -185,7 +102,7 @@ export const DistrictFallbackHint = () => {
         <button type="button" className="bph-btn bph-btn-main"
           disabled={!st.account?.loggedIn || u.phase === "busy"}
           onClick={() => cmd("upload", (u.name || "") + "|residential|")}>
-          {t("DUPLOAD_BTN")}
+          <span>{t("DUPLOAD_BTN")}</span>
         </button>
         {u.phase === "failed" ? <span className="bph-fail-inline">{t(failSlug(u.detail), failArgs(u.detail, u.path))}</span> : null}
         {u.phase === "done" ? <span className="bph-ok-inline">{u.path}</span> : null}

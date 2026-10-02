@@ -30,6 +30,16 @@ namespace BlueprintHub.Systems.UI
         public const string kTypeName = "BlueprintHub.Systems.UI.DistrictUploadSection";
 
         /// <summary>
+        /// 上传视图（0.5.5 需求 4）要画的三样：区名 / 面积 u / 区界轮廓。
+        /// 轮廓在 OnProcess 里顺带算（它本来就要遍历整条环算面积），按包围盒归一到 0..1000 并保持长宽比，
+        /// 超过 128 点就抽稀 —— 前端只拿一条 "x,y;x,y" 的串画 SVG，不再碰 ECS。
+        /// 缓存键与面积共用同一组（实体 + 环长 + 首点坐标），区界没动就一个字符都不重算。
+        /// </summary>
+        public static string ReadyName = string.Empty;
+        public static long ReadyAreaU;
+        public static string ReadyRingPts = string.Empty;
+
+        /// <summary>
         /// 前端那条 moduleRegistry.extend 到底挂上没有（由 Cmd "hookok|0|1" 回报）。
         /// 默认 true = 没听到回报就按 0.4.0 的老行为画；**只有明确听到 0 才关掉 visible**：
         /// 因为 C# 写了这个 section 而 JS 里没有对应组件，游戏的 selectedInfoSectionComponents[type] 会取到
@@ -92,6 +102,9 @@ namespace BlueprintHub.Systems.UI
                     UploadService.ReadyDistrict = Entity.Null;   // 选中的不是区：上传目标清空，按钮也不会出现
                     m_AreaEntity = Entity.Null;
                     m_AreaRing = -1;
+                    ReadyName = string.Empty;
+                    ReadyAreaU = 0L;
+                    ReadyRingPts = string.Empty;
                     return;
                 }
                 UploadService.ReadyDistrict = e;
@@ -99,6 +112,7 @@ namespace BlueprintHub.Systems.UI
 
                 try { m_Name = m_NameSystem != null ? (m_NameSystem.GetRenderedLabelName(e) ?? string.Empty) : string.Empty; }
                 catch (Exception) { m_Name = string.Empty; }
+                ReadyName = m_Name;
 
                 m_HasArea = false;
                 m_AreaU = 0L;
@@ -106,21 +120,29 @@ namespace BlueprintHub.Systems.UI
 
                 DynamicBuffer<Game.Areas.Node> ring = EntityManager.GetBuffer<Game.Areas.Node>(e, true);
                 int n = ring.Length;
-                if (n < 3) { m_AreaEntity = e; m_AreaRing = n; return; }
+                if (n < 3) { m_AreaEntity = e; m_AreaRing = n; ReadyAreaU = 0L; ReadyRingPts = string.Empty; return; }
 
                 Unity.Mathematics.float3 first = ring[0].m_Position;
                 if (m_AreaEntity == e && m_AreaRing == n && m_AreaKeyX == (double)first.x && m_AreaKeyZ == (double)first.z)
                 {
                     m_HasArea = true;          // 同一条环：面积没变，上一轮的结果继续用，一次算术都不跑
+                    ReadyAreaU = m_AreaU;
                     return;
                 }
 
                 double a = 0d;
+                double minX = double.MaxValue, maxX = double.MinValue;
+                double minZ = double.MaxValue, maxZ = double.MinValue;
                 for (int i = 0, j = n - 1; i < n; j = i++)
                 {
                     Unity.Mathematics.float3 pi = ring[i].m_Position;
                     Unity.Mathematics.float3 pj = ring[j].m_Position;
                     a += (double)pi.x * (double)pj.z - (double)pj.x * (double)pi.z;
+                    double x = (double)pi.x, z = (double)pi.z;
+                    if (x < minX) minX = x;
+                    if (x > maxX) maxX = x;
+                    if (z < minZ) minZ = z;
+                    if (z > maxZ) maxZ = z;
                 }
                 m_AreaU = CatalogKit.U((long)Math.Round(Math.Abs(a) * 0.5d));
                 m_HasArea = true;
@@ -128,6 +150,8 @@ namespace BlueprintHub.Systems.UI
                 m_AreaRing = n;
                 m_AreaKeyX = (double)first.x;
                 m_AreaKeyZ = (double)first.z;
+                ReadyAreaU = m_AreaU;
+                ReadyRingPts = BuildRingPts(ring, n, minX, maxX, minZ, maxZ);
             }
             catch (Exception ex)
             {
@@ -143,6 +167,43 @@ namespace BlueprintHub.Systems.UI
         }
 
         private bool m_HasWarned;
+
+        /// <summary>
+        /// 区界轮廓 → "x,y;x,y;…"（0..1000，保持长宽比，短轴居中）。
+        /// 超过 128 点按步长抽稀：轮廓只是给玩家看「这块地是什么形状」，不是拿去做几何计算的。
+        /// 全在 try 里：这一段跑在游戏的 PerformUpdate 里，它不 catch。
+        /// </summary>
+        private static string BuildRingPts(DynamicBuffer<Game.Areas.Node> ring, int n,
+            double minX, double maxX, double minZ, double maxZ)
+        {
+            try
+            {
+                double dx = maxX - minX, dz = maxZ - minZ;
+                if (!(dx > 0d) && !(dz > 0d)) return string.Empty;
+                double span = Math.Max(dx, dz);
+                double scale = 1000d / span;
+                double offX = (1000d - dx * scale) * 0.5d;
+                double offZ = (1000d - dz * scale) * 0.5d;
+                int stride = n > 128 ? (n + 127) / 128 : 1;
+                System.Text.StringBuilder sb = new System.Text.StringBuilder(n * 8);
+                for (int i = 0; i < n; i += stride)
+                {
+                    Unity.Mathematics.float3 p = ring[i].m_Position;
+                    int px = (int)Math.Round(offX + ((double)p.x - minX) * scale);
+                    int py = (int)Math.Round(offZ + ((double)p.z - minZ) * scale);
+                    if (px < 0) px = 0; else if (px > 1000) px = 1000;
+                    if (py < 0) py = 0; else if (py > 1000) py = 1000;
+                    if (sb.Length > 0) sb.Append(';');
+                    sb.Append(px.ToString(CultureInfo.InvariantCulture)).Append(',')
+                      .Append(py.ToString(CultureInfo.InvariantCulture));
+                }
+                return sb.ToString();
+            }
+            catch (Exception)
+            {
+                return string.Empty;
+            }
+        }
 
         /// <summary>
         /// 属性表：全部先在 try 里取成局部变量，再一次性写出去。

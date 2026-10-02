@@ -1,7 +1,13 @@
 /**
- * 面板样式：整份 CSS 内联成一个字符串，由 ensureStyles() 注进 <head>。
- * 为什么不用 .css 文件：游戏 loader 会按模块旁的同名 .css 去拉（exports.hasCSS 决定），
- * 少一个文件 = 少一个 404 面（BusLineAutoStops 的结论）。
+ * 面板样式：整份 CSS 内联成一个字符串，构建时由 tools/emit-css.mjs 落成 dist/BlueprintHub.css，
+ * 再由 index.tsx 的 `export const hasCSS = true` 让游戏 loader 用 XHR + <link> 加载
+ * （source.js:140016-140019 / game-ui/modding/utils/load-css.tsx）。
+ *
+ * 0.5.5 之前是 ensureStyles() 往 <head> 里 appendChild 一个 <style> —— 0.5.0 实机 Player.log 里
+ * 那一行抛了 Cohtml 的 JS 异常（`While executing JS coui://ui-mods/BlueprintHub.mjs:1311:23`），
+ * catch 住了但样式一份没进去，面板在游戏里是裸的。官方通路把 CSS 解析失败隔离在引擎里，
+ * 不会再变成我们帧里的 JS 异常。**代价（官方研究语料 finding 8b）**：hasCSS=true 而 .css 不在 =
+ * 所有模组的 registrar 都不跑（整片 modded UI 死掉），所以 csproj 里 .css 缺失直接 Error 停构建。
  *
  * 单位：全部 rem。Cohtml 里 1rem ≈ 1080p 下的 1px（与已上架的 BusLineAutoStops 面板同一口径）。
  * 故意不设 font-family：让游戏自己的字体注册表决定，中文走原版 CJK 字体，避免出现方块。
@@ -106,7 +112,7 @@ export const PANEL_CSS = `
 .bph-grid{display:flex;flex-direction:row;flex-wrap:wrap;align-content:flex-start;margin:4rem -5rem 2rem -5rem;}
 .bph-card{width:256rem;margin:0 5rem 10rem 5rem;border-radius:10rem;overflow:hidden;cursor:pointer;
   background-color:#1d2b3a;border:1rem solid rgba(150,178,200,0.16);transition:border-color 120ms,background-color 120ms;}
-.bph-card:hover{border-color:var(--accentColorNormal);background-color:#22303f;}
+.bph-card:hover{border-top-color:var(--accentColorNormal);border-right-color:var(--accentColorNormal);border-bottom-color:var(--accentColorNormal);border-left-color:var(--accentColorNormal);background-color:#22303f;}
 .bph-cover{position:relative;width:100%;height:144rem;overflow:hidden;background-color:#0d151f;}
 /* object-fit 不认（官方 CSS 也 0 使用）→ 封面按 100%×100% 铺，出图比例由 M3 导出侧固定 3:2 */
 .bph-cover img{width:100%;height:100%;display:block;}
@@ -139,7 +145,7 @@ export const PANEL_CSS = `
 @keyframes bph-rot{from{transform:rotate(0deg);}to{transform:rotate(360deg);}}
 .bph-btn{display:flex;flex-direction:row;align-items:center;height:32rem;padding:0 16rem;border-radius:8rem;
   border:1rem solid rgba(150,178,200,0.28);cursor:pointer;font-size:14rem;background-color:rgba(255,255,255,0.05);white-space:nowrap;}
-.bph-btn:hover{border-color:var(--accentColorNormal);background-color:rgba(255,255,255,0.09);}
+.bph-btn:hover{border-top-color:var(--accentColorNormal);border-right-color:var(--accentColorNormal);border-bottom-color:var(--accentColorNormal);border-left-color:var(--accentColorNormal);background-color:rgba(255,255,255,0.09);}
 .bph-btn-warn{color:var(--warningColor);}
 .bph-btn-row{display:flex;flex-direction:row;align-items:center;margin-top:18rem;}
 
@@ -167,8 +173,6 @@ export const PANEL_CSS = `
 .bph-share{font-size:12rem;color:#7ec8f2;margin-right:14rem;white-space:nowrap;}
 .bph-avatar{width:34rem;height:34rem;border-radius:7rem;cursor:pointer;display:block;
   border:1rem solid rgba(150,178,200,0.38);}
-.bph-avatar-box{width:34rem;height:34rem;flex:0 0 34rem;border-radius:7rem;cursor:pointer;display:flex;
-  align-items:center;justify-content:center;border:1rem solid rgba(150,178,200,0.38);background-color:rgba(255,255,255,0.06);}
 .bph-avatar-dot{width:14rem;height:14rem;border-radius:7rem;background-color:var(--accentColorNormal);}
 .bph-login-box{height:34rem;min-width:60rem;padding:0 12rem;border-radius:8rem;display:flex;align-items:center;
   justify-content:center;cursor:pointer;font-size:13rem;font-weight:bold;color:#08222a;background-color:var(--accentColorNormal);}
@@ -230,7 +234,6 @@ export const PANEL_CSS = `
 /* 文字一律包在 <span> 里，所以这里给 span 定字号：Cohtml 的 flex 容器排「裸文本节点」不可靠，
    0.4.0 那颗登录按钮在实机上就是空白的 —— 预览台（Chrome）里却是好的，属于只能靠实机反馈抓的那类。 */
 .bph-login-box span{font-size:13rem;font-weight:bold;color:#08222a;}
-.bph-avatar-ini{font-size:15rem;font-weight:bold;color:#0d2230;}
 
 /* ---------- 上传表单里的规格说明（需求 7）---------- */
 .bph-spec{margin-top:9rem;padding:8rem 10rem;border-radius:8rem;background-color:rgba(255,255,255,0.03);
@@ -240,8 +243,8 @@ export const PANEL_CSS = `
 
 /* ---------- 详情页（需求 7）---------- */
 .bph-detail{flex:1 1 auto;display:flex;flex-direction:row;min-height:0;padding:14rem 16rem;}
-.bph-dleft{width:400rem;flex:0 0 400rem;display:flex;flex-direction:column;margin-right:16rem;}
-.bph-dcover{width:400rem;height:225rem;border-radius:10rem;overflow:hidden;background-color:#0d151f;
+.bph-dleft{width:845rem;flex:0 0 845rem;display:flex;flex-direction:column;margin-right:16rem;min-height:0;overflow-y:auto;}
+.bph-dcover{width:845rem;height:475rem;border-radius:10rem;overflow:hidden;background-color:#0d151f;
   border:1rem solid rgba(150,178,200,0.18);}
 .bph-dcover img{width:100%;height:100%;display:block;}
 .bph-dstrip{display:flex;flex-direction:row;align-items:center;margin-top:9rem;}
@@ -256,7 +259,7 @@ export const PANEL_CSS = `
 .bph-dapply-m{display:flex;flex-direction:row;align-items:center;font-size:11.5rem;color:var(--warningColor);margin-top:6rem;}
 .bph-dapply-m svg{margin-right:5rem;}
 .bph-dapply-ok{color:var(--positiveColor);}
-.bph-dright{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;overflow-y:auto;}
+.bph-dright{flex:1 1 auto;min-width:0;width:407rem;display:flex;flex-direction:column;overflow-y:auto;}
 .bph-dname{font-size:21rem;font-weight:bold;color:#F0FBFF;line-height:1.3;}
 .bph-dby{display:flex;flex-direction:row;align-items:center;margin-top:7rem;flex-wrap:wrap;}
 .bph-dby-n{font-size:13rem;color:#cfe6f5;margin:0 8rem 0 6rem;}
@@ -321,23 +324,33 @@ export const PANEL_CSS = `
 /* 图案 = 随包的 .svg 文件（官方 .icon_be5 同口径：100%×100%，白色描边画在文件里，不用 mask 也不用 data URI） */
 .bph-launch-img{width:100%;height:100%;display:block;}
 .bph-hidden{display:none;}
+/* ---------- 地形晕渲预览（0.5.5 需求 5）---------- */
+.bph-terr{margin-top:12rem;}
+.bph-terr-h{font-size:11.5rem;color:#7f93a6;letter-spacing:1.4rem;margin-bottom:5rem;}
+.bph-terr-img{width:845rem;height:300rem;border-radius:10rem;overflow:hidden;background-color:#0d151f;
+  border:1rem solid rgba(150,178,200,0.18);}
+.bph-terr-svg{width:100%;height:100%;display:block;}
+.bph-terr-note{font-size:11rem;color:#9fb0c0;margin-top:5rem;}
+
+/* ---------- 上传视图（0.5.5 需求 4：图 2/3 + 信息 1/3）---------- */
+.bph-upload{flex:1 1 auto;display:flex;flex-direction:row;min-height:0;padding:14rem 16rem;}
+.bph-up-left{width:845rem;flex:0 0 845rem;margin-right:16rem;display:flex;flex-direction:column;
+  min-height:0;overflow-y:auto;}
+.bph-up-canvas{width:845rem;height:520rem;border-radius:12rem;overflow:hidden;background-color:#0d151f;
+  border:1rem solid rgba(150,178,200,0.18);display:flex;align-items:center;justify-content:center;}
+.bph-up-svg{width:100%;height:100%;display:block;}
+.bph-up-noring{display:flex;flex-direction:column;align-items:center;justify-content:center;
+  color:#9fb0c0;font-size:12rem;}
+.bph-up-noring svg{margin-bottom:8rem;}
+.bph-up-facts{display:flex;flex-direction:row;margin-top:12rem;}
+.bph-up-fact{flex:1 1 auto;display:flex;flex-direction:column;margin-right:16rem;min-width:0;}
+.bph-up-fk{display:flex;flex-direction:row;align-items:center;font-size:11rem;color:#9fb0c0;}
+.bph-up-fk svg{margin-right:5rem;}
+.bph-up-fv{font-size:14rem;font-weight:bold;color:#F0FBFF;margin-top:4rem;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.bph-up-right{flex:1 1 auto;min-width:0;width:407rem;display:flex;flex-direction:column;overflow-y:auto;}
+.bph-up-title{font-size:18rem;font-weight:bold;color:#F0FBFF;margin-bottom:10rem;}
+.bph-up-close{margin-top:12rem;}
+.bph-dokbox{display:flex;flex-direction:column;}
+.bph-dok{font-size:11.5rem;color:var(--positiveColor);}
 `;
-
-let injected = false;
-
-/** 幂等注入：面板可能同时挂在 Game / GameTopLeft 两个槽位，样式只允许出现一份。 */
-export function ensureStyles(): void {
-  if (injected) return;
-  try {
-    if (typeof document === "undefined" || !document.head) return;
-    if (document.getElementById("bph-style")) { injected = true; return; }
-    const el = document.createElement("style");
-    el.id = "bph-style";
-    el.type = "text/css";
-    el.appendChild(document.createTextNode(PANEL_CSS));
-    document.head.appendChild(el);
-    injected = true;
-  } catch (e) {
-    console.warn("[BlueprintHub] styles inject failed", e);
-  }
-}

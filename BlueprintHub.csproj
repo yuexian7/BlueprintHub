@@ -42,6 +42,19 @@
 		         Text="UI\dist\BlueprintHub.mjs 不存在：先跑 npm --prefix UI run build，否则游戏里没有面板。" />
 
 		<!--
+		  样式走官方 hasCSS 通路：loader 读模块导出的 hasCSS，为真时把模块 URL 的 .mjs 换成 .css
+		  去 XHR（source.js:140016-140019）。这里必须是 Error 而不是 Warning —— 官方研究语料
+		  （ui-build-and-devloop.md finding 8b）钉死：hasCSS 为真而 .css 404 时 loadCss 的回调永不触发，
+		  loader 的计数器永远差一，**所有模组的 registrar 都不跑**，整片 modded UI 一起死。
+		  0.5.0 的 JS 注入 <style> 在 Cohtml 里抛异常（Player.log: While executing JS …mjs:1311:23），
+		  样式一份没进去，所以 0.5.5 改走这条官方通路；.css 由 tools/emit-css.mjs 从 PANEL_CSS 落盘。
+		-->
+		<Error Condition="!Exists('$(MSBuildProjectDirectory)\UI\dist\BlueprintHub.css')"
+		       Text="UI\dist\BlueprintHub.css 不存在：先跑 npm --prefix UI run build（hasCSS=true 缺 .css 会让全部模组 UI 失效）。" />
+		<Copy SourceFiles="$(MSBuildProjectDirectory)\UI\dist\BlueprintHub.css"
+		      DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" OverwriteReadOnlyFiles="true" />
+
+		<!--
 		  入口方块的图案是随包的 .svg：Cohtml 的 mask / 图片只吃「能当资源加载的 URL」，
 		  官方整份 index.css/index.js 里 data URI 0 次（详见 UI/src/icons.tsx 的注释）。
 		  模组包根就是 coui://ui-mods/（FACT：ModManager.InitializeUIModules 对每个模组

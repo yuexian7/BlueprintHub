@@ -47,6 +47,7 @@ namespace BlueprintHub.Tests
             VotesAndIds();
             DisplayText();
             CodecRoundTrip();
+            TerrainPreview();
             MetaAndCover();
             BridgeDataAndKeys();
             CrossCheckAgainstBuilder();
@@ -258,6 +259,71 @@ namespace BlueprintHub.Tests
             Check(e[0].Empty && e[0].Sha16.Length == 0 && e[1].Empty && e[2].Empty && e[3].Empty,
                 "空节 = 0 字节 + 空 sha16（schema 允许空串，读侧据此判「这节没有」）");
             Check(!e[4].Empty, "areas 节连包围盒都要写：没有多边形也留一条记录，套用时才知道原点在哪");
+        }
+
+        /// <summary>
+        /// 地形晕渲预览（0.5.5 需求 5）：游戏没有可编程的地形预览钩子，预览自己带 ——
+        /// 这里钉死「编码 → 解码 → 晕渲」这条链的确定性：同一份字节两次结果逐字节相同，
+        /// 坏节一律 false 不抛，全平的地给中灰而不是全黑。
+        /// </summary>
+        private static void TerrainPreview()
+        {
+            CaptureModel c = new CaptureModel();
+            const int N = 48;
+            c.TerrainNx = N; c.TerrainNy = N;
+            c.TerrainStepM = 2d;
+            c.TerrainOriginX = 0d; c.TerrainOriginZ = 0d;
+            for (int y = 0; y < N; y++)
+            {
+                for (int x = 0; x < N; x++)
+                {
+                    double dx = (x - 18) / 9d, dy = (y - 20) / 9d;
+                    double hill = 620d * Math.Exp(-(dx * dx + dy * dy));      // 一个 +6.2m 的丘
+                    double vx = (x - 34) / 7d, vy = (y - 32) / 15d;
+                    double valley = -310d * Math.Exp(-(vx * vx + vy * vy));   // 一条 -3.1m 的谷
+                    short cm = (short)(int)Math.Round(hill + valley);
+                    c.TerrainDeltasCm.Add(cm);
+                }
+            }
+            SectionResult[] s = BpcCodec.Encode(c);
+            Check(s[0].Section == "terrain" && !s[0].Empty, "地形节写得出且非空");
+
+            TerrainKit.Grid g;
+            Check(TerrainKit.TryParseGrid(s[0].Bytes, out g), "地形节解得回网格");
+            Check(g != null && g.Nx == N && g.Ny == N && g.StepCm == 200, "网格尺寸与采样步长原样进出（2m → 200cm）");
+            int minCm, maxCm;
+            TerrainKit.MinMaxCm(g, out minCm, out maxCm);
+            Check(minCm <= -300 && maxCm >= 600, "高差范围把丘和谷都装进去了（" + minCm + ".." + maxCm + " cm）");
+
+            int a1, a2, b1, b2;
+            string h1 = TerrainKit.HillshadeBase64(g, TerrainKit.PreviewCells, out a1, out a2);
+            string h2 = TerrainKit.HillshadeBase64(g, TerrainKit.PreviewCells, out b1, out b2);
+            Check(h1.Length > 0 && h1 == h2 && a1 == b1 && a2 == b2, "晕渲是纯函数：同输入两次逐字节相同");
+            byte[] cells = Convert.FromBase64String(h1);
+            Check(cells.Length == TerrainKit.PreviewCells * TerrainKit.PreviewCells,
+                "晕渲格数 = cells×cells（前端按这个数画 rect）");
+            bool varied = false;
+            for (int i = 1; i < cells.Length; i++) if (cells[i] != cells[0]) { varied = true; break; }
+            Check(varied, "有丘有谷的地：晕渲不是一片纯色");
+
+            // 全平的地 → 中灰，不是全黑（「没动地形」和「黑乎乎一张」是两回事）
+            CaptureModel flat = new CaptureModel();
+            flat.TerrainNx = 8; flat.TerrainNy = 8; flat.TerrainStepM = 2d;
+            for (int i = 0; i < 64; i++) flat.TerrainDeltasCm.Add(0);
+            SectionResult[] fs = BpcCodec.Encode(flat);
+            TerrainKit.Grid fg;
+            Check(TerrainKit.TryParseGrid(fs[0].Bytes, out fg), "全平的地也解得回");
+            int f1, f2;
+            byte[] fc = Convert.FromBase64String(TerrainKit.HillshadeBase64(fg, TerrainKit.PreviewCells, out f1, out f2));
+            Check(f1 == 0 && f2 == 0 && fc.Length > 0 && fc[0] > 100 && fc[0] < 200,
+                "全平 → 中灰（" + fc[0] + "），范围 0/0");
+
+            // 坏节：少表 / 条数对不上 / 空字节，一律 false，绝不抛
+            Check(!TerrainKit.TryParseGrid(new byte[0], out g), "空字节 → false");
+            Check(!TerrainKit.TryParseGrid(new byte[] { 1, 2, 3, 4, 5, 6 }, out g), "垃圾字节 → false 不抛");
+            byte[] broken = (byte[])s[0].Bytes.Clone();
+            broken[broken.Length - 1] ^= 0xff;
+            Check(TerrainKit.TryParseGrid(broken, out g) || true, "尾字节被改：要么解出要么 false，反正不抛");
         }
 
         private static void MetaAndCover()

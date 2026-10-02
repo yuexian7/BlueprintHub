@@ -45,7 +45,8 @@ const CASES = [
   { name: "顶栏：提示语 + 登录框（需求 3/4）", q: "", has: ["分享蓝图请进入市辖区面板上传！", "bph-login-box", "登录"] },
   // 需求 4 报的就是「登录两个字没显示」：文字必须真的在 DOM 里（Cohtml 的 flex 容器不吃裸文本，所以包了 span）
   { name: "登录两个字真的画出来（需求 4）", q: "", has: ["bph-login-box", ">登录<"] },
-  { name: "已登录：首字母块 + 进模组个人页（需求 4）", q: "?logged=1&avatar=none", has: ["bph-avatar-ini"], not: ["bph-login-box", ">登录<"] },
+  // 0.5.5 需求 1：读不到头像 = 随包默认头像（同一张图给所有玩家），不再是首字母块也不是空框
+  { name: "已登录没头像：落默认头像（0.5.5 需求 1）", q: "?logged=1&avatar=none", has: ["bph-avatar", "BlueprintHub_Avatar.svg"], not: ["bph-login-box", "bph-avatar-ini", ">登录<"] },
   { name: "登录后换成头像（需求 4）", q: "?logged=1&avatar=/files/avatar.svg", has: ["bph-avatar", "avatar.svg"], not: ["bph-login-box", ">登录<"] },
   { name: "卡片面积一律讲 u（需求 6）", q: "?demo=24", has: ["3200u · 0.53 区块", "900u · 0.15 区块"], not: ["㎡", "km²"] },
   // 需求 3：小数一律两位；整块仍然只写整数（"1 区块"，不是 "1.00"）
@@ -87,6 +88,12 @@ const CASES = [
   { name: "个人页按钮进模组个人页（需求 4）", q: "?logged=1&act=click:.bph-avatar;wait:600", has: ["bph-profile", "草稿箱", "作者键："], not: ["bph-grid"], budget: 4200 },
   { name: "详情页返回键回列表（需求 7）", q: "?demo=24&act=clickN:.bph-card=0;wait:500;click:.bph-btn;wait:500", has: ["bph-grid"], not: ["bph-detail"], budget: 5200 },
   { name: "详情页列分节与资产（需求 7）", q: "?view=detail&demo=24", has: ["地形", "路网", "物件", "功能区", "区界", "资产（"], not: ["SECTION_terrain"] },
+  // 0.5.5 需求 5：游戏没有可编程的地形预览，详情页自己带一张晕渲图（24×24 = 576 个 rect）
+  { name: "详情页带地形晕渲预览（0.5.5 需求 5）", q: "?view=detail&demo=24", has: ["bph-terr-svg", "地形晕渲预览", "高程"], not: ["TERRAIN_"] },
+  // 0.5.5 需求 4：上传视图 = 图 2/3（区界轮廓）+ 信息 1/3（表单）
+  { name: "上传视图：轮廓 + 表单 + 规格（0.5.5 需求 4）", q: "?view=upload&logged=1", has: ["bph-upload", "bph-up-canvas", "bph-up-svg", "封面与截图规格"], not: ["DUPLOAD_", "bph-grid"] },
+  // 0.5.5 需求 2：市辖区面板那颗按钮点下去进上传视图（活 map 直写这条路径）
+  { name: "区面板按钮进上传视图（0.5.5 需求 2/4）", q: "?dpanel=1&logged=1&act=click:.bph-dpanel .bph-btn-main;wait:700", has: ["bph-upload", "bph-up-canvas"], not: ["bph-grid"], budget: 4200 },
   { name: "详情失败态给一句人话（需求 7）", q: "?view=detail&derr=no-response", has: ["详情没拿到", "bph-btn"] },
   { name: "上传界面标了封面与截图规格（需求 7）", q: "?dpanel=1&logged=1&act=click:.bph-btn-main", has: ["封面与截图规格", "640×360", "24 MB"] },
   { name: "个人页：草稿箱与我发布的（需求 4）", q: "?view=profile&logged=1&uphase=done", has: ["草稿箱（1）", "作者键：", "已登录 Paradox 账号"] },

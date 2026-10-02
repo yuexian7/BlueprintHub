@@ -1,18 +1,20 @@
 import React from "react";
-import { CAT_COLOR, cmd, coverPlan, CoverPlan, type ItemCard, type UiState } from "./api";
+import { CAT_COLOR, cmd, coverPlan, CoverPlan, type DetailState, type ItemCard, type UiState } from "./api";
 import { IconArea, IconBox, IconDownload, IconHeart, IconSpinner, IconWarning } from "./icons";
 import { LArgs, Translate, prettyCount } from "./l10n";
 
 /**
- * 蓝图详情页（需求 7）。
+ * 蓝图详情页（需求 7，0.5.5 重排版面：图 2/3 + 信息 1/3）。
  *
- * 一条纪律：**这里不放任何"看起来能套"的暗示**。套用（M4）要往玩家世界里造实体，
- * 没在实机验过之前把它做成一个可点的按钮，等于拿别人的存档当试验田。
- * 所以详情页把「这张蓝图由什么组成、需要哪些模组、多大」讲清楚，
- * 并按 C# 给的 `canApply` 决定那颗按钮是启用还是写明「下个版本开放」。
+ * 两条纪律不变：
+ *  · **这里不放任何"看起来能套"的暗示**。套用（M4）要往玩家世界里造实体，
+ *    没在实机验过之前把它做成一个可点的按钮，等于拿别人的存档当试验田。
+ *  · 玩家数据（名称 / 作者 / 描述 / 区名）一律原样渲染，**不进 t()** ——
+ *    它们是别人打出来的字，不是界面文案，被机器翻译改一次就永久失真（需求 5）。
  *
- * 玩家数据（名称 / 作者 / 描述 / 区名）一律原样渲染，**不进 t()** ——
- * 它们是别人打出来的字，不是界面文案，被机器翻译改一次就永久失真（需求 5）。
+ * 0.5.5 需求 5 加的一块：地形晕渲预览。游戏里道路 / 建筑 / 摆件的放置预览是各自工具自带的，
+ * 地形没有可编程的预览钩子（TerrainToolSystem 的预览是跟鼠标的笔刷圈），所以预览自己带 ——
+ * 把蓝图地形节里那张 cm 精度的高差网格解出来画成晕渲图，放在 2/3 的图区里。
  */
 
 const fmtBytes = (n: number): string => {
@@ -40,6 +42,82 @@ const PlanCover = ({ it }: { it: ItemCard }) => {
   );
 };
 
+/** 不用 atob（Cohtml 不保证有）：手写 6bit 解码，输入只可能是 C# 的 Convert.ToBase64String 产物 */
+function b64Bytes(s: string): number[] {
+  const ALPHA = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  const idx: Record<string, number> = {};
+  for (let i = 0; i < ALPHA.length; i++) idx[ALPHA.charAt(i)] = i;
+  const out: number[] = [];
+  let buf = 0, bits = 0;
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charAt(i);
+    if (c === "=") break;
+    const v = idx[c];
+    if (v === undefined) continue;
+    buf = (buf << 6) | v;
+    bits += 6;
+    if (bits >= 8) { bits -= 8; out.push((buf >> bits) & 0xff); }
+  }
+  return out;
+}
+
+const fmtM = (cm: number): string => {
+  const m = cm / 100;
+  const r = Math.round(m * 10) / 10;
+  return (r > 0 ? "+" : "") + r.toFixed(1);
+};
+
+/** 地形晕渲：cells×cells 的灰度 rect。576 个静态节点，Cohtml 吃得下，且只在详情页这一屏存在 */
+const TerrainPreview = ({ d, t }: { d: DetailState; t: Translate }) => {
+  const tr = d.terrain;
+  if (!tr) return null;
+  if (!tr.b64) {
+    if (tr.note === "big") {
+      return (
+        <div className="bph-terr">
+          <div className="bph-terr-h">{t("TERRAIN_TITLE")}</div>
+          <div className="bph-terr-note">{t("TERRAIN_BIG", { kb: String(tr.kb || 0) })}</div>
+        </div>
+      );
+    }
+    if (tr.note === "missing") {
+      return (
+        <div className="bph-terr">
+          <div className="bph-terr-h">{t("TERRAIN_TITLE")}</div>
+          <div className="bph-terr-note">{t("TERRAIN_MISS")}</div>
+        </div>
+      );
+    }
+    return null;                       // 这张蓝图没动地形：不占地方，也不说废话
+  }
+  const cells = tr.cells || 24;
+  const bytes = b64Bytes(tr.b64);
+  if (bytes.length < cells * cells) return null;
+  const rects: React.ReactElement[] = [];
+  for (let y = 0; y < cells; y++) {
+    for (let x = 0; x < cells; x++) {
+      const v = bytes[y * cells + x];
+      rects.push(<rect key={y * cells + x} x={x} y={y} width="1.02" height="1.02"
+        fill={"rgb(" + v + "," + v + "," + v + ")"} />);
+    }
+  }
+  return (
+    <div className="bph-terr">
+      <div className="bph-terr-h">{t("TERRAIN_TITLE")}</div>
+      <div className="bph-terr-img">
+        <svg className="bph-terr-svg" viewBox={"0 0 " + cells + " " + cells}
+          preserveAspectRatio="none" xmlns="http://www.w3.org/2000/svg">
+          <rect width={cells} height={cells} fill="#0d151f" />
+          {rects}
+        </svg>
+      </div>
+      <div className="bph-terr-note">{t("TERRAIN_RANGE", {
+        min: fmtM(tr.minCm || 0), max: fmtM(tr.maxCm || 0), step: String(tr.stepM || 0),
+      })}</div>
+    </div>
+  );
+};
+
 export const DetailBody = ({ st, t }: { st: UiState; t: Translate }) => {
   const d = st.detail;
   if (!d || !d.open) {
@@ -56,7 +134,7 @@ export const DetailBody = ({ st, t }: { st: UiState; t: Translate }) => {
           <div className="bph-state-t">{t("DETAIL_ERR")}</div>
           <div className="bph-state-tech">{d.error}</div>
           <div className="bph-btn-row">
-            <div className="bph-btn" onClick={() => cmd("back")}><span>{t("BTN_BACK")}</span></div>
+            <div className="bph-btn" onClick={() => cmd("back")}><IconBox size={14} /><span>{t("BTN_BACK")}</span></div>
           </div>
         </div>
       </div>
@@ -72,20 +150,6 @@ export const DetailBody = ({ st, t }: { st: UiState; t: Translate }) => {
       </div>
     );
   }
-  if (d.error) {
-    return (
-      <div className="bph-detail">
-        <div className="bph-state">
-          <IconWarning size={36} />
-          <div className="bph-state-t">{t("DETAIL_ERR")}</div>
-          <div className="bph-state-tech">{d.error}</div>
-          <div className="bph-btn-row">
-            <div className="bph-btn" onClick={() => cmd("back")}>{t("BTN_BACK")}</div>
-          </div>
-        </div>
-      </div>
-    );
-  }
 
   const cats = (it.cats || "").split(",").map((x) => x.trim()).filter(Boolean);
   const counts = d.counts;
@@ -96,6 +160,7 @@ export const DetailBody = ({ st, t }: { st: UiState; t: Translate }) => {
 
   return (
     <div className="bph-detail">
+      {/* 0.5.5 需求 4：图区占 2/3 —— 封面 + 地形晕渲，玩家主要想看清的是这块地长什么样 */}
       <div className="bph-dleft">
         <div className="bph-dcover">
           {it.cover ? <img src={it.cover} alt="" /> : <PlanCover it={it} />}
@@ -106,6 +171,7 @@ export const DetailBody = ({ st, t }: { st: UiState; t: Translate }) => {
           <span className="bph-dstat"><IconDownload size={13} /><span className="bph-dstat-n">{prettyCount(it.downloads, st.lang)}</span></span>
           <span className="bph-dstat"><IconArea size={13} /><span className="bph-dstat-n">{it.assets}</span></span>
         </div>
+        <TerrainPreview d={d} t={t} />
         {/* 需求 7：能不能套、缺什么，这里就说什么；不藏 */}
         <div className="bph-dapply">
           <div className="bph-dapply-t">{t("APPLY_TITLE")}</div>
@@ -116,6 +182,7 @@ export const DetailBody = ({ st, t }: { st: UiState; t: Translate }) => {
         </div>
       </div>
 
+      {/* 信息列 1/3 */}
       <div className="bph-dright">
         <div className="bph-dname">{it.name}</div>
         <div className="bph-dby">
@@ -160,7 +227,7 @@ export const DetailBody = ({ st, t }: { st: UiState; t: Translate }) => {
 
         <div className="bph-btn-row">
           <div className="bph-btn" onClick={() => cmd("back")}><IconBox size={14} /><span>{t("BTN_BACK")}</span></div>
-          <div className="bph-btn" onClick={() => cmd("like", it.id)}>{it.liked ? t("CARD_LIKED_TIP") : t("CARD_LIKE_TIP")}</div>
+          <div className="bph-btn" onClick={() => cmd("like", it.id)}><span>{it.liked ? t("CARD_LIKED_TIP") : t("CARD_LIKE_TIP")}</span></div>
         </div>
       </div>
     </div>

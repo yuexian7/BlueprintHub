@@ -114,3 +114,9 @@ export const IconWarning = ({ size = 18, color = C.action, style }: P) =>
  * 对每个模组 AddHostLocation("ui-mods", 资产目录)），所以引用写成 coui://ui-mods/images/xxx.svg。
  */
 export const LAUNCHER_GLYPH_SRC = "coui://ui-mods/images/BlueprintHub_Glyph.svg";
+
+/**
+ * 默认头像（0.5.5 需求 1）：平台没给头像、拉取失败、或 <img> 加载失败时，所有玩家看到同一张。
+ * 与入口图案同一条宿主口径（coui://ui-mods/images/…），随包发布，不碰任何账号信息。
+ */
+export const DEFAULT_AVATAR_SRC = "coui://ui-mods/images/BlueprintHub_Avatar.svg";

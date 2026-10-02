@@ -98,6 +98,33 @@ export interface DetailState {
   assets?: { name: string; kind: string; modId: string; modName: string }[];
   requiredMods?: string[];
   totalBytes?: number;
+  /** 0.5.5 需求 5：地形晕渲预览。游戏没有可编程的地形预览，这张图由蓝图自己的高程节解出来 */
+  terrain?: {
+    b64: string;          // cells×cells 灰度格 base64；空串 = 这张蓝图没动地形
+    cells: number;
+    minCm: number;
+    maxCm: number;
+    stepM: number;
+    nx: number;
+    ny: number;
+    note: "" | "big" | "missing" | string;
+    kb: number;
+  };
+}
+
+/** 0.5.5 需求 4：上传视图（图 2/3 + 信息 1/3）。区界轮廓是 0..1000 的 "x,y;x,y" 串 */
+export interface UploadViewState {
+  districtName: string;
+  ring: string;
+  areaU: number;
+  tiles: string;
+  phase: string;
+  detail: string;
+  draftPath: string;
+  bpId: string;
+  missing: string;
+  bytes: string;
+  loggedIn: string;
 }
 
 /** 个人页：本机草稿箱 + 我在工坊发过的蓝图。 */
@@ -153,9 +180,11 @@ export interface UiState {
   hooks?: { districtSection: boolean };
   upload?: UploadState;
   /** 0.5.0：面板有三个视图（需求 4 的个人页、需求 7 的详情页），由 C# 决定当前是哪个，前端不留副本 */
-  view?: "list" | "detail" | "profile" | string;
+  view?: "list" | "detail" | "profile" | "upload" | string;
   detail?: DetailState;
   profile?: ProfileState;
+  /** 0.5.5 需求 4：上传视图（市辖区面板那颗按钮把人带到这里） */
+  uploadview?: UploadViewState;
   toast?: { id: number; slug: string; kind: string };
   categories: CategoryCell[];
   menu?: {

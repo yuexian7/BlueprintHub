@@ -60,6 +60,17 @@ export const IconLogo = ({ size = 22, color = C.accent, style }: P) =>
 export const IconClose = ({ size = 16, color = C.text, style }: P) =>
   wrap(size, color, style, <><path d="M6 6l12 12" /><path d="M18 6 6 18" /></>);
 
+/* 返回：详情页/个人页回到列表。只用直线段 —— Cohtml 的 SVG 光栅对曲线命令没把握，
+   面板里的图标（心形/箭头/警告）一直靠直线描边也画得好好的。 */
+export const IconBack = ({ size = 16, color = C.text, style }: P) =>
+  wrap(size, color, style, <><path d="M14.5 5 7.5 12l7 7" /></>);
+
+export const IconBox = ({ size = 16, color = C.dim, style }: P) =>
+  wrap(size, color, style, <><path d="M4 8l8-4 8 4v8l-8 4-8-4Z" /><path d="M4 8l8 4 8-4" /><path d="M12 12v8" /></>);
+
+export const IconOutbox = ({ size = 16, color = C.dim, style }: P) =>
+  wrap(size, color, style, <><path d="M4 13v5h16v-5" /><path d="M12 4v9" /><path d="M8 9l4 4 4-4" /></>);
+
 export const IconSearch = ({ size = 15, color = C.dim, style }: P) =>
   wrap(size, color, style, <><circle cx="10.5" cy="10.5" r="5.5" /><path d="M15 15l4 4" /></>);
 

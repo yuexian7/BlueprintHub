@@ -126,7 +126,7 @@ namespace BlueprintHub.Tests
             BrowseKit.Meta m = BrowseKit.ParseMeta(File.ReadAllText(file), out err);
             Check(m != null, "真实索引可解析（" + err + "）");
             if (m == null) return;
-            Check(m.PageSize == 15, "pageSize=15 = 面板 3×5 的约定");
+            Check(m.PageSize == 20, "pageSize=20 = 面板 4×5 的约定（需求 6）");
             Check(m.Categories.Count == 7, "社区类型恰好 7 类");
             Check(m.Mirrors.Count == 3, "三条镜像（raw → Pages → jsDelivr）");
             Check(m.Mirrors[0].StartsWith("https://") && m.Mirrors[2].Contains("jsdelivr"), "镜像顺序：raw 在前、jsDelivr 兜底");
@@ -556,30 +556,37 @@ namespace BlueprintHub.Tests
                 many.Add(SampleItem("p" + i.ToString("D3"), "蓝图" + i.ToString("D3"), "作者", "park",
                     400000L + i, i, i, i, "2026-09-01T00:00:00Z"));
 
-            Check(CatalogKit.PAGE_SIZE == 15, "一页 15 张 = 3 排 × 5");
-            Check(CatalogKit.PageCount(0) == 0 && CatalogKit.PageCount(1) == 1 && CatalogKit.PageCount(16) == 2, "页数算术");
+            Check(CatalogKit.PAGE_SIZE == 20, "兜底一页 20 张 = 一排 4 张 × 5 排（需求 6）");
+            Check(CatalogKit.PageCount(0) == 0 && CatalogKit.PageCount(1) == 1 && CatalogKit.PageCount(21) == 2, "页数算术");
+            Check(CatalogKit.PageCount(37, 15) == 3 && CatalogKit.PageCount(37, 20) == 2, "页数按调用方给的每页张数算（索引说 15 就 15，不能拿常量硬切）");
             Check(CatalogKit.PageCount(BrowseKit.MaxItems) == BrowseKit.MAX_ALL_PAGES, "全量上限与页数自洽（" + BrowseKit.MaxItems + "）");
 
             BrowseKit.Query q = new BrowseKit.Query { Area = "all", Sort = "total", Page = 1 };
             BrowseKit.Result r = BrowseKit.Run(many, q);
-            Check(r.Pages == 3 && r.Slice.Count == 15, "第 1 页 15 张，共 3 页");
+            Check(r.Pages == 2 && r.Slice.Count == 20, "第 1 页 20 张，共 2 页");
             q.Page = 3;
             r = BrowseKit.Run(many, q);
-            Check(r.Slice.Count == 7, "末页装剩下 7 张");
+            Check(r.Page == 2 && r.Slice.Count == 17, "末页装剩下 17 张");
             q.Page = 99;
             r = BrowseKit.Run(many, q);
-            Check(r.Page == 3 && r.Slice.Count == 7, "页码越界夹到末页，而不是给空白");
+            Check(r.Page == 2 && r.Slice.Count == 17, "页码越界夹到末页，而不是给空白");
             q.Page = -5;
             Check(BrowseKit.Run(many, q).Page == 1, "页码负数夹回第 1 页");
 
             // 翻页不能出现重复或漏项
             HashSet<string> seen = new HashSet<string>();
-            for (int p = 1; p <= 3; p++)
+            for (int p = 1; p <= 2; p++)
             {
                 q.Page = p;
                 foreach (ListItem it in BrowseKit.Run(many, q).Slice) seen.Add(it.Id);
             }
-            Check(seen.Count == 37, "三页合起来不重不漏（" + seen.Count + "）");
+            Check(seen.Count == 37, "两页合起来不重不漏（" + seen.Count + "）");
+            for (int p = 1; p <= 3; p++) { q.Page = p; }
+
+            // 索引还是老值（15 张一页）时，客户端必须跟着索引切：分页错位是这类 bug 最刺眼的表现
+            BrowseKit.Query old = new BrowseKit.Query { Area = "all", Sort = "total", Page = 1, PageSize = 15 };
+            BrowseKit.Result ro = BrowseKit.Run(many, old);
+            Check(ro.Pages == 3 && ro.Slice.Count == 15, "线上索引说 15 就按 15 切（" + ro.Pages + " 页）");
         }
 
         // ---------------- 质心 / 相对高度 ----------------
@@ -696,8 +703,15 @@ namespace BlueprintHub.Tests
             Check(BrowseKit.ULabel(388508L) == "6070u", "面积按 u：一格区块 = 6070u（需求 6，界面上不再出现㎡）");
             Check(BrowseKit.ULabel(32000L) == "500u", "面积按 u：32000㎡ = 500u");
             Check(BrowseKit.UValue(63L) == "1", "不足一格也报 1u：0u 在界面上等于「这张蓝图没有面积」");
-            Check(BrowseKit.AreaTextFull(3105032L, CatalogKit.TILE_AREA_M2) == "48516u · 8 区块", "全称：u 打头，区块数当补充量");
-            Check(BrowseKit.TilesValue(194254L, CatalogKit.TILE_AREA_M2) == "0.5", "区块数：半块写 0.5");
+            // 0.5.0 需求 3：区块数保留两位小数（整块仍然只写整数）。参照整句用「恰好 1 区块」的面积，
+            // 这样 u 与区块两个数都是确定的，不会被两位小数改出第三种写法。
+            Check(BrowseKit.AreaTextFull(388508L, CatalogKit.TILE_AREA_M2) == "6070u · 1 区块", "全称：u 打头，区块数当补充量");
+            Check(BrowseKit.TilesValue(194254L, CatalogKit.TILE_AREA_M2) == "0.50", "半块写两位小数：0.50（需求 3）");
+            Check(BrowseKit.TilesValue(128000L, CatalogKit.TILE_AREA_M2) == "0.33", "0.329… 补到两位：0.33");
+            Check(BrowseKit.TilesValue((long)Math.Round(CatalogKit.TILE_AREA_M2 * 2.1d), CatalogKit.TILE_AREA_M2) == "2.10",
+                "小数不满一位也要占满两位：2.10 而不是 2.1");
+            Check(BrowseKit.TilesValue((long)Math.Round(CatalogKit.TILE_AREA_M2 * 3), CatalogKit.TILE_AREA_M2) == "3",
+                "整块仍然只写整数：3 而不是 3.00");
             Check(BrowseKit.TileUValue() == "6070.4", "菜单条那句「1 地图区块 ≈ Nu」的数由常量现算，不写死");
 
             DateTime now = new DateTime(2026, 9, 27, 12, 0, 0, DateTimeKind.Utc);
@@ -771,7 +785,7 @@ namespace BlueprintHub.Tests
                 if (!File.Exists(page)) { Check(false, "对照：第 " + p + " 页文件存在"); return; }
                 List<ListItem> items = BrowseKit.ParseItems(File.ReadAllText(page), out err);
                 if (items == null) { Check(false, "对照：第 " + p + " 页可解析"); return; }
-                if (p == 1) Check(items.Count == Math.Min(15, meta.Total), "对照：首页恰好装 pageSize 张（" + items.Count + "）");
+                if (p == 1) Check(items.Count == Math.Min(meta.PageSize, meta.Total), "对照：首页恰好装 pageSize 张（" + items.Count + "）");
                 foreach (ListItem it in items)
                 {
                     loaded++;
@@ -837,7 +851,7 @@ namespace BlueprintHub.Tests
                 Check(a <= 0L || CatalogKit.U(a) >= 1L, "任何正面积至少 1u（界面上不许出现 0u 的蓝图）：" + a);
             }
             Check(BrowseKit.UValue(7762580L) == "121290", "u 数不带千分位：卡片脚注只有百来 rem 宽");
-            Check(BrowseKit.TilesValue(776258000L, CatalogKit.TILE_AREA_M2) == "1998", "满 100 区块不写小数");
+            Check(BrowseKit.TilesValue(776258000L, CatalogKit.TILE_AREA_M2) == "1998.05", "大数一样保留两位（需求 3：不再四舍五入成整数）");
 
             // 相对时间：档位 + 数字必须能还原 0.2.0 那句中文（两套判据不许漂开）
             DateTime now = new DateTime(2026, 9, 27, 12, 0, 0, DateTimeKind.Utc);

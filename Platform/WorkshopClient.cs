@@ -312,9 +312,26 @@ namespace BlueprintHub.Platform
             return cache;
         }
 
+        /// <summary>
+        /// 文件版哈希：**流式**读，一次只搬 64 KB。
+        /// 0.5.0 需求 8 改的：这里原来是 `File.ReadAllBytes(file)` —— 一张大区的分节可以到十几 MB，
+        /// 为了算 16 位哈希先把整块搬进内存，等于每次校验都制造一次 LOH 分配（GC 卡的主线程正是游戏主线程）。
+        /// 结果与字节版完全同值（同一份 Hash16），只是不再一次性占住那么多内存。
+        /// </summary>
         public static string ShortHashOf(string file)
         {
-            try { return ShortHashOf(File.ReadAllBytes(file)); }
+            if (string.IsNullOrEmpty(file)) return string.Empty;
+            try
+            {
+                using (var fs = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read, 65536, FileOptions.SequentialScan))
+                using (var sha = System.Security.Cryptography.SHA256.Create())
+                {
+                    byte[] hash = sha.ComputeHash(fs);
+                    var sb = new StringBuilder(16);
+                    for (int i = 0; i < 8; i++) sb.Append(hash[i].ToString("x2", CultureInfo.InvariantCulture));   // 与 Bpc/BlueprintId.Hash16 逐字节同口径
+                    return sb.ToString();
+                }
+            }
             catch { return string.Empty; }
         }
 

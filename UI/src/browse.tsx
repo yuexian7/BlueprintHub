@@ -208,6 +208,22 @@ const Arrow = ({ left, off, onGo }: { left: boolean; off: boolean; onGo: () => v
   </div>
 );
 
+/**
+ * 首页 / 末页（需求 6）：一页 20 张之后翻页次数变少但每次跳得更远，来回翻更费事，
+ * 所以两端各给一颗双箭头。图形仍然用 path 画（Cohtml 不吃 emoji，也不该往界面里塞字符实体）。
+ */
+const Edge = ({ left, off, tip, onGo }: { left: boolean; off: boolean; tip: string; onGo: () => void }) => (
+  <div className={"bph-pg bph-pg-edge" + (off ? " bph-pg-off" : "")} title={off ? "" : tip}
+    onClick={() => { if (!off) onGo(); }}>
+    <svg width="15" height="12" viewBox="0 0 26 24" xmlns="http://www.w3.org/2000/svg">
+      <path d={left ? "M14 5l-7 7 7 7" : "M12 5l7 7-7 7"} fill="none" stroke={off ? C.dim : C.text}
+        strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+      <path d={left ? "M21 5l-7 7 7 7" : "M5 5l7 7-7 7"} fill="none" stroke={off ? C.dim : C.text}
+        strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  </div>
+);
+
 export const Pager = ({ st, t }: { st: UiState; t: Translate }) => {
   const m = st.menu!;
   if (m.pages <= 0) return null;
@@ -220,9 +236,11 @@ export const Pager = ({ st, t }: { st: UiState; t: Translate }) => {
   }
   return (
     <div className="bph-pager">
+      <Edge left off={m.page <= 1} tip={t("PAGER_FIRST")} onGo={() => cmd("page", 1)} />
       <Arrow left off={m.page <= 1} onGo={() => cmd("page", m.page - 1)} />
       {cells.map((n) => <PageCell key={n} n={n} cur={m.page} onGo={(v) => cmd("page", v)} />)}
       <Arrow left={false} off={m.page >= m.pages} onGo={() => cmd("page", m.page + 1)} />
+      <Edge left={false} off={m.page >= m.pages} tip={t("PAGER_LAST")} onGo={() => cmd("page", m.pages)} />
       <span className="bph-count">
         {t("PAGER_TOTAL", { total: m.total })}
         {st.truncated ? " · " + t("TRUNC_NOTE", { max: st.maxItems || 300 }) : ""}
@@ -282,8 +300,11 @@ export const BrowseBody = ({ st, t }: { st: UiState; t: Translate }) => (
       <MenuBar st={st} t={t} />
       {st.status === "ready" && st.items.length > 0 ? (
         <>
-          <div className="bph-grid">
-            {st.items.map((it) => <Card key={it.id} it={it} t={t} lang={st.lang} />)}
+          {/* 网格放进滚动容器里：一页 20 张本来就超出一屏，让它滚，而不是像 0.4.0 那样被裁到面板底（需求 1） */}
+          <div className="bph-scroll">
+            <div className="bph-grid">
+              {st.items.map((it) => <Card key={it.id} it={it} t={t} lang={st.lang} />)}
+            </div>
           </div>
           <Pager st={st} t={t} />
         </>

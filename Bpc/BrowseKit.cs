@@ -16,7 +16,7 @@ namespace BlueprintHub.Bpc
     /// </summary>
     public static class BrowseKit
     {
-        public const int MAX_ALL_PAGES = 20;          // 20 × 15 = 300 张封顶
+        public const int MAX_ALL_PAGES = 20;          // 20 页 × 每页张数（0.5.0 起 20）= 400 张封顶
         public static int MaxItems => MAX_ALL_PAGES * CatalogKit.PAGE_SIZE;
 
         // ---------- index.json ----------
@@ -211,12 +211,13 @@ namespace BlueprintHub.Bpc
             }
 
             r.Total = r.Items.Count;
-            r.Pages = CatalogKit.PageCount(r.Total);
+            int ps = q.PageSize > 0 ? q.PageSize : CatalogKit.PAGE_SIZE;
+            r.Pages = CatalogKit.PageCount(r.Total, ps);
             int page = q.Page < 1 ? 1 : q.Page;
             if (r.Pages > 0 && page > r.Pages) page = r.Pages;      // 越界夹到末页：给空白页比给个假页码更糟
             if (r.Pages == 0) page = 1;                             // 空结果集仍然报「第 1 页」，前端据此不画分页条
-            int from = (page - 1) * CatalogKit.PAGE_SIZE;
-            int take = Math.Min(CatalogKit.PAGE_SIZE, r.Items.Count - from);
+            int from = (page - 1) * ps;
+            int take = Math.Min(ps, r.Items.Count - from);
             if (take < 0) take = 0;
             r.Page = page;
             r.Slice = new List<ListItem>(take);
@@ -243,6 +244,12 @@ namespace BlueprintHub.Bpc
             public string Area;         // all | small | medium | large
             public string Sort;         // CatalogKit.SortIds 之一
             public int Page;
+            /// <summary>
+            /// 一页几张。**必须来自 catalog/index.json 的 pageSize**，不能用编译期常量：
+            /// 线上索引说 15 而客户端按 20 切，玩家会看到重复与漏条目（分页错位是这类 bug 最刺眼的表现）。
+            /// 0 = 未知，退回 CatalogKit.PAGE_SIZE。
+            /// </summary>
+            public int PageSize;
         }
 
         public sealed class Result
@@ -275,13 +282,16 @@ namespace BlueprintHub.Bpc
             return UValue(areaM2) + "u";
         }
 
-        /// <summary>区块数（不带单位）：整块不写小数，非整块写一位，≥100 不带小数。</summary>
+        /// <summary>
+        /// 区块数（不带单位）。0.5.0 需求 3：**小数保留两位**（0.3 → 0.33、2.1 → 2.10），
+        /// 整块仍然只写整数（「3 区块」比「3.00 区块」好读，而且玩家真的会碰到整块）。
+        /// 判整块的容差跟着位数收：两位小数就是 ±0.005，否则 2.999 会被显示成 3。
+        /// </summary>
         public static string TilesValue(long areaM2, double tileAreaM2)
         {
             double t = tileAreaM2 > 0 ? areaM2 / tileAreaM2 : 0d;
-            if (t >= 100d) return t.ToString("F0", CultureInfo.InvariantCulture);
-            if (Math.Abs(t - Math.Round(t)) < 0.05d) return ((long)Math.Round(t)).ToString(CultureInfo.InvariantCulture);
-            return t.ToString("0.#", CultureInfo.InvariantCulture);
+            if (Math.Abs(t - Math.Round(t)) < 0.005d) return ((long)Math.Round(t)).ToString(CultureInfo.InvariantCulture);
+            return t.ToString("0.00", CultureInfo.InvariantCulture);
         }
 
         /// <summary>「1 地图区块 ≈ 6065u」里那个数：由 TILE_AREA_M2 / U_AREA_M2 现算，不写死。</summary>
@@ -296,14 +306,10 @@ namespace BlueprintHub.Bpc
             return ULabel(areaM2) + " · " + TilesLabel(areaM2, tileAreaM2);
         }
 
-        /// <summary>区块数标签：整块不写小数，非整块写一位（「0.5 区块」）。</summary>
+        /// <summary>区块数标签（参照实现，T3 拿它当判据）：数字部分**只有一条出处** = TilesValue，0.5.0 起两位小数。</summary>
         public static string TilesLabel(long areaM2, double tileAreaM2)
         {
-            double t = tileAreaM2 > 0 ? areaM2 / tileAreaM2 : 0d;
-            string v = t >= 100d ? t.ToString("F0", CultureInfo.InvariantCulture)
-                : Math.Abs(t - Math.Round(t)) < 0.05d ? ((long)Math.Round(t)).ToString(CultureInfo.InvariantCulture)
-                : t.ToString("0.#", CultureInfo.InvariantCulture);
-            return v + " 区块";
+            return TilesValue(areaM2, tileAreaM2) + " 区块";
         }
 
         /// <summary>

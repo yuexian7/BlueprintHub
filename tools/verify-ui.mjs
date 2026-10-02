@@ -43,8 +43,13 @@ const CASES = [
   { name: "两个下拉互斥（需求 5）", q: "?act=click:.bph-drop-btn;wait:200;clickN:.bph-drop-btn=1", counts: [["bph-drop-menu", 1]], has: ["最晚创建"] },
   { name: "点外面收起（需求 5）", q: "?act=click:.bph-drop-btn;wait:200;click:.bph-drop-scrim", counts: [["bph-drop-menu", 0]] },
   { name: "顶栏：提示语 + 登录框（需求 3/4）", q: "", has: ["分享蓝图请进入市辖区面板上传！", "bph-login-box", "登录"] },
-  { name: "登录后换成头像（需求 4）", q: "?logged=1", has: ["bph-avatar"], not: ["bph-login-box"] },
-  { name: "卡片面积一律讲 u（需求 6）", q: "", has: ["12480u · 2.1 区块", "3900u · 0.6 区块"], not: ["㎡", "km²"] },
+  // 需求 4 报的就是「登录两个字没显示」：文字必须真的在 DOM 里（Cohtml 的 flex 容器不吃裸文本，所以包了 span）
+  { name: "登录两个字真的画出来（需求 4）", q: "", has: ["bph-login-box", ">登录<"] },
+  { name: "已登录：首字母块 + 进模组个人页（需求 4）", q: "?logged=1&avatar=none", has: ["bph-avatar-ini"], not: ["bph-login-box", ">登录<"] },
+  { name: "登录后换成头像（需求 4）", q: "?logged=1&avatar=/files/avatar.svg", has: ["bph-avatar", "avatar.svg"], not: ["bph-login-box", ">登录<"] },
+  { name: "卡片面积一律讲 u（需求 6）", q: "?demo=24", has: ["3200u · 0.53 区块", "900u · 0.15 区块"], not: ["㎡", "km²"] },
+  // 需求 3：小数一律两位；整块仍然只写整数（"1 区块"，不是 "1.00"）
+  { name: "区块数两位小数（需求 3）", q: "?demo=24", has: ["1800u · 0.30 区块", "6100u · 1 区块"], not: ["0.3 区块", "1.00 区块"] },
   { name: "市辖区面板的上传按钮（需求 2）", q: "?dpanel=1&logged=1", has: ["bph-dpanel", "上传蓝图"] },
   { name: "未登录时不给按（需求 2/4）", q: "?dpanel=1", has: ["bph-dneed", "登录 Paradox 账号后才能上传蓝图"], not: ["bph-form"] },
   { name: "表单：名称 + 7 个类型芯片（需求 2/8）", q: "?dpanel=1&logged=1&act=click:.bph-btn-main", has: ["bph-form", "value=\"滨江新区\"", "社区类型", "简介（可留空）"], counts: [["bph-chip ", 1], ["bph-chip\"", 6]] },
@@ -56,9 +61,36 @@ const CASES = [
   { name: "失败态说人话（需求 2）", q: "?dpanel=1&logged=1&uphase=failed", has: ["bph-fail", "这个市辖区内容太多", "单张上限 4000"] },
   { name: "钩子没挂上时留兜底入口（需求 2）", q: "?nohook=1", has: ["bph-fallback"] },
   { name: "钩子挂上了就不该看到兜底（需求 2）", q: "", not: ["bph-fallback"] },
-  { name: "词条没漏：DOM 里不许出现裸 slug", q: "?cat=public_service&sort=createdAsc&area=large", not: ["CAT_", "SORT_", "AREA_", "DESC_", "AGO_", "DUPLOAD_", "ERR_", "EMPTY_"] },
+  { name: "词条没漏：DOM 里不许出现裸 slug", q: "?cat=public_service&sort=createdAsc&area=large", not: ["CAT_", "SORT_", "AREA_", "DESC_", "AGO_", "DUPLOAD_", "ERR_", "EMPTY_", "DETAIL_", "PROFILE_", "SECTION_", "APPLY_", "SPEC_"] },
+  { name: "详情页词条也没漏（需求 7）", q: "?view=detail&demo=24", not: ["DETAIL_", "SECTION_", "APPLY_", "bph-ddim"] },
+  { name: "个人页词条也没漏（需求 4）", q: "?view=profile&logged=1", not: ["PROFILE_", "CAT_", "SECTION_", "DETAIL_"] },
   { name: "英文面板同一批词条", q: "?lang=en-US&cat=public_service", has: ["Public Services", "government offices"] },
+  // 需求 5 的另一半：**玩家自己填的数据不参与本地化**。切到英文界面时中文蓝图名必须原样还在 ——
+  // 一旦哪天有人把 it.name 塞进 t()，这条就会红（蓝图名被机器翻译改一次就永久失真）。
+  { name: "切语言不动玩家数据（需求 5）", q: "?lang=en-US&demo=24", has: ["河滨住宅街区", "大学路文教片"], not: ["Riverside Residential"] },
+  { name: "繁体界面下数据仍是原文（需求 5）", q: "?lang=zh-HANT&demo=24", has: ["老城产业片区", "临港仓储区"] },
+  // 需求 5：其余官方语言各有一份表 —— 抽两份判「真的换了一套句子、且没有裸 slug」
+  { name: "德文面板用的是德文表（需求 5）", q: "?lang=de-DE&cat=public_service", has: ["Öffentliche Dienste", "Blaupausen-Werkstatt"], not: ["CAT_public_service", "蓝图工坊", "bph-ddim"] },
+  { name: "日文个人页走日文表（需求 5）", q: "?lang=ja-JP&view=profile&logged=1", has: ["ブループリント工房", "下書き"], not: ["PROFILE_", "DETAIL_"] },
   { name: "cs2/ui 缺席时的降级入口", q: "?closed=1&native=0", has: ["bph-launch"] },
+  // ---- 0.5.0 新增的九条里能静态判的部分 ----
+  { name: "入口方块用随包 SVG 文件（需求 2）", q: "?closed=1&native=0", has: ["images/BlueprintHub_Glyph.svg"], not: ["data:image"] },
+  { name: "一排 4 张 × 一页 20 张（需求 6）", q: "?demo=28", counts: [["bph-card", 20]], has: ["共 28 张"] },
+  { name: "网格是可滚动外层 + 内容层（需求 1）", q: "?demo=28", counts: [["bph-scroll", 1], ["bph-grid", 1]] },
+  // 首页/末页那颗在**能往那边走**的时候才有 tooltip（到头就禁）：两半分别在第 1 页和第 2 页判
+  { name: "页脚有首页/末页两颗（需求 6）", q: "?demo=28", has: ["最后一页"], counts: [["bph-pg-edge", 2]] },
+  { name: "末页那颗在第 1 页是亮的（需求 6）", q: "?demo=28&act=clickN:.bph-pg-edge=1;wait:400", has: ["bph-pg-on\">2", "共 28 张"] },
+  { name: "首页那颗从末页跳回来（需求 6）", q: "?demo=28&page=2&act=clickN:.bph-pg-edge=0;wait:400", has: ["bph-pg-on\">1"] },
+  { name: "末页按钮真的跳到末页（需求 6）", q: "?demo=28&act=clickN:.bph-pg-edge=1;wait:400", has: ["bph-card"], counts: [["bph-card", 8]] },
+  // 索引点击的写法是 clickN:<选择器>=<序号>（click: 后面跟的是纯选择器，带 =0 会变成找不到元素）
+  { name: "点卡片进详情（需求 7）", q: "?demo=24&act=clickN:.bph-card=0;wait:600", has: ["bph-detail", "构成", "套用这张蓝图"], budget: 4200 },
+  { name: "个人页按钮进模组个人页（需求 4）", q: "?logged=1&act=click:.bph-avatar;wait:600", has: ["bph-profile", "草稿箱", "作者键："], not: ["bph-grid"], budget: 4200 },
+  { name: "详情页返回键回列表（需求 7）", q: "?demo=24&act=clickN:.bph-card=0;wait:500;click:.bph-btn;wait:500", has: ["bph-grid"], not: ["bph-detail"], budget: 5200 },
+  { name: "详情页列分节与资产（需求 7）", q: "?view=detail&demo=24", has: ["地形", "路网", "物件", "功能区", "区界", "资产（"], not: ["SECTION_terrain"] },
+  { name: "详情失败态给一句人话（需求 7）", q: "?view=detail&derr=no-response", has: ["详情没拿到", "bph-btn"] },
+  { name: "上传界面标了封面与截图规格（需求 7）", q: "?dpanel=1&logged=1&act=click:.bph-btn-main", has: ["封面与截图规格", "640×360", "24 MB"] },
+  { name: "个人页：草稿箱与我发布的（需求 4）", q: "?view=profile&logged=1&uphase=done", has: ["草稿箱（1）", "作者键：", "已登录 Paradox 账号"] },
+  { name: "个人页不露账号信息（需求 1 的硬约束）", q: "?view=profile&logged=1", not: ["SteamID", "7656119", "paradox", "邮箱"] },
 ];
 
 const profile = path.join(os.tmpdir(), "BlueprintHub", "chrome-verify-" + Date.now().toString(16));

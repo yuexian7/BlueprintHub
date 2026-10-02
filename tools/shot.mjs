@@ -59,6 +59,19 @@ const SHOTS = [
   { name: "18-nohook", q: "?nohook=1", note: "钩子没挂上时主面板的兜底入口（不是死路）" },
   { name: "19-account", q: "?logged=1", note: "需求 4：登录后顶栏显示头像" },
   { name: "20-fallback-btn", q: "?native=0", note: "cs2/ui 拿不到时的降级入口方块" },
+  // ---- 0.5.0 点名的九条 ----
+  { name: "21-grid-4x5", q: "?demo=28", note: "需求 6：一排 4 张 × 一页 20 张（页脚两端各一颗直跳键）" },
+  { name: "22-search-scroll", q: "?demo=28&q=片区", note: "需求 1：结果多了以后网格自己滚，不再被裁到面板底" },
+  { name: "23-decimals", q: "?demo=24", note: "需求 3：区块数两位小数（0.30 / 整块仍然 1）" },
+  { name: "24-glyph", q: "?closed=1&native=0", note: "需求 2：入口方块图案 = 蓝图 + HUB 字样（降级自绘那一支）" },
+  { name: "25-login-text", q: "", note: "需求 4：未登录时那颗按钮上的「登录」两个字要真的看得见" },
+  { name: "26-initials", q: "?logged=1&avatar=none", note: "需求 4：已登录但平台没给头像 → 首字母块，不留空白" },
+  { name: "27-detail", q: "?view=detail&demo=24", note: "需求 7：详情页（构成 / 分节 / 资产 / 套用什么说法）" },
+  { name: "28-detail-err", q: "?view=detail&derr=no-response", note: "需求 7：详情拉不到时的一句人话" },
+  { name: "29-profile", q: "?view=profile&logged=1&uphase=done", note: "需求 4：模组个人页（草稿箱 + 我发布的）" },
+  { name: "30-spec", q: "?dpanel=1&logged=1&act=click:.bph-btn-main;wait:300", note: "需求 7：上传界面里的封面/截图规格" },
+  { name: "31-en-detail", q: "?lang=en-US&view=detail", note: "需求 5：英文详情（玩家数据不翻译，界面句子走词条）" },
+  { name: "32-zh-tw", q: "?lang=zh-HANT&view=profile&logged=1", note: "需求 5：繁体个人页" },
 ];
 
 const only = opt("only", "");

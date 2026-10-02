@@ -47,6 +47,12 @@ namespace BlueprintHub.Systems.UI
         private float m_ToastUntil;
         private int m_ToastId;
 
+        /// <summary>
+        /// 面板当前在哪一屏（需求 4 的个人页、需求 7 的详情页）。**状态只存在 C# 这一份**，
+        /// 前端只渲染并回报动作 —— 两边各存一份就会分叉（0.3.x 的透明度就是这么对不上的）。
+        /// </summary>
+        private string m_View = "list";
+
         public bool Visible { get; private set; }
 
         // ---------------- 生命周期 ----------------
@@ -121,12 +127,34 @@ namespace BlueprintHub.Systems.UI
 
         protected override void OnDestroy()
         {
+            // 需求 9（卸载不留尾巴）：先把所有在飞的后台活儿作废，再拆虚拟主机。
+            // 顺序反过来的话，某个封面续集会往一个已经没人要的目录里写文件，还会顺带刷一条超时警告。
+            try { CatalogService cs = CatalogService.Instance; if (cs != null) cs.CancelAll(); }
+            catch (Exception ex) { BlueprintHubMod.log.Warn("catalog cancel: " + ex.GetType().Name); }
+            try { DetailService.CancelAll(); } catch (Exception ex) { BlueprintHubMod.log.Warn("detail cancel: " + ex.GetType().Name); }
+            try { ProfileService.CancelAll(); } catch (Exception ex) { BlueprintHubMod.log.Warn("profile cancel: " + ex.GetType().Name); }
+
+            // 本机计数落盘 + 头像删除：头像那张 PNG 只有模组在的时候才有人看，卸载了它就是纯垃圾
+            try { LocalLibrary.Flush("UISystem.OnDestroy"); }
+            catch (Exception ex) { BlueprintHubMod.log.Warn("flush: " + ex.GetType().Name); }
+            try { Platform.AccountKit.DeleteAvatar(); }
+            catch (Exception ex) { BlueprintHubMod.log.Warn("avatar cleanup: " + ex.GetType().Name); }
+
             try
             {
                 if (UIManager.defaultUISystem != null)
                     UIManager.defaultUISystem.RemoveHostLocation(LocalLibrary.CoverHost);
             }
             catch (Exception ex) { BlueprintHubMod.log.Warn("RemoveHostLocation: " + ex.GetType().Name); }
+
+            // 区面板那条条目**没有公开的移除口**（FACT：SelectedInfoUISystem 只有 AddBottomSection，
+            // m_BottomSections 是 private）→ 唯一能做的安全动作是让它从此不再报 visible，
+            // 免得模组拆了还在往 JS 送一个没人认得的 section 类型。
+            try { DistrictUploadSection.JsHookOk = false; } catch (Exception) { }
+
+            Visible = false;
+            BlueprintHubMod.PanelVisible = false;
+            m_View = "list";
             if (Instance == this) Instance = null;
             base.OnDestroy();
         }
@@ -144,15 +172,29 @@ namespace BlueprintHub.Systems.UI
             if (on) CatalogService.Ensure().Refresh(false);
             else
             {
-                // 关面板就把临时目录收回上限：这一页看过的封面 + 头像 + 当前草稿预览留着，其余清掉
-                System.Collections.Generic.HashSet<string> keep = new System.Collections.Generic.HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                foreach (string n in PanelCacheKeepHint()) if (!string.IsNullOrEmpty(n)) keep.Add(n);
-                if (!string.IsNullOrEmpty(UploadService.CoverUrl))
+                // 关面板 = 回到列表页：详情那一屏的请求作废（它在飞的续集之后不会再写状态）
+                m_View = "list";
+                DetailService.Close();
+
+                // 关面板就把临时目录收回上限：这一页看过的封面 + 头像 + 当前草稿预览留着，其余清掉。
+                // 需求 8：真正扫盘删文件整段挪到线程池 —— 原来这一步在**关面板那一下**的主线程上跑
+                // GetFiles(AllDirectories) + 排序 + 逐个删除，缓存攒满 96 个文件时那就是肉眼可见的一次卡顿。
+                // 保留名单在这里算（只是内存里的字符串），跨线程只传名单，不传绑定也不传状态。
+                System.Collections.Generic.List<string> keepNames = PanelCacheKeepHint();
+                try
                 {
-                    int slash = UploadService.CoverUrl.LastIndexOf('/');
-                    if (slash >= 0) keep.Add(UploadService.CoverUrl.Substring(slash + 1));
+                    System.Threading.ThreadPool.QueueUserWorkItem(_ =>
+                    {
+                        try
+                        {
+                            System.Collections.Generic.HashSet<string> keep =
+                                new System.Collections.Generic.HashSet<string>(keepNames, StringComparer.OrdinalIgnoreCase);
+                            LocalLibrary.PruneTemp(keep, LocalLibrary.TEMP_KEEP_FILES, LocalLibrary.TEMP_KEEP_BYTES);
+                        }
+                        catch (Exception ex) { BlueprintHubMod.log.Warn("PruneTemp(bg): " + ex.GetType().Name); }
+                    });
                 }
-                LocalLibrary.PruneTemp(keep, LocalLibrary.TEMP_KEEP_FILES, LocalLibrary.TEMP_KEEP_BYTES);
+                catch (Exception ex) { BlueprintHubMod.log.Warn("PruneTemp queue: " + ex.GetType().Name); }
             }
             Bump();
             BlueprintHubMod.log.Info("面板 " + (on ? "打开" : "关闭"));
@@ -182,6 +224,17 @@ namespace BlueprintHub.Systems.UI
                 }
             }
             catch (Exception) { /* 拿不到清单就只保头像，反正都是可再生的 */ }
+            try
+            {
+                // 当前草稿的预览封面也保住：市辖区面板那颗按钮一直显示着它，删了不会自己长回来
+                if (!string.IsNullOrEmpty(UploadService.CoverUrl))
+                {
+                    int slash = UploadService.CoverUrl.LastIndexOf('/');
+                    if (slash >= 0 && slash + 1 < UploadService.CoverUrl.Length)
+                        keep.Add(UploadService.CoverUrl.Substring(slash + 1));
+                }
+            }
+            catch (Exception) { }
             return keep;
         }
 
@@ -238,13 +291,22 @@ namespace BlueprintHub.Systems.UI
                     case "retry": svc.Refresh(true); break;
                     case "like": Vote(svc, arg, "likes"); break;
                     case "dl": Vote(svc, arg, "downloads"); break;
-                    case "detail": Toast("SOON_DETAIL", "info"); break;
+
+                    // ---- 0.5.0 需求 7：详情页（点卡片 = 拉这张蓝图的 meta.json，只在这一屏才发这个请求）----
+                    case "detail": OpenDetail(svc, arg); break;
+                    case "profile": OpenProfile(); break;
+                    case "back": GoList(); break;
 
                     // ---- 0.4.0：右上角那颗是账号按钮；上传在市辖区面板（需求 2/3/4）----
                     // 前端把它那半条钩子挂上没有：两边都成了才算「市辖区面板里有按钮」
-                    case "hookok": m_JsHookOk = arg == "1"; Bump(); break;
+                    case "hookok":
+                        m_JsHookOk = arg == "1";
+                        // 明确听到 0 才把区面板那颗按钮也关掉：C# 写了 section 而 JS 里没有对应组件，
+                        // 游戏的 selectedInfoSectionComponents[type] 取到 undefined 就是一条控制台报错（需求 9）。
+                        DistrictUploadSection.JsHookOk = arg != "0";
+                        Bump();
+                        break;
                     case "account": Platform.AccountKit.SignIn(); break;
-                    case "profile": Platform.AccountKit.OpenProfile(); break;
                     case "upload": SubmitUpload(arg); break;
                     case "uploadreset": UploadService.Reset(); break;
 
@@ -288,7 +350,11 @@ namespace BlueprintHub.Systems.UI
             // 采集是同步跑的（一次点击几百毫秒，理由见 DistrictCapture 的线程口径注释）：
             // 所以回来就能定相位，Toast 报的是真实结果，而不是「我开始了」。
             UploadService.Start(UploadService.ReadyDistrict, name, cat, desc);
-            if (UploadService.State == UploadService.Phase.Done) Toast("DUPLOAD_OK", "ok");
+            if (UploadService.State == UploadService.Phase.Done)
+            {
+                Toast("DUPLOAD_OK", "ok");
+                ProfileService.Refresh(true);        // 刚生成的那张必须出现在个人页的草稿箱里（需求 4）
+            }
             else if (UploadService.State == UploadService.Phase.Failed)
                 Toast(UploadService.Detail != null && UploadService.Detail.StartsWith("too-big", StringComparison.Ordinal)
                     ? "DUPLOAD_TOO_BIG" : "DUPLOAD_FAIL", "warn");
@@ -304,6 +370,53 @@ namespace BlueprintHub.Systems.UI
                 Bump();
             }
             else Toast("VOTE_DUP", "warn");
+        }
+
+        // ---------------- 三个视图（需求 4 / 7）----------------
+
+        /// <summary>
+        /// 点卡片：进详情页。列表项已经在内存里（名字/封面/计数），所以这里只补 meta.json 那一块，
+        /// 而且 <see cref="DetailService"/> 对同一张蓝图只发一次请求 —— 返回列表再点进来不打网络。
+        /// </summary>
+        private void OpenDetail(CatalogService svc, string bpId)
+        {
+            if (string.IsNullOrEmpty(bpId)) return;
+            ListItem found = null;
+            IReadOnlyList<ListItem> items = svc.Items;
+            for (int i = 0; i < items.Count; i++)
+            {
+                ListItem it = items[i];
+                if (it != null && it.Id == bpId) { found = it; break; }
+            }
+            if (found == null)
+            {
+                BlueprintHubMod.log.Warn("详情：目录里找不到 " + bpId);
+                Toast("DETAIL_ERR", "warn");
+                return;
+            }
+            m_View = "detail";
+            DetailService.Show(bpId, found);
+            Bump();
+        }
+
+        /// <summary>
+        /// 个人页（需求 4：已经登录时点右上角那颗应该到**模组自己的**个人页，而不是平台的账号页）。
+        /// 草稿箱要扫盘，所以整段交后台（DetailService/ProfileService 都不在主线程读盘）；
+        /// 限流由 ProfileService 自己管：只有生成过新草稿才 force 一次。
+        /// </summary>
+        private void OpenProfile()
+        {
+            m_View = "profile";
+            ProfileService.Refresh(false);
+            Bump();
+        }
+
+        /// <summary>返回列表：关掉详情（顺带掐掉在飞的 meta 请求），个人页的快照留着，下次进来不重扫。</summary>
+        private void GoList()
+        {
+            m_View = "list";
+            DetailService.Close();
+            Bump();
         }
 
         // ---------------- C# → 前端 ----------------
@@ -373,6 +486,7 @@ namespace BlueprintHub.Systems.UI
             w.BeginObj();
             w.Num("seq", m_CacheSeq);
             w.Bool("visible", Visible);
+            w.Str("view", m_View);
             w.Num("opacity", opacityPercent / 100d);
             w.Str("lang", LocaleTable.ActiveLocale);
             w.Bool("dev", WorkshopClient.UsingDevCatalog);
@@ -407,17 +521,23 @@ namespace BlueprintHub.Systems.UI
             w.Str("statusSlug", string.IsNullOrEmpty(svc.StatusSlug) ? SlugForStatus(status) : svc.StatusSlug);
             w.Str("statusDetail", svc.StatusDetail ?? string.Empty);
             w.Bool("truncated", svc.Truncated);
-            w.Num("maxItems", BrowseKit.MAX_ALL_PAGES * CatalogKit.PAGE_SIZE);
+            // 一页几张由**索引**说了算（需求 6 改成 20 之后，线上没重新生成 index 时仍然是 15）：
+            // 封顶张数与分页条都得用同一个生效值，不然「共 N 张」和实际页码会互相打脸。
+            int pageSize = EffectivePageSize(svc);
+            w.Num("maxItems", BrowseKit.MAX_ALL_PAGES * pageSize);
             // 那句换算提示的两个数：1u 的边长（米）与 1 地图区块等于多少 u。数字由常量算，不写死。
             w.Str("cellM", CatalogKit.CELL_EDGE_M.ToString("0.#", CultureInfo.InvariantCulture));
             w.Str("tileU", BrowseKit.TileUValue());
 
-            // ---- 账号（需求 4：顶栏那颗按钮 = 个人资料）----
+            // ---- 账号（需求 4：顶栏那颗按钮 = 模组个人页的入口）----
             // 只读官方登录态：登录了就显示头像，没登录就显示「登录」；本模组不存任何凭据。
+            // authorId = 本机作者键（IdentityKit 在 OnCreate 里算过一次并缓存，这里只是读字段）：
+            // 个人页用它挑出「我发布的」，它不是 SteamID 也不是账号名，进公开仓库的是同一串（需求 1 的口径）。
             w.BeginObj("account");
             w.Bool("loggedIn", AccountKit.LoggedIn);
             w.Str("avatar", AccountKit.AvatarUrl ?? string.Empty);
             w.Str("author", UploadService.AuthorName());
+            w.Str("authorId", string.IsNullOrEmpty(svc.PlayerKey) ? string.Empty : svc.PlayerKey);
             w.End();
 
             // ---- 挂钩情况：市辖区面板那颗按钮没挂上时，主面板要留一条能走通的路（不死路）----
@@ -490,17 +610,157 @@ namespace BlueprintHub.Systems.UI
             w.Num("page", res.Page);
             w.Num("pages", res.Pages);
             w.Num("total", res.Total);
-            w.Num("pageSize", CatalogKit.PAGE_SIZE);
+            w.Num("pageSize", pageSize);
             w.End();
 
-            // ---- 卡片：一屏 4 排 × 5 ----
+            // ---- 卡片：一排 4 张 × 5 排 ----
             w.BeginArr("items");
             DateTime now = DateTime.UtcNow;
             for (int i = 0; i < res.Slice.Count; i++) WriteItem(w, res.Slice[i], svc, now);
             w.End();
 
+            // ---- 详情 / 个人页：只在真站着那一屏时才发（需求 8：列表页每帧的 JSON 不该被资产表撑胖）----
+            if (m_View == "detail") WriteDetail(w, svc, now);
+            else if (m_View == "profile") WriteProfile(w, svc, now);
+
             w.End();
             return w.Finish();
+        }
+
+        /// <summary>当前生效的一页张数：索引给了就用索引的，没给才退回编译期常量。</summary>
+        private static int EffectivePageSize(CatalogService svc)
+        {
+            BrowseKit.Meta m = svc == null ? null : svc.Meta;
+            return m != null && m.PageSize > 0 ? m.PageSize : CatalogKit.PAGE_SIZE;
+        }
+
+        /// <summary>
+        /// 详情页那一段 JSON。两条纪律：
+        ///  · 玩家自己填的东西（名称 / 作者 / 描述 / 区名）**原样发**，不翻译、不进词条（需求 5）；
+        ///  · 数字与英文键（节名、相位名）发出来，句子全部由前端按 slug 取词 —— 本文件仍然不出现一句玩家可见文案。
+        /// </summary>
+        private void WriteDetail(JsonWriter w, CatalogService svc, DateTime now)
+        {
+            w.BeginObj("detail");
+            w.Bool("open", DetailService.Open);
+            w.Bool("loading", DetailService.Loading);
+            w.Str("error", DetailService.Error ?? string.Empty);
+
+            ListItem it = DetailService.Item;
+            if (it != null) { w.Key("item"); WriteItem(w, it, svc, now); }
+
+            DetailService.Doc d = DetailService.Current;
+            if (d != null)
+            {
+                w.Str("gameBuild", d.GameBuild);
+                w.Str("generator", d.Generator);
+                w.Str("createdAt", ShortDate(d.CreatedAt));
+                w.Str("districtName", d.DistrictName ?? string.Empty);
+                w.Num("widthM", Round1(d.WidthM));
+                w.Num("depthM", Round1(d.DepthM));
+                w.Num("areaM2", d.AreaM2);
+                w.Num("missing", d.Missing);
+                w.Num("totalBytes", d.TotalBytes);
+
+                w.BeginObj("counts");
+                w.Num("nodes", d.Nodes);
+                w.Num("segments", d.Segments);
+                w.Num("buildings", d.Buildings);
+                w.Num("props", d.Props);
+                w.Num("trees", d.Trees);
+                w.Num("zones", d.Zones);
+                w.End();
+
+                // 节名是**数据键**不是句子：前端拿它拼 SECTION_&lt;name&gt; 词条，五个名字的清单只有一份（BpcCodec）
+                w.BeginArr("sections");
+                for (int i = 0; i < BpcCodec.kSectionNames.Length; i++)
+                {
+                    w.BeginObj();
+                    w.Str("name", BpcCodec.kSectionNames[i]);
+                    w.Num("bytes", d.SectionBytes[i]);
+                    w.Str("sha16", d.SectionSha16[i] ?? string.Empty);
+                    w.End();
+                }
+                w.End();
+
+                w.BeginArr("assets");
+                int cap = d.Assets.Count < MAX_DETAIL_ASSETS ? d.Assets.Count : MAX_DETAIL_ASSETS;
+                for (int i = 0; i < cap; i++)
+                {
+                    DetailService.AssetRow a = d.Assets[i];
+                    if (a == null) continue;
+                    w.BeginObj();
+                    w.Str("name", a.Name ?? string.Empty);
+                    w.Str("kind", a.Kind ?? string.Empty);
+                    w.Str("modId", a.ModId ?? string.Empty);
+                    w.Str("modName", a.ModName ?? string.Empty);
+                    w.Bool("fromMod", a.FromMod);
+                    w.End();
+                }
+                w.End();
+                w.Num("assetTotal", d.Assets.Count);
+            }
+            w.End();
+        }
+
+        /// <summary>资产表发多少行：一张大区的蓝图能有几百个不同资产，全发会让这条 JSON 变成几百 KB。</summary>
+        private const int MAX_DETAIL_ASSETS = 200;
+
+        /// <summary>个人页：草稿箱（本机目录）+ 我发布的（目录里作者键等于本机键的那些）。</summary>
+        private void WriteProfile(JsonWriter w, CatalogService svc, DateTime now)
+        {
+            w.BeginObj("profile");
+            w.Bool("open", m_View == "profile");
+
+            System.Collections.Generic.List<ProfileService.Row> rows = ProfileService.Rows;
+            w.Num("draftsBytes", ProfileService.TotalBytes);
+            w.Num("draftKeep", UploadService.KEEP_DRAFTS);   // 那句「最多留 N 张」要的是草稿箱上限，不是目录封顶
+            w.BeginArr("drafts");
+            for (int i = 0; i < rows.Count; i++)
+            {
+                ProfileService.Row r = rows[i];
+                if (r == null) continue;
+                w.BeginObj();
+                w.Str("bpId", r.BpId ?? string.Empty);
+                w.Str("name", r.Name ?? string.Empty);            // 玩家自己起的名字：原样发（需求 5）
+                w.Str("category", r.Category ?? string.Empty);
+                w.Str("path", r.Path ?? string.Empty);
+                w.Num("bytes", r.Bytes);
+                w.Str("createdAt", r.CreatedAt ?? string.Empty);
+                w.Num("missing", r.Missing);
+                w.End();
+            }
+            w.End();
+
+            string key = svc.PlayerKey ?? string.Empty;
+            w.BeginArr("mine");
+            if (key.Length > 0)
+            {
+                IReadOnlyList<ListItem> all = svc.Items;
+                int shown = 0;
+                for (int i = 0; i < all.Count && shown < 40; i++)
+                {
+                    ListItem it = all[i];
+                    if (it == null || it.AuthorId != key) continue;
+                    WriteItem(w, it, svc, now);
+                    shown++;
+                }
+            }
+            w.End();
+            w.End();
+        }
+
+        /// <summary>ISO8601 → 「2026-10-02」：日期属于数据，任何语言都这么写，不进词条也不需要翻译。</summary>
+        private static string ShortDate(string iso)
+        {
+            DateTime t;
+            if (!BrowseKit.TryParseIso(iso, out t)) return iso ?? string.Empty;
+            return t.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        }
+
+        private static double Round1(double v)
+        {
+            return Math.Round(v, 1, MidpointRounding.AwayFromZero);
         }
 
         /// <summary>选项：只发 id + 词条 slug，句子留给词典。</summary>

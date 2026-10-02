@@ -23,6 +23,7 @@
  *   ?status=loading|error|empty   ?native=0  ?neighbors=0 ?alpha=0.9 ?demo=15
  *   ?dpanel=1 拍市辖区面板    ?logged=1 已登录    ?nohook=1 钩子没挂上（拍主面板兜底入口）
  *   ?uphase=busy|done|failed 直落某一态   ?upfail=1 点上传后走失败   ?upmissing=1 完成态带缺采提示
+ *   ?view=list|detail|profile 直落某一屏（需求 4/7）；?did=<bpId> 指定详情看哪张；?derr=no-response 拍详情失败态
  *   ?dist=<区名>  ?areaU=<u 数>
  *   ?act=click:<css>;clickN:<css>=<n>;text:<css>=<值>;wait:<ms> —— 页面自己把动作跑一遍，配 tools/shot.mjs 拍「点下去之后」
  */
@@ -54,6 +55,9 @@ const U_M2 = U_EDGE_M * U_EDGE_M;                    // 64
 const CAT_IDS = ["residential", "commercial", "industrial", "park", "education", "transit", "public_service"];
 const SORT_IDS = ["weekly", "uploadTime", "createdDesc", "createdAsc", "areaDesc", "areaAsc", "nameAsc", "nameDesc"];
 const AREA_IDS = ["all", "small", "medium", "large"];
+// 0.5.0 需求 6：一排 4 张 × 5 排 = 20。这是**兜底值**，真生效的是 index.json 的 pageSize（见 buildState）：
+// 预览台要是硬编码 20，就永远测不出「线上索引还是 15」这种分页错位。
+const PAGE_SIZE_DEFAULT = 20;
 const areaClassOf = (m2) => { const u = Math.round(m2 / U_M2); return u < 1000 ? "small" : u <= 4000 ? "medium" : "large"; };
 
 const readIf = (p) => { try { return fs.readFileSync(p, "utf8"); } catch { return null; } };
@@ -66,9 +70,16 @@ function modVersion() {
 const MODVER = modVersion();
 
 // ---------------- 词典：从 Locale.cs 现读，杜绝两份文案漂移 ----------------
+// 12 个官方语言 → Locale.cs 里那 12 份表的方法名（需求 5）。预览台按同一份路由取词，
+// 这样 ?lang=de-DE 拍出来的就是模组真会给德国玩家看的东西，而不是又一份手抄。
+const PANEL_TABLE = {
+  "zh-HANS": "PanelZh", "zh-HANT": "PanelZhTw", "en-US": "PanelEn",
+  "de-DE": "PanelDe", "es-ES": "PanelEs", "fr-FR": "PanelFr", "it-IT": "PanelIt",
+  "ja-JP": "PanelJa", "ko-KR": "PanelKo", "pl-PL": "PanelPl", "pt-BR": "PanelPtBr", "ru-RU": "PanelRu",
+};
 function panelDict(locale) {
   const src = readIf(path.join(ROOT, "Locale.cs")) || "";
-  const fn = /HANT/i.test(locale) ? "PanelZhTw" : (/^zh/i.test(locale) ? "PanelZh" : "PanelEn");
+  const fn = PANEL_TABLE[locale] || (/HANT/i.test(locale) ? "PanelZhTw" : (/^zh/i.test(locale) ? "PanelZh" : "PanelEn"));
   const start = src.indexOf("Panel(string locale)") >= 0 ? src.indexOf(`Dictionary<string, string> ${fn}()`) : -1;
   if (start < 0) return {};
   const end = src.indexOf("\n        }", start);
@@ -141,10 +152,11 @@ function demoItems(n) {
 
 // 与 Bpc/BrowseKit.cs 的 UValue / TilesValue / TileUValue / AgoParts 同口径
 const uValue = (m2) => String(Math.round(m2 / U_M2));          // CatalogKit.U：四舍五入到整数 u，不加千分位
+// 0.5.0 需求 3：小数保留两位，整块仍然只写整数（判据 ±0.005 与 C# 一模一样）
 const tilesValue = (m2) => {
   const t = m2 / TILE_M2;
-  if (t >= 100) return t.toFixed(0);
-  return Math.abs(t - Math.round(t)) < 0.05 ? String(Math.round(t)) : String(Math.round(t * 10) / 10);
+  if (Math.abs(t - Math.round(t)) < 0.005) return String(Math.round(t));
+  return t.toFixed(2);
 };
 // 「0.#」：整数就不带小数点（C# 的 0.# 与 JS 的 toString 在这件事上一致）
 const tileUValue = () => String(Math.round(TILE_M2 / U_M2 * 10) / 10);
@@ -161,12 +173,32 @@ function agoParts(iso) {
   return { unit: "year", n: Math.floor(d / 365) };
 }
 
+// 列表项 → 卡片字段：C# 的 WriteItem 是这个形状的唯一出处，详情/个人页里复用它（同一个函数 = 同一份口径）
+function cardOf(it, src) {
+  const liked = session.votes.has("L" + it.id), used = session.votes.has("D" + it.id);
+  const ago = agoParts(it.updatedAt);
+  return {
+    id: it.id, name: it.name, author: it.authorName || "", authorId: it.author,
+    cover: src.from === "demo" ? "" : (it.cover ? "files/" + it.cover : ""),
+    likes: it.likes + (liked ? 1 : 0), downloads: it.downloads + (used ? 1 : 0), liked, used,
+    areaM2: it.areaM2, tiles: tilesValue(it.areaM2), u: uValue(it.areaM2),
+    areaClass: it.areaClass || areaClassOf(it.areaM2),
+    areaClassSlug: "AREA_" + (it.areaClass || areaClassOf(it.areaM2)),
+    agoUnit: ago.unit, agoN: ago.n, assets: it.assetCount, desc: it.desc || "",
+    cats: (it.categories || []).join(","),
+  };
+}
+
 // ---------------- 假 C# 侧：一条 GetState + 一条 Cmd ----------------
 const session = {
   category: "", search: "", area: "all", sort: "weekly", page: 1,
   forceStatus: "", votes: new Set(), toast: null, demo: 0, lang: "zh-HANS", opacity: 0.9, closed: false,
   // 账号 / 挂钩 / 上传：这三块 0.4.0 才有，预览台把它们做成可 URL 驱动的，方便逐态截图
   loggedIn: false, avatar: "", hook: true,
+  // 0.5.0 需求 4/7：面板有三屏。视图与那两屏的数据都由台子持有（= C# 的位置），前端不留副本。
+  view: "list",                       // list | detail | profile
+  authorId: "0f1e2d3c4b5a6978",       // 16 位作者键：个人页用它挑「我发布的」，与真机同一形状
+  detail: { open: false, loading: false, error: "", bpId: "" },
   upload: { phase: "idle", detail: "", path: "", bpId: "", name: "", cover: "", missing: 0, bytes: 0, seq: 0 },
   district: { name: "滨江新区", areaU: "12480" },
 };
@@ -174,7 +206,7 @@ let source = null;   // { index, items, from }
 let sourceAt = 0;
 
 async function getSource(demo) {
-  if (demo > 0) return { index: { pageSize: 15, total: demo }, items: demoItems(demo), from: "demo" };
+  if (demo > 0) return { index: { pageSize: PAGE_SIZE_DEFAULT, total: demo }, items: demoItems(demo), from: "demo" };
   const dev = loadDev();
   if (dev) return dev;
   if (!source || Date.now() - sourceAt > 60000) { source = await loadLive(); sourceAt = Date.now(); }
@@ -215,22 +247,10 @@ async function buildState() {
   }[session.sort] || ((a, b) => b.hotWeekly - a.hotWeekly));
 
   const total = pool.length;
-  const pages = Math.ceil(total / 15);
+  const pageSize = (src.index && src.index.pageSize) || PAGE_SIZE_DEFAULT;   // 索引没给才退回常量
+  const pages = Math.ceil(total / pageSize);
   const page = Math.max(1, Math.min(session.page, pages || 1));
-  const slice = pool.slice((page - 1) * 15, page * 15).map((it) => {
-    const liked = session.votes.has("L" + it.id), used = session.votes.has("D" + it.id);
-    const ago = agoParts(it.updatedAt);
-    return {
-      id: it.id, name: it.name, author: it.authorName || "", authorId: it.author,
-      cover: src.from === "demo" ? "" : (it.cover ? "files/" + it.cover : ""),
-      likes: it.likes + (liked ? 1 : 0), downloads: it.downloads + (used ? 1 : 0), liked, used,
-      areaM2: it.areaM2, tiles: tilesValue(it.areaM2), u: uValue(it.areaM2),
-      areaClass: it.areaClass || areaClassOf(it.areaM2),
-      areaClassSlug: "AREA_" + (it.areaClass || areaClassOf(it.areaM2)),
-      agoUnit: ago.unit, agoN: ago.n, assets: it.assetCount, desc: it.desc || "",
-      cats: (it.categories || []).join(","),
-    };
-  });
+  const slice = pool.slice((page - 1) * pageSize, page * pageSize).map((it) => cardOf(it, src));
 
   let status = session.forceStatus || (total === 0 ? (src.index && src.index.total === 0 ? "empty" : "noresult") : "ready");
   if (status === "error") session.forceStatus = "";   // 一次性的：点重试就恢复
@@ -242,11 +262,11 @@ async function buildState() {
     statusSlug: status === "error" ? "ERR_TITLE" : status === "empty" ? "EMPTY_TITLE"
       : status === "loading" ? "STATUS_LOADING" : status === "noresult" ? "NORESULT_TITLE" : "",
     statusDetail: status === "error" ? "pages raw jsdelivr → no response" : "",
-    truncated: false, maxItems: 300,
+    truncated: false, maxItems: 20 * pageSize,
     // 需求 6 那句换算提示的两个数：C# 由常量现算（cellM=8、tileU≈6070.4），这里同一口径
     cellM: String(U_EDGE_M), tileU: tileUValue(),
     // 需求 4：顶栏那颗按钮 = 个人资料；未登录显示「登录」，登录后显示头像
-    account: { loggedIn: session.loggedIn, avatar: session.avatar, author: session.loggedIn ? "本机作者" : "" },
+    account: { loggedIn: session.loggedIn, avatar: session.avatar, author: session.loggedIn ? "本机作者" : "", authorId: session.authorId },
     // 需求 2：市辖区面板那条钩子挂没挂上（没挂上时主面板要出兜底入口）
     hooks: { districtSection: session.hook },
     // seq/ticks/auto/pinned 只属于预览台自己的推进逻辑，C# 的 upload 块没有这几项 ——
@@ -273,10 +293,69 @@ async function buildState() {
       areas: AREA_IDS.map((x) => ({ id: x, slug: "AREA_" + x, label: x })),
       sort: session.sort, sortSlug: "SORT_" + session.sort,
       sorts: SORT_IDS.map((x) => ({ id: x, slug: "SORT_" + x, label: x })),
-      page, pages, total, pageSize: 15,
+      page, pages, total, pageSize,
     },
     items: status === "ready" ? slice : [],
+    // 需求 4/7：三屏的路由与那两屏的数据（列表屏不带 detail/profile，和 C# 的「只在站那一屏才发」同口径）
+    view: session.view,
+    detail: session.view === "detail" ? detailPayload(src) : undefined,
+    profile: session.view === "profile" ? profilePayload(src) : undefined,
   };
+}
+
+/** 详情页的 meta.json：预览台按 bpId 现算一份确定值（真实现是 DetailService 拉仓库里的那个文件）。 */
+function detailPayload(src) {
+  const d = session.detail;
+  // 没点名 bpId 就用目录里第一张：?view=detail 这种「拍某一屏」的用法不该依赖具体 fixture id
+  const want = d.bpId || (src.items[0] && src.items[0].id) || "";
+  const it = src.items.find((x) => x.id === want);
+  // ?derr= 是「拍失败态」的开关：它比「能不能找到条目」优先，否则 derr 永远被真目录盖掉
+  if (d.error) return { open: true, loading: false, error: d.error };
+  if (!it) return { open: true, loading: false, error: "no-response" };
+  if (d.loading) return { open: true, loading: true, error: "" };
+  // seed(模数)：拿 id 尾部的十六进制当随机源 —— 同一个 id 每次拍出同一张图，截图才可比对。
+  // （这里以前写成 seed(it.id)：模数变成 undefined，% undefined = NaN，于是详情页一片 0/NaN/null。）
+  const h = parseInt(String(it.id).replace(/[^0-9a-f]/gi, "").slice(-4) || "0", 16) || 137;
+  const seed = (mod) => Math.abs(h) % mod;
+  const sections = ["terrain", "nets", "objects", "zones", "areas"].map((name, i) => ({
+    name, bytes: i === 0 ? 0 : 40960 * (i + 1) + seed(9000),
+    sha16: i === 0 ? "" : (it.id.replace(/-/g, "").slice(0, 16)),
+  }));
+  const kinds = ["building", "prop", "tree", "other"];
+  const assets = [];
+  for (let i = 0; i < 14; i++) {
+    const modded = i % 5 === 0;
+    assets.push({
+      name: (modded ? "Asset-" : "Vanilla-") + (i + 1) + " " + kinds[i % 4],
+      kind: kinds[i % 4],
+      modId: modded ? String(700000000 + i) : "",
+      modName: modded ? "某个资产模组" : "",
+    });
+  }
+  return {
+    open: true, loading: false, error: "",
+    item: cardOf(it, src),
+    gameBuild: "1.3.0f1", generator: MODVER,
+    createdAt: String(it.createdAt || "").slice(0, 10),
+    districtName: "滨江新区 " + (1 + seed(9)),
+    widthM: 640 + seed(320), depthM: 512 + seed(260),
+    counts: { segments: 812 + seed(400), nodes: 233 + seed(90), buildings: 96 + seed(60), props: 140 + seed(70), trees: 511 + seed(300), zones: 74 + seed(40) },
+    sections, assets, totalBytes: sections.reduce((a, x) => a + x.bytes, 0),
+  };
+}
+
+/** 个人页：草稿箱（本机目录）+ 我发布的（作者键等于本机键的那些）。 */
+function profilePayload(src) {
+  const mine = src.items.filter((x) => x.author === session.authorId).slice(0, 40).map((x) => cardOf(x, src));
+  const u = session.upload;
+  const drafts = [];
+  if (u.phase === "done" && u.bpId) {
+    drafts.push({
+      bpId: u.bpId, name: u.name || "未命名蓝图", category: "residential", path: u.path,
+      bytes: u.bytes, createdAt: new Date().toISOString().slice(0, 10), missing: u.missing,
+    });
+  }
+  return { open: true, drafts, mine, draftsBytes: drafts.reduce((a, x) => a + x.bytes, 0), draftKeep: 12 };
 }
 
 async function onCmd(raw) {
@@ -296,12 +375,23 @@ async function onCmd(raw) {
       session.votes.add(k + arg);
       session.toast = { id: ++toastId, slug: kind === "like" ? "VOTE_LIKE_DONE" : "VOTE_USE_DONE", kind: "ok" };
     }
-  } else if (kind === "detail") session.toast = { id: ++toastId, slug: "SOON_DETAIL", kind: "info" };
+  }
+  // 0.5.0 需求 7：点卡片 = 进详情页。真实现里 C# 会去拉 blueprints/<作者>/<bpId>/meta.json；
+  // 预览台用「一次状态刷新 = 一格」的口径模拟在飞状态（?detailbusy=1 时先显示加载态，好截图）。
+  else if (kind === "detail") {
+    session.view = "detail";
+    session.detail = { open: true, loading: !!session.detailBusy, error: "", bpId: arg };
+    if (session.detailLoadingTicks > 0) session.detailLoadingTicks--;
+    else session.detail.loading = false;
+  }
+  // 需求 4：已登录时点右上角那颗 = 进**模组自己的**个人页（真实现不再打平台账号页）
+  else if (kind === "profile") { session.view = "profile"; session.profile.open = true; }
+  else if (kind === "back") { session.view = "list"; session.detail = { open: false, loading: false, error: "", bpId: "" }; }
   // 需求 4：顶栏那颗按钮 = 个人资料。预览台不能真登录（也不该真登录），点一下就把登录态翻面 ——
   // 目的是「未登录显示登录 / 已登录显示头像」两态都能拍到，不是冒充平台流程。
   else if (kind === "account") { session.loggedIn = true; session.avatar = session.avatar || "/files/avatar.svg"; }
   else if (kind === "logout") { session.loggedIn = false; session.avatar = ""; }
-  else if (kind === "profile") console.log("  （预览台打不开平台个人页：真实现是 Platform.AccountKit.OpenProfile）");
+
   // 需求 2：市辖区面板的上传按钮。这里没有 ECS，采集用定时模拟：busy → done（?upfail=1 则 failed），
   // 为的是把「表单收起 → 进度 → 草稿路径」这条 UI 流转拍全（真采集只能在游戏里验）。
   else if (kind === "upload") runUpload(arg);
@@ -532,7 +622,7 @@ ${dpanel ? `<div id="dpanel">
 <a href="/?cat=park">选中类</a><a href="/?page=2">翻页</a><a href="/?lang=en-US">EN</a><a href="/?lang=zh-HANT">繁</a>
 <a href="/?sort=createdDesc">按创建</a><a href="/?demo=15">合成布局</a>
 <a href="/?dpanel=1">区面板</a><a href="/?dpanel=1&logged=1">区面板+已登录</a><a href="/?dpanel=1&logged=1&uphase=done">草稿完成</a>
-<a href="/?nohook=1">钩子没挂上</a><a href="/?native=0">降级按钮</a><a href="/?neighbors=0">去掉邻居</a><a href="/">恢复</a></div>
+<a href="/?view=detail&demo=24">详情页</a><a href="/?view=profile">个人页</a><a href="/?view=profile&logged=1">个人页+已登录</a><a href="/?demo=24">24 张网格</a><a href="/?nohook=1">钩子没挂上</a><a href="/?native=0">降级按钮</a><a href="/?neighbors=0">去掉邻居</a><a href="/">恢复</a></div>
 <script type="module">
 import register from "/BlueprintHub.mjs";
 const roots = { Game: ReactDOM.createRoot(document.getElementById("game")) };
@@ -644,7 +734,7 @@ const server = http.createServer((req, res) => {
     session.search = g("q", "");
     session.forceStatus = ["error", "empty", "loading"].includes(url.searchParams.get("status")) ? url.searchParams.get("status") : "";
     session.demo = Math.max(0, Math.min(30, Number(g("demo", "0")) || 0));
-    session.lang = ["zh-HANS", "zh-HANT", "en-US"].includes(g("lang", "zh-HANS")) ? g("lang", "zh-HANS") : "en-US";
+    session.lang = Object.keys(PANEL_TABLE).includes(g("lang", "zh-HANS")) ? g("lang", "zh-HANS") : "en-US";
     session.opacity = Math.max(0, Math.min(1, Number(g("alpha", "0.9"))));            // 需求 1：默认 90%
     session.toast = null;
     session.closed = url.searchParams.get("closed") === "1";
@@ -652,9 +742,19 @@ const server = http.createServer((req, res) => {
     if (liked) { session.votes.add("L" + liked); session.votes.add("D" + liked); }
     // 需求 4：登录态（预览台不碰平台，只翻这个布尔）
     session.loggedIn = url.searchParams.get("logged") === "1";
-    session.avatar = session.loggedIn ? (g("avatar", "") || "/files/avatar.svg") : "";
+    // ?avatar=none 拍「已登录但平台没给头像」那一态（需求 4 报的正是这种空白）：前端要退回首字母块
+    const av = g("avatar", "");
+    session.avatar = session.loggedIn ? (av === "none" ? "" : (av || "/files/avatar.svg")) : "";
     // 需求 2：市辖区那条钩子（nohook=1 用来拍主面板的兜底入口）
     session.hook = url.searchParams.get("nohook") !== "1";
+    // 需求 4/7：三屏各拍一张。?view=detail&did=<id>（不给 did 就用目录第一张）/?view=profile
+    session.view = ["list", "detail", "profile"].includes(g("view", "list")) ? g("view", "list") : "list";
+    session.detail = {
+      open: session.view === "detail", loading: false,
+      error: session.view === "detail" ? g("derr", "") : "",
+      bpId: session.view === "detail" ? g("did", "") : "",
+    };
+    session.profile = { open: session.view === "profile", drafts: [], mine: [], draftsBytes: 0 };
     session.upFail = url.searchParams.get("upfail") === "1";
     session.upMissing = url.searchParams.get("upmissing") === "1";
     session.district = {

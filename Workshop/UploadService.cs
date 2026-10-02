@@ -301,9 +301,15 @@ namespace BlueprintHub.Workshop
         /// 作者显示名 = 本机 state/author.json 里那一个，第一次生成蓝图时随机分配（需求 5 的「首次进入分配一串数字」）。
         /// 有意**不**去读 Paradox 显示名：官方只有 async 的 Profile.Get()（research/api-PlatformManager.txt 里没有同步取名的入口），
         /// 而把账号显示名写进公开仓库里每张 meta.json 与「玩家账号不对外展示」相冲。该做的是给玩家一个可改的本机署名，不是抓账号。
+        ///
+        /// 0.5.0 需求 8：结果缓存一份。这条以前是**每次 Build() 都 EnsureDirs + ReadAllText + JSON 解析**，
+        /// 而 Build() 由 getter 在「seq 变了」时跑 —— 每下载一张封面、每拖一格透明度滑条都会 Bump，
+        /// 一次拖滑条就是几十上百回主线程磁盘 IO。署名一辈子只变一次，没有理由跟着 UI 刷新走。
         /// </summary>
         public static string AuthorName()
         {
+            string cached = s_AuthorName;
+            if (!string.IsNullOrEmpty(cached)) return cached;
             try
             {
                 LocalLibrary.EnsureDirs();
@@ -316,23 +322,28 @@ namespace BlueprintHub.Workshop
                     if (Json.TryParse(text, out v, out err))
                     {
                         string n = v.Str("name");
-                        if (n.Length >= 4 && n.Length <= 48) return n;
+                        if (n.Length >= 4 && n.Length <= 48) { s_AuthorName = n; return n; }
                     }
                 }
                 string fresh = BlueprintId.RandomAuthorName(null);
                 LocalLibrary.WriteText(file, "{\"schemaVersion\":1,\"name\":\"" + fresh + "\"}\n");
+                s_AuthorName = fresh;
                 return fresh;
             }
             catch (Exception ex)
             {
                 BlueprintHubMod.log.Warn("author name: " + ex.GetType().Name);
-                return BlueprintId.RandomAuthorName(null);
+                return BlueprintId.RandomAuthorName(null);   // 失败不缓存：下次再来，别把异常值钉死
             }
         }
 
+        private static string s_AuthorName;
+
+        /// <summary>玩家改了署名（或将来做署名编辑）时调一次，让下一次 AuthorName() 重新读盘。</summary>
+        public static void InvalidateAuthorName() { s_AuthorName = null; }
+
         private static void Bump()
         {
-            BlueprintHubMod.StateEpoch++;
             BlueprintHubUISystem.BumpIfAny();
         }
     }

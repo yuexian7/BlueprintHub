@@ -22,7 +22,13 @@ namespace BlueprintHub.Workshop
         public static CatalogService Instance { get; private set; }
 
         /// <summary>任何一次可见状态变化都 +1：UI 的 getter 靠它判断要不要重出 JSON。</summary>
-        public int Seq { get; private set; }
+        /// <remarks>
+        /// 0.5.0 需求 8：改 volatile 字段。这个值由后台线程写、主线程每帧读（0.4.0 的注释已经写了「volatile」
+        /// 但代码其实是普通自动属性 —— 注释与实现不符比缺优化更糟）。不加屏障的现实代价不是读到老 seq
+        /// 而是「UI 以为没变化、封面下载完了却不重画」这类只在玩家机器上复现的哑 bug。
+        /// </remarks>
+        private volatile int _seq;
+        public int Seq { get { return _seq; } }
 
         public string Status { get; private set; }        // loading | ready | empty | error
         /// <summary>面板词条 slug（句子由游戏本地化词典出，见 Locale.BuildPanelMap）。</summary>
@@ -44,6 +50,8 @@ namespace BlueprintHub.Workshop
         private List<ListItem> _allItems = new List<ListItem>();
         private int _inFlight;
         private int _reloadToken;                         // 取消上一批请求（换分类时旧页不许覆盖新页）
+        private bool _loadedOnce;                         // 至少成功走完一次 index+分页（含「库里真没东西」）
+        private readonly CancellationTokenSource _cts = new CancellationTokenSource();   // 卸载/退出时掐掉在飞请求
         private readonly HashSet<string> _coverFailed = new HashSet<string>(StringComparer.Ordinal);
         private DateTime _lastAttemptUtc = DateTime.MinValue;
 
@@ -73,14 +81,17 @@ namespace BlueprintHub.Workshop
             return s;
         }
 
-        private void Bump() { Seq = Seq + 1; }
+        private void Bump() { _seq = _seq + 1; }
 
         // ---------------- 刷新 ----------------
 
         /// <summary>拉 index.json + catalog/all 全量。force=false 时，已有数据且未到最小间隔就直接返回。</summary>
         public void Refresh(bool force)
         {
-            if (!force && Meta != null && Items.Count >= 0 &&
+            // 0.5.0 需求 8：原来的条件里写着 Items.Count >= 0 —— 列表长度不可能为负，那一条恒真，
+            // 等于「只要拉过一次，每次开面板都重新下 20 页目录 + 一整屏封面」。现在按「是否已经成功加载过」判：
+            // 库里真的一张蓝图都没有（status=empty）也算加载过，不然空库反而变成每开一次面板就全量重跑一遍。
+            if (!force && _loadedOnce &&
                 (DateTime.UtcNow - _lastAttemptUtc).TotalSeconds < 20d) return;
             if (Interlocked.CompareExchange(ref _inFlight, 1, 0) != 0) return;      // 已在飞
             int token = Interlocked.Increment(ref _reloadToken);
@@ -117,10 +128,11 @@ namespace BlueprintHub.Workshop
         private async Task LoadAsync(int token)
         {
             _lastAttemptUtc = DateTime.UtcNow;
+            CancellationToken shut = _cts.Token;      // 卸载 / 退出游戏会 Cancel 它（需求 9：模组不在了之后不许还在写盘、还在报超时）
             // 首帧并发探三条镜像，谁快用谁（探路结果直接当 index 用掉，不多跑一次请求）
-            string indexJson = await WorkshopClient.GetIndexTextAsync("catalog/index.json", CancellationToken.None)
+            string indexJson = await WorkshopClient.GetIndexTextAsync("catalog/index.json", shut)
                 .ConfigureAwait(false);
-            if (token != Volatile.Read(ref _reloadToken)) return;
+            if (token != Volatile.Read(ref _reloadToken) || shut.IsCancellationRequested) return;
             if (string.IsNullOrEmpty(indexJson))
             {
                 Fail("ERR_TITLE", WorkshopClient.MirrorList() + " → no response");
@@ -144,8 +156,8 @@ namespace BlueprintHub.Workshop
                 if (token != Volatile.Read(ref _reloadToken)) return;
                 string text = await WorkshopClient
                     .GetTextAsync("catalog/all/p" + p.ToString(CultureInfo.InvariantCulture) + ".json",
-                        CancellationToken.None).ConfigureAwait(false);
-                if (token != Volatile.Read(ref _reloadToken)) return;
+                        shut).ConfigureAwait(false);
+                if (token != Volatile.Read(ref _reloadToken) || shut.IsCancellationRequested) return;
                 if (string.IsNullOrEmpty(text))
                 {
                     if (p == 1)
@@ -182,6 +194,7 @@ namespace BlueprintHub.Workshop
             Status = status;
             StatusSlug = status == STATUS_EMPTY ? "EMPTY_TITLE" : (slug ?? string.Empty);
             if (status != STATUS_EMPTY) StatusDetail = string.Empty;
+            if (status == STATUS_READY || status == STATUS_EMPTY) _loadedOnce = true;   // 只有真失败才允许下次开面板立刻重试
             Recompute();
         }
 
@@ -248,7 +261,10 @@ namespace BlueprintHub.Workshop
 
         private void Recompute()
         {
-            BrowseKit.Result r = BrowseKit.Run(Items, Query);
+            // 一页几张由**索引**说了算（见 BrowseKit.Query.PageSize 的注释）：这里每次重算都带上当前 meta 的值
+            BrowseKit.Query q = Query;
+            q.PageSize = Meta != null && Meta.PageSize > 0 ? Meta.PageSize : CatalogKit.PAGE_SIZE;
+            BrowseKit.Result r = BrowseKit.Run(Items, q);
             Last = r;
             EnsureCovers(r.Slice);
             Bump();
@@ -286,8 +302,15 @@ namespace BlueprintHub.Workshop
                 ListItem it = slice[i];
                 if (it == null || string.IsNullOrEmpty(it.CoverRepoPath)) continue;
                 if (!string.IsNullOrEmpty(it.CoverUrl)) continue;
-                if (_coverFailed.Count > 200) _coverFailed.Clear();   // 只当短期黑名单，别无限长
-                if (_coverFailed.Contains(it.CoverRepoPath)) continue;
+                // 黑名单会被多个封面的续集同时碰（后台线程池），HashSet 不是线程安全的：统一进锁。
+                // 一次面板刷新最多几十次查找，锁的开销相对一次网络请求可以忽略。
+                bool blocked;
+                lock (_coverFailed)
+                {
+                    if (_coverFailed.Count > 200) _coverFailed.Clear();   // 只当短期黑名单，别无限长
+                    blocked = _coverFailed.Contains(it.CoverRepoPath);
+                }
+                if (blocked) continue;
                 EnsureCoverAsync(it, it.CoverRepoPath);
             }
         }
@@ -296,12 +319,13 @@ namespace BlueprintHub.Workshop
         {
             try
             {
-                byte[] raw = await WorkshopClient.GetBytesAsync(repoPath, CancellationToken.None)
+                byte[] raw = await WorkshopClient.GetBytesAsync(repoPath, _cts.Token)
                     .ConfigureAwait(false);
+                if (_cts.IsCancellationRequested) return;         // 模组已经卸载：这张封面没人要了，别再往临时目录写
                 if (raw == null || raw.Length == 0 || raw.Length > 512 * 1024)
                 {
                     if (raw != null && raw.Length > 512 * 1024) BlueprintHubMod.log.Warn("封面过大，跳过 " + repoPath);
-                    else _coverFailed.Add(repoPath);
+                    else lock (_coverFailed) _coverFailed.Add(repoPath);
                     return;
                 }
                 string hash = WorkshopClient.ShortHashOf(raw);
@@ -316,11 +340,25 @@ namespace BlueprintHub.Workshop
                 it.CoverUrl = "coui://" + LocalLibrary.CoverHost + "/" + file;
                 Bump();
             }
+            catch (OperationCanceledException) { }
             catch (Exception ex)
             {
-                _coverFailed.Add(repoPath);
+                lock (_coverFailed) _coverFailed.Add(repoPath);
                 BlueprintHubMod.log.Warn("cover " + repoPath + ": " + ex.GetType().Name);
             }
+        }
+
+        /// <summary>
+        /// 模组卸载 / 退出游戏（需求 9）：作废世代号 + 掐掉在飞的请求。
+        /// 之后所有续集都因为 token 取消而直接返回，不会有人在我们已经消失之后继续写 _allItems、
+        /// 往临时目录落文件或往日志里刷「超时 镜像#2」。
+        /// </summary>
+        public void CancelAll()
+        {
+            Interlocked.Increment(ref _reloadToken);
+            try { _cts.Cancel(); } catch (Exception) { }
+            Interlocked.Exchange(ref _inFlight, 0);
+            Busy = false;
         }
 
         private static string ExtensionOf(string path)

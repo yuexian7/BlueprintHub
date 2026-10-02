@@ -52,7 +52,23 @@ namespace BlueprintHub.Platform
             s_NextCheck = now + 2f;
 
             bool on = false;
-            try { on = PlatformManager.instance != null && PlatformManager.instance.isUserSignedIn; }
+            try
+            {
+                if (PlatformManager.instance != null)
+                {
+                    on = PlatformManager.instance.isUserSignedIn;
+                    // 0.5.0 需求 4：实机反馈「我已经登录了，按钮还显示未登录」。
+                    // FACT：isUserSignedIn => m_PrincipalUserBackend?.isUserSignedIn ?? false（api-PlatformManager.txt:190），
+                    // 而同一个 backend 还暴露 `userName`（:192）—— 平台侧偶发在前者还没置好时后者已经有值
+                    // （PdxSdk 登录完成与 PrincipalUserBackend 交接之间有先后）。所以补一条只读兜底：
+                    // userName 有值就认登录。**只取「有没有值」，值本身不进面板、不进仓库、不进日志**（需求 1）。
+                    if (!on)
+                    {
+                        try { on = !string.IsNullOrEmpty(PlatformManager.instance.userName); }
+                        catch (Exception) { /* 读不到就维持原判断，不许因为兜底本身抛出去 */ }
+                    }
+                }
+            }
             catch (Exception ex) { BlueprintHubMod.log.Warn("isUserSignedIn: " + ex.GetType().Name); }
 
             if (on != LoggedIn)
@@ -67,31 +83,25 @@ namespace BlueprintHub.Platform
             if (on && string.IsNullOrEmpty(AvatarUrl) && !s_Fetching && s_FailCount < 3) FetchAvatar();
         }
 
-        /// <summary>点「登录」：把玩家交给游戏自己的登录流程，我们只负责调用与观察结果。</summary>
+        /// <summary>
+        /// 点「登录」：把玩家交给游戏自己的登录流程，我们只负责调用与观察结果。
+        ///
+        /// 0.5.0 需求 4 改掉的一件事：已登录时**不再**去打平台的资料页。
+        /// 原来这里会调 `psi.ShowModsUIProfilePage()`（FACT：Colossal.PSI.PdxSdk 里它就是打开游戏的 Mods→Profile 那一屏），
+        /// 玩家看到的却是「Paradox 的账号页」，而模组自己的个人页在需求 4 里已经画好了 ——
+        /// 那颗按钮现在的分工是：未登录 → 走这条登录流程；已登录 → 前端发 cmd("profile") 进模组页，根本不进这个方法。
+        /// 留一个 return 是为了兜住「前端时序没跟上、已登录还点了 account」这种情况：什么都不做，比跳错地方好。
+        /// </summary>
         public static void SignIn()
         {
             try
             {
                 if (PlatformManager.instance == null) return;
-                if (LoggedIn) { OpenProfile(); return; }
+                if (LoggedIn) return;
                 var t = PlatformManager.instance.SignIn(SignInOptions.WithUI, null);
                 if (t != null) Observe(t);
             }
             catch (Exception ex) { BlueprintHubMod.log.Warn("SignIn: " + ex.GetType().Name + " " + ex.Message); }
-        }
-
-        /// <summary>已登录时点按钮 = 打开游戏的个人资料页（模组的 ModsUI 那一屏），不自己画账号页。</summary>
-        public static void OpenProfile()
-        {
-            try
-            {
-                PdxSdkPlatform psi = null;
-                try { psi = PlatformManager.instance != null ? PlatformManager.instance.GetPSI<PdxSdkPlatform>("PdxSdk") : null; }
-                catch (Exception ex) { BlueprintHubMod.log.Warn("GetPSI<PdxSdkPlatform>: " + ex.GetType().Name); }
-                if (psi != null) { psi.ShowModsUIProfilePage(); return; }
-                BlueprintHubMod.log.Warn("没有 PdxSdk 平台实例：个人资料页打不开");
-            }
-            catch (Exception ex) { BlueprintHubMod.log.Warn("OpenProfile: " + ex.GetType().Name); }
         }
 
         static void Observe(Task<SignInFlags> task)

@@ -1,8 +1,10 @@
 import React from "react";
 import { ModRegistrar } from "cs2/modding";
-import { C, IconClose, IconLogo, LAUNCHER_GLYPH_SRC } from "./icons";
+import { C, IconBack, IconClose, IconLogo, LAUNCHER_GLYPH_SRC } from "./icons";
 import { cmd, useUiState } from "./api";
 import { BrowseBody } from "./browse";
+import { DetailBody } from "./detail";
+import { ProfileBody } from "./profile";
 import { DistrictUploadSectionView, DISTRICT_SECTION_TYPE, DistrictFallbackHint } from "./district";
 import { ensureStyles } from "./styles";
 import { useT } from "./l10n";
@@ -38,7 +40,11 @@ try {
 
 const Header = ({ st }: { st: ReturnType<typeof useUiState> }) => {
   const t = useT();
-  const acc = st.account || { loggedIn: false, avatar: "", author: "" };
+  const acc = st.account || { loggedIn: false, avatar: "", author: "", authorId: "" };
+  const inView = st.view && st.view !== "list";
+  // 已登录但没有头像（平台没给 / 拿头像失败）时不再画一个「什么也没有的方框」：
+  // 用署名首字母画一块自绘头像 —— 需求 4 报的就是「既没登录字样也没头像」那种空白。
+  const initial = (acc.author || acc.authorId || "?").substr(0, 1).toUpperCase();
   return (
     <div className="bph-head">
       <span className="bph-logo"><IconLogo size={30} /></span>
@@ -47,16 +53,19 @@ const Header = ({ st }: { st: ReturnType<typeof useUiState> }) => {
       {st.dev ? <span className="bph-dev">{t("DEV_TAG")}</span> : null}
       <div className="bph-spacer" />
       {st.hotkey ? <span className="bph-hint">{t("HOTKEY_TIP", { key: st.hotkey })}</span> : null}
-      {/* 需求 3：右上角不再是上传按钮 —— 那里现在是账号按钮，左边一句淡蓝提示。
-          上传的入口在**市辖区面板**（需求 2），钩子没挂上时才由 DistrictFallbackHint 兜底。 */}
-      <span className="bph-share">{t("UPLOAD_HINT")}</span>
+      {/* 需求 3：右上角那颗 = 账号。未登录 → 登录；已登录 → 进**本模组**的个人页（不再跳平台页，需求 4）。
+          文字一律包在 <span> 里：Cohtml 的 flex 容器对「裸文本节点」排布不可靠，0.4.0 那颗按钮就是这么空着的。 */}
+      {inView
+        ? <div className="bph-hbtn" title={t("BTN_BACK")} onClick={() => cmd("back")}><IconBack size={16} /></div>
+        : null}
+      {!inView ? <span className="bph-share">{t("UPLOAD_HINT")}</span> : null}
       {acc.loggedIn && acc.avatar
         ? <img className="bph-avatar" src={acc.avatar} alt="" title={t("ACCOUNT_PROFILE_TIP")} onClick={() => cmd("profile")} />
         : (acc.loggedIn
           ? <div className="bph-avatar-box" title={t("ACCOUNT_PROFILE_TIP")} onClick={() => cmd("profile")}>
-              <span className="bph-avatar-dot" />
+              <span className="bph-avatar-ini">{initial}</span>
             </div>
-          : <div className="bph-login-box" title={t("ACCOUNT_LOGIN_TIP")} onClick={() => cmd("account")}>{t("ACCOUNT_LOGIN")}</div>)}
+          : <div className="bph-login-box" title={t("ACCOUNT_LOGIN_TIP")} onClick={() => cmd("account")}><span>{t("ACCOUNT_LOGIN")}</span></div>)}
       <div className="bph-hbtn" title={t("BTN_CLOSE")} onClick={() => cmd("close")}>
         <IconClose size={16} />
       </div>
@@ -78,6 +87,7 @@ const Panel = () => {
   // 透明度就是玩家在那根滑条上看到的数：0% = 背景完全透明，不做「其实最少还有 20%」这种小动作
   const alpha = Math.max(0, Math.min(1, st.opacity));
   const a = alpha.toFixed(3);
+  const view = st.view || "list";
   return (
     <div className="bph-root">
       <div
@@ -85,8 +95,15 @@ const Panel = () => {
         style={{ background: "linear-gradient(180deg, rgba(23,34,47," + a + ") 0%, rgba(18,26,38," + a + ") 100%)" }}
       >
         <Header st={st} />
-        <DistrictFallbackHint />
-        <BrowseBody st={st} t={t} />
+        {/* 三个视图由 C# 说了算（前端不留第二份状态）：详情 / 个人页 / 列表 */}
+        {view === "detail"
+          ? <DetailBody st={st} t={t} />
+          : view === "profile"
+            ? <ProfileBody st={st} t={t} />
+            : <>
+              <DistrictFallbackHint />
+              <BrowseBody st={st} t={t} />
+            </>}
         <Toast st={st} />
       </div>
     </div>

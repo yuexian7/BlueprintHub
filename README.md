@@ -143,28 +143,57 @@ stream 6 = 异常记录（`code` 在 +8、`ExceptionAddress` 在 +24、参数从
 
 **临时文件**（作者点名要自动清理）：载入时 `LocalLibrary.PurgeTemp()` 清整个 TempDir；面板关闭时再清一次（正在预览的封面用 pinned 名单保住）；封面缓存限量 240 个 / 160 MB，超了按最后访问时间淘汰；草稿箱只留最近 12 张；写入先落 `.tmp` 再改名，异常路径上 `.tmp` 必删；登出与卸载删掉头像缓存文件。上一版遗留的旧命名草稿/封面（bpId 换代之前的形状）也会被这一轮清理带走。
 
+## 性能红线（需求 8：不许把游戏拖慢）
+另一款模组（AccessAnarchy）出过「模拟速度变慢」的事故，根因是三件事叠在一起：**每 N 步无条件重建全城** + **单线程 IJob 挂在主依赖链上** + **候选过滤太宽导致量级爆炸**。本模组照这三条立规矩，并且 0.5.0 起按同样的口径把自己过了一遍：
+
+| 规矩 | 为什么 | 现在落在哪 |
+|---|---|---|
+| **不进模拟步的活儿一律不占 ECS 依赖链**：本模组没有 `OnUpdate` 覆写、没有定时器、没有每帧遍历城市 | 拖慢「模拟速度」的不是掉帧，是 `SimulationSteps` 里的成本；UI 侧的活儿全留在 UI 世界与线程池 | 全仓库：`grep -n "OnUpdate" *.cs` 只在 UISystem 的桥层缓存处出现 |
+| **getter 每帧跑 ⇒ 值没变必须返回同一个字符串引用** | `GetterValueBinding<string>` 的 getter 是每帧调的，返回新串就是每帧一次全字符串比对 | `BlueprintHubUISystem.GetState` 的 seq 缓存 + `ReferenceStringComparer` |
+| **主线程不做磁盘 IO、不 parse JSON**（0.5.0 修的两条必修） | 一次 `File.ReadAllText` + JSON 解析看起来便宜，但它挂在「每次状态刷新」上：拖透明度滑条 = 上百次 | `UploadService.AuthorName()` 结果缓存；`DistrictUploadSection.OnProcess` 改为零分配鞋带 + (实体,环长,首顶点) 缓存 |
+| **扫盘一律后台** | `GetFiles(AllDirectories)` + 排序 + 逐个删除是肉眼可见的一次卡顿 | 关面板的 `PruneTemp`、个人页的 `ProfileService` 都在线程池；`DetailService` 只发网络请求 |
+| **只在站那一屏才发那一份数据** | 列表页每帧的 JSON 不该被资产表撑胖；开一屏扫一次盘也不该跟着 UI 刷新走 | `Build()` 里 `view=="detail"/"profile"` 才发；`ProfileService` 5 秒限流；`CatalogService.Refresh` 的「已加载过」判据（0.4.0 写的是 `Items.Count>=0`，恒真 = 每开一次面板全量重下） |
+| **前端同一条状态串只 parse 一次** | 五个组件都读 `GetState`，不缓存 = 每帧 parse 五遍几十 KB | `UI/src/api.ts` 的 `lastRaw/lastParsed` |
+
+还没做但已知的：`DistrictCapture` 的地形采样上限是 `MAX_TERRAIN_SAMPLES = 1048576`（超了自动放大步长），点击那一下是同步的，实测可能几百毫秒到几秒 —— 这一段**只能在游戏里量**，量出来慢就改成「先粗采样占位、后台补细节」，不改判据。
+
+## 卸载安全（需求 9：删了模组要能回到原版）
+判据是三条：**存档里没有我们的东西**、**模组没了之后不再有任何代码在跑**、**没挂上钩子时游戏也不报错**。
+
+- **不写存档**（机器证据，不是推测）：全仓库搜 `IComponentData` / `ISharedComponentData` / `IBufferElementData` / `AddComponentData` / `SetComponent` / `CreateEntity` / `Instantiate` / `ISerialization` / `ContentManager` / `PrefabRef` → **0 命中**；对游戏数据只有 `HasComponent` / `GetComponentData` / `GetBuffer` 三种只读用法。落盘只进 `ModsData/BlueprintHub/` 与 `%TEMP%/BlueprintHub/`，都是本模组私有目录。所以「取消订阅 / 删文件夹」之后进存档 = 原版行为，没有孤儿实体。
+- **在飞的活儿全部作废**：`CatalogService.CancelAll()` / `DetailService.CancelAll()` / `ProfileService.CancelAll()` 在 UISystem `OnDestroy` 与 `OnDispose` 两处都调；后台请求全部带 `CancellationToken`（0.4.0 有三处写的是 `CancellationToken.None`，卸载后还会继续写临时目录并刷超时日志）。
+- **词条源按官方成对接口摘掉**：`LocalizationManager.RemoveSource(localeId, source)`（FACT：ilspycmd 反编译 Colossal.Localization.dll:357），12 个语言 × 2 份源都存了引用，`OnDispose` 逐个摘。
+- **区面板那条条目不会留下报错**：`InfoSectionBase` 只有 `AddBottomSection`，**没有**移除口（FACT：`m_BottomSections` 是 private）→ 所以做的是「让 C# 明确知道前端没挂上组件时干脆不送」：`Cmd("hookok|0")` 会把 `visible` 关掉。不这么做的话游戏的 `selectedInfoSectionComponents[type]` 取到 `undefined`，React 就是一条控制台报错。
+- **条目自身不抛**：`OnProcess` / `OnWriteProperties` 整段包 try（游戏的 `PerformUpdate` 不 catch，FACT：`SelectedInfoUISystem.cs:554`），属性先取成局部变量再一次性写出 —— 中途抛异常会截断整块 `bottomSections`，坏掉的就是整个区面板而不是我们那一格。
+- **临时产物不留**：`OnDestroy` 删头像缓存、`Flush` 落投票计数；`AddHostLocation` 有配对的 `RemoveHostLocation`。
+
+仍需实机确认的两条（离线测不到，别当已验）：① 游戏的设置文件里本模组那一段在模组消失后是否被静默忽略；② 读档重建世界时 `BlueprintHubUISystem.OnCreate` 是否会被再跑一次（若会，`AddHostLocation` / `AddBinding` 的重复注册都各自包了 try，最坏是日志里一条警告，不会崩）。
+
 ## 本地怎么测（没有游戏也要测）
 | 闸门 | 命令 | 钉住什么 |
 |---|---|---|
-| 读侧算术 | `dotnet run --project tests/t3 -c Release` | 解析 / 排序 / 分页 / 量化 / 桥层键名，277 条断言；同一份 `Bpc/*.cs` 两边编，不写桩 |
+| 读侧算术 | `dotnet run --project tests/t3 -c Release` | 解析 / 排序 / 分页 / 量化 / 桥层键名，282 条断言；同一份 `Bpc/*.cs` 两边编，不写桩 |
 | 端到端投递 | `dotnet run --project tests/t3 -c Release -- --draft <目录>` → `node scripts/ingest-draft.mjs <该目录>` | 用**真的**编码链造一张草稿，再走 ingest + 工坊 builder：格式一改这条就会红 |
-| 文案 | `node tools/check-copy.mjs` | 三份词条表键集一致、没有裸 slug 上界面、没有硬编码句子、占位符白名单 |
+| 文案 | `node tools/check-copy.mjs` | **12 份**面板词条表键集一致（125 条 × 12 语言）、没有裸 slug 上界面、没有硬编码句子、占位符白名单、CAT_/DESC_/SORT_/SECTION_ 与 id 表互相对得上、三处版本号一致 |
 | CSS | `node tools/check-css.mjs` | Cohtml 吃不下的一切写法（shorthand 里的 `var()`、逗号兜底、data URI、未支持属性、token 白名单） |
-| 交互后状态 | `node tools/dev-preview.mjs &` 然后 `node tools/verify-ui.mjs` | 25 条 DOM 断言：下拉互斥、点外面收起、选中类型的定义、u 面积、上传四态、词条没漏 |
+| 交互后状态 | `node tools/dev-preview.mjs &` 然后 `node tools/verify-ui.mjs` | 45 条 DOM 断言：下拉互斥、点外面收起、u 面积与两位小数、上传四态、4×5 网格与首页/末页直跳、详情页三态、个人页、**切语言时玩家数据必须原样不动** |
 | 实拍 | `node tools/shot.mjs` | 同一批状态出图（`?act=` 驱动页面自己点），给人眼复核布局 |
-| 有目录可读 | `node tools/seed-dev-catalog.mjs --yes-dev-data` | 假蓝图喂进**真的**工坊 builder 再复制成 dev-catalog，杜绝「开发机能跑、线上不能跑」 |
+| 有目录可读 | `node tools/seed-dev-catalog.mjs --yes-dev-data` | 假蓝图喂进**真的**工坊 builder 再复制成 dev-catalog，杜绝「开发机能跑、线上不能跑」。**注意**：dev-catalog 在玩家机器上不存在，所以它只会出现在开发者的面板上（顶栏挂「测试数据」标签）—— 报 bug 前先确认这个标签有没有亮 |
 
 这套全绿只说明**前端、桥层与数据面自洽**。ECS 采集、`InfoSectionBase` 注入、Cohtml 的字体与 rem 基准仍然只能实机验 —— 这三处是本仓库已知的、机器测不到的部分。
 
 ## 当前状态
-**0.4.0**（M0 + M1 + M3 的采集导出段完成）：在 0.3.1 的只读浏览之上，这一版按作者点名的九条改完并本地测过：
-透明度默认 90%；**市辖区面板底部出现「上传蓝图」**（零 Harmony 的 `InfoSectionBase` 注入 + 前端 `moduleRegistry.extend`），
-采集 → 打包 → 本机草稿箱这条链跑通（`scripts/ingest-draft.mjs` 补上最后一米）；右上角改成**账号按钮**（未登录「登录」/登录后头像）
-并在左边挂一句提示；面积一律按 **u** 讲（三档重划 + 换算提示）；排序扩到 **8 项**（新增 createdAt 契约字段）；
-社区类型改成 **全部 + 7 类**（产业区 / 文教区 / 交通枢纽区 / 公共服务区，去掉混合区），选中类型的定义说明挪到左栏清单下方；
-两个筛选下拉互斥且点外面即收起。安全与稳定性按作者要求过了一遍（见「上传这条链怎么跑」末尾）。
+**0.5.0**（详情 / 个人页 + 一轮性能与卸载体检）：按作者点名的九条改完并本地测过 ——
+① 搜索结果不再被拉到底：网格拆成「可滚动外层 + 按内容长高的内层」（0.4.0 那层既撑满又裁切，两个职责叠在一起就是那个样子）；
+② 入口图案改成「蓝图 + HUB」（仍然是一个随包的 `.svg` 文件，只用 `M/H/V/L` + `rect`/`circle`）；
+③ 区块数保留两位小数（整块仍然写整数）；
+④ 顶栏那颗按钮：未登录真的显示「登录」两个字（Cohtml 的 flex 容器不吃裸文本，全部包进 `<span>`），已登录且没拿到头像时退成署名首字母块，点进去是**模组自己的个人页**（作者键 + 草稿箱 + 我发布的），不再打平台账号页；
+⑤ 面板词条补齐 12 个官方语言，玩家自己填的名称/作者/简介**一律不进词典**（有断言钉着：切语言时中文蓝图名必须原样还在）；
+⑥ 列表改成一排 4 张 × 一页 20 张，页脚两端各一颗直跳首页/末页；一页几张由 `index.json` 的 `pageSize` 说了算，客户端不硬切；
+⑦ 详情页（构成 / 五个分节 / 资产表 / 需要哪些模组）+ 上传界面标出封面与截图规格；**套用仍然没做**，理由见详情页那句 `APPLY_NOTE`：往别人存档里造东西必须先过实机验证；
+⑧⑨ 性能与卸载两条规矩写进上面的两节，并各自修掉了实机才会暴露的问题。
 
-M2/M4 待做：蓝图详情与**套用**（spawn 道路是最难的一段）、草稿的一键投递（现在要作者本机跑脚本）、账号页。
+M4 待做：**套用**（spawn 道路是最难的一段，判据已在设计文档里）、截图收件（规格已定，`ingest-draft` 的白名单还只收封面）、草稿的一键投递（现在要作者本机跑脚本）。
 
 **上传仍按作者指示暂缓**：`ModPublisher Publish` 回 "You have too many private mods, max 3." —— 账号已有 3 个 Private 模组（公开 API 列不出 Private 条目，只列到 3 个 public）。内容包与命令都备好了（`node scripts/pull-live.mjs` 先核对线上 → `node scripts/publish.mjs`），等作者决定腾哪个名额；不擅自改 Public 绕过。
-桥接口形状已冻结（`GetState` + `Cmd`），M2/M3 只在 JSON 里加字段、在 `OnCmd` 里加分支，不加新绑定。
+桥接口形状已冻结（`GetState` + `Cmd`），后续只在 JSON 里加字段、在 `OnCmd` 里加分支，不加新绑定。

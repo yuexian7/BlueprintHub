@@ -34,7 +34,8 @@
 
 export const PANEL_CSS = `
 .bph-root{position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none;z-index:900;}
-.bph-panel{position:absolute;left:50%;top:50%;width:1280rem;height:768rem;margin-left:-640rem;margin-top:-384rem;
+/* 0.5.0 需求 6：一排 4 张 × 一页 20 张，面板跟着加宽加高一档（1080p 下仍留得出上下边距） */
+.bph-panel{position:absolute;left:50%;top:50%;width:1300rem;height:800rem;margin-left:-650rem;margin-top:-400rem;
   border-radius:14rem;border:1rem solid rgba(150,178,200,0.20);box-shadow:0 18rem 60rem rgba(0,0,0,0.62);
   display:flex;flex-direction:column;pointer-events:auto;overflow:hidden;color:#F0FBFF;}
 .bph-body{flex:1 1 auto;display:flex;flex-direction:row;min-height:0;}
@@ -95,20 +96,25 @@ export const PANEL_CSS = `
 .bph-drop-item:hover{background-color:rgba(255,255,255,0.06);}
 .bph-drop-item-on{color:var(--accentColorNormal);}
 
-/* ---------- 卡片网格：5 列 × 3 行，封面比 0.2.0 大一档、间隙收紧 ---------- */
-.bph-grid{flex:1 1 auto;display:flex;flex-direction:row;flex-wrap:wrap;align-content:flex-start;
-  margin:4rem -5rem 0 -5rem;min-height:0;overflow:hidden;}
-.bph-card{width:200rem;margin:0 5rem 8rem 5rem;border-radius:10rem;overflow:hidden;cursor:pointer;
+/* ---------- 卡片网格（需求 1 + 需求 6 一起改）----------
+   0.4.0 那版是「.bph-grid{flex:1 1 auto; align-content:flex-start; overflow:hidden}」：
+   网格自己既负责撑满剩余高度又负责裁掉溢出。实机上（他报的「搜索后蓝图下底直接拖到面板底部」）
+   这个组合不成立 —— 行被拉到容器底、最后一排再被 overflow 裁一刀，看着就是卡片顶到了面板边。
+   现在拆成两层：外层 .bph-scroll 独占剩余高度并可滚动，内层 .bph-grid 只按内容长高。
+   一页 20 张（4×5）本来就放不进一屏，滚动是它该有的样子，而不是被裁掉。 */
+.bph-scroll{flex:1 1 auto;min-height:0;overflow-y:auto;overflow-x:hidden;}
+.bph-grid{display:flex;flex-direction:row;flex-wrap:wrap;align-content:flex-start;margin:4rem -5rem 2rem -5rem;}
+.bph-card{width:256rem;margin:0 5rem 10rem 5rem;border-radius:10rem;overflow:hidden;cursor:pointer;
   background-color:#1d2b3a;border:1rem solid rgba(150,178,200,0.16);transition:border-color 120ms,background-color 120ms;}
 .bph-card:hover{border-color:var(--accentColorNormal);background-color:#22303f;}
-.bph-cover{position:relative;width:100%;height:140rem;overflow:hidden;background-color:#0d151f;}
+.bph-cover{position:relative;width:100%;height:144rem;overflow:hidden;background-color:#0d151f;}
 /* object-fit 不认（官方 CSS 也 0 使用）→ 封面按 100%×100% 铺，出图比例由 M3 导出侧固定 3:2 */
 .bph-cover img{width:100%;height:100%;display:block;}
 .bph-cover-svg{width:100%;height:100%;display:block;}
 .bph-catbar{position:absolute;left:0;top:0;width:4rem;height:100%;}
 .bph-strip{position:absolute;left:0;right:0;bottom:0;height:28rem;display:flex;flex-direction:row;align-items:center;
   padding:0 6rem;background-color:rgba(10,16,24,0.72);}
-.bph-area{font-size:10.5rem;color:#dbe6f0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:112rem;}
+.bph-area{font-size:10.5rem;color:#dbe6f0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:168rem;}
 .bph-stat{display:flex;flex-direction:row;align-items:center;cursor:pointer;padding:2rem 3rem;border-radius:5rem;}
 /* :first-of-type 不认 → 第一颗统计按钮由 JS 带这个类，作用还是「把统计推到右侧」 */
 .bph-stat-push{margin-left:auto;}
@@ -120,7 +126,7 @@ export const PANEL_CSS = `
 .bph-mini-av{width:16rem;height:16rem;border-radius:8rem;display:flex;align-items:center;justify-content:center;flex:0 0 16rem;}
 .bph-mini-txt{font-size:10rem;color:#121a26;font-weight:bold;}
 .bph-by{font-size:11.5rem;color:#9fb0c0;margin-left:5rem;white-space:nowrap;
-  overflow:hidden;text-overflow:ellipsis;max-width:104rem;}
+  overflow:hidden;text-overflow:ellipsis;max-width:150rem;}
 .bph-when{font-size:11rem;color:#7f93a6;margin-left:auto;white-space:nowrap;}
 
 /* ---------- 状态位（加载中 / 空 / 无结果 / 失败）---------- */
@@ -219,6 +225,86 @@ export const PANEL_CSS = `
 .bph-fallback-body{display:flex;flex-direction:row;align-items:center;margin-top:8rem;}
 .bph-fail-inline{font-size:11.5rem;color:var(--negativeColor);margin-left:12rem;}
 .bph-ok-inline{font-size:11rem;color:#9fb0c0;margin-left:12rem;}
+
+/* ---------- 顶栏账号区（需求 4）---------- */
+/* 文字一律包在 <span> 里，所以这里给 span 定字号：Cohtml 的 flex 容器排「裸文本节点」不可靠，
+   0.4.0 那颗登录按钮在实机上就是空白的 —— 预览台（Chrome）里却是好的，属于只能靠实机反馈抓的那类。 */
+.bph-login-box span{font-size:13rem;font-weight:bold;color:#08222a;}
+.bph-avatar-ini{font-size:15rem;font-weight:bold;color:#0d2230;}
+
+/* ---------- 上传表单里的规格说明（需求 7）---------- */
+.bph-spec{margin-top:9rem;padding:8rem 10rem;border-radius:8rem;background-color:rgba(255,255,255,0.03);
+  border:1rem solid rgba(150,178,200,0.16);}
+.bph-spec-h{font-size:11.5rem;color:#7ec8f2;margin-bottom:4rem;}
+.bph-spec-l{font-size:10.5rem;color:#9fb0c0;line-height:1.5;}
+
+/* ---------- 详情页（需求 7）---------- */
+.bph-detail{flex:1 1 auto;display:flex;flex-direction:row;min-height:0;padding:14rem 16rem;}
+.bph-dleft{width:400rem;flex:0 0 400rem;display:flex;flex-direction:column;margin-right:16rem;}
+.bph-dcover{width:400rem;height:225rem;border-radius:10rem;overflow:hidden;background-color:#0d151f;
+  border:1rem solid rgba(150,178,200,0.18);}
+.bph-dcover img{width:100%;height:100%;display:block;}
+.bph-dstrip{display:flex;flex-direction:row;align-items:center;margin-top:9rem;}
+.bph-dstat{display:flex;flex-direction:row;align-items:center;margin-left:12rem;}
+.bph-dstat svg{margin-right:4rem;}
+.bph-dstat-n{font-size:12rem;color:#dbe6f0;}
+.bph-chip-flat{cursor:default;}
+.bph-dapply{margin-top:12rem;padding:10rem 12rem;border-radius:9rem;background-color:rgba(255,255,255,0.04);
+  border:1rem solid rgba(150,178,200,0.18);}
+.bph-dapply-t{font-size:13rem;color:#F0FBFF;font-weight:bold;}
+.bph-dapply-s{font-size:11.5rem;color:#9fb0c0;line-height:1.45;margin-top:4rem;}
+.bph-dapply-m{display:flex;flex-direction:row;align-items:center;font-size:11.5rem;color:var(--warningColor);margin-top:6rem;}
+.bph-dapply-m svg{margin-right:5rem;}
+.bph-dapply-ok{color:var(--positiveColor);}
+.bph-dright{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;overflow-y:auto;}
+.bph-dname{font-size:21rem;font-weight:bold;color:#F0FBFF;line-height:1.3;}
+.bph-dby{display:flex;flex-direction:row;align-items:center;margin-top:7rem;flex-wrap:wrap;}
+.bph-dby-n{font-size:13rem;color:#cfe6f5;margin:0 8rem 0 6rem;}
+.bph-ddesc{font-size:13rem;color:#c9d7e4;line-height:1.5;margin-top:10rem;}
+.bph-ddim{color:#7f93a6;font-style:italic;}
+.bph-dsec-h{font-size:11.5rem;color:#7f93a6;letter-spacing:1.4rem;margin:14rem 0 4rem 0;}
+.bph-drow2{display:flex;flex-direction:row;align-items:flex-start;padding:3rem 0;border-bottom:1rem solid rgba(150,178,200,0.10);}
+.bph-dk{width:150rem;flex:0 0 150rem;font-size:12rem;color:#9fb0c0;}
+.bph-dv{flex:1 1 auto;font-size:12rem;color:#F0FBFF;min-width:0;}
+.bph-dassets{display:flex;flex-direction:row;flex-wrap:wrap;margin-top:4rem;}
+.bph-dasset{font-size:11rem;color:#c9d7e4;padding:3rem 7rem;margin:3rem;border-radius:6rem;
+  background-color:rgba(255,255,255,0.04);border:1rem solid rgba(150,178,200,0.16);}
+.bph-dasset-mod{border-color:rgba(255,164,45,0.55);color:#ffd9a3;}
+.bph-dim{color:#7f93a6;}
+
+/* ---------- 个人页（需求 4）---------- */
+.bph-profile{flex:1 1 auto;display:flex;flex-direction:column;min-height:0;padding:16rem 18rem;overflow-y:auto;}
+.bph-p-head{display:flex;flex-direction:row;align-items:center;padding-bottom:12rem;
+  border-bottom:1rem solid rgba(150,178,200,0.18);}
+.bph-p-ava{width:52rem;height:52rem;flex:0 0 52rem;border-radius:10rem;display:flex;align-items:center;justify-content:center;
+  background-color:var(--selectedColor);margin-right:12rem;}
+.bph-p-ava span{font-size:24rem;font-weight:bold;color:#08222a;}
+.bph-p-id{display:flex;flex-direction:column;min-width:0;}
+.bph-p-name{font-size:18rem;font-weight:bold;color:#F0FBFF;}
+.bph-p-key{font-size:11.5rem;color:#9fb0c0;margin-top:3rem;}
+.bph-p-mono{color:#cfe6f5;margin-left:6rem;}
+.bph-p-sign{font-size:11.5rem;color:#7ec8f2;margin-top:3rem;}
+.bph-p-cols{display:flex;flex-direction:row;align-items:flex-start;flex:1 1 auto;min-height:0;margin-top:12rem;}
+.bph-p-col{flex:1 1 auto;min-width:0;margin-right:18rem;display:flex;flex-direction:column;}
+.bph-sec-h{display:flex;flex-direction:row;align-items:center;font-size:14rem;font-weight:bold;color:#F0FBFF;}
+.bph-sec-h svg{margin-right:6rem;}
+.bph-p-note{font-size:11rem;color:#7f93a6;line-height:1.45;margin:5rem 0 8rem 0;}
+.bph-p-empty{font-size:12rem;color:#7f93a6;padding:14rem;border-radius:8rem;text-align:center;
+  background-color:rgba(255,255,255,0.03);border:1rem solid rgba(150,178,200,0.14);}
+.bph-draft{display:flex;flex-direction:row;align-items:flex-start;padding:9rem 10rem;margin-bottom:7rem;border-radius:9rem;
+  background-color:rgba(255,255,255,0.04);border:1rem solid rgba(150,178,200,0.16);}
+.bph-draft-l{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;}
+.bph-draft-n{font-size:13.5rem;color:#F0FBFF;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.bph-draft-m{font-size:11rem;color:#9fb0c0;margin-top:2rem;}
+.bph-draft-p{font-size:10rem;color:#7f93a6;margin-top:3rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.bph-draft-r{display:flex;flex-direction:column;align-items:flex-end;margin-left:8rem;}
+.bph-draft-warn{display:flex;flex-direction:row;align-items:center;font-size:10.5rem;color:var(--warningColor);margin-bottom:4rem;}
+.bph-draft-warn svg{margin-right:4rem;}
+.bph-mine{display:flex;flex-direction:row;align-items:center;padding:7rem 6rem;border-radius:7rem;cursor:pointer;}
+.bph-mine:hover{background-color:rgba(255,255,255,0.05);}
+.bph-mine-dot{width:9rem;height:9rem;flex:0 0 9rem;border-radius:5rem;margin-right:8rem;}
+.bph-mine-n{flex:1 1 auto;font-size:12.5rem;color:#F0FBFF;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;}
+.bph-mine-s{font-size:11rem;color:#9fb0c0;margin-left:8rem;white-space:nowrap;}
 
 /* ---------- 入口方块（GameTopLeft）---------- */
 /* 外层只负责「在自动排列的那一行里占住自己、不伸不缩」：

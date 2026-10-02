@@ -2,8 +2,8 @@
   "id": "BlueprintHub",
   "displayName": "Blueprint Hub",
   "author": "yuexian",
-  "version": "0.4.0",
-  "description": "Browse, share and apply district blueprints: roads, terrain, buildings, props and zoning",
+  "version": "0.5.0",
+  "description": "Browse district blueprints in-game, open a detail page to see what is inside, and share your own districts through the public workshop",
   "isCodeMod": true,
   "dependencies": []
 }

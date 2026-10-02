@@ -19,6 +19,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
+// 十二份官方语言表都在 Locale.cs 里（partial 的其余半份在需要时再拆文件）
 const LOCALE = fs.readFileSync(path.join(ROOT, "Locale.cs"), "utf8");
 const UI_SRC = path.join(ROOT, "UI", "src");
 const UISYS = path.join(ROOT, "Systems", "UI", "BlueprintHubUISystem.cs");
@@ -27,13 +28,17 @@ const UISYS = path.join(ROOT, "Systems", "UI", "BlueprintHubUISystem.cs");
  * 0.3.x 就是因为这里抄了一份，改类别时工具反而变成假警报的源头。
  */
 const KIT = fs.readFileSync(path.join(ROOT, "Bpc", "CatalogKit.cs"), "utf8");
-const idsOf = (name) => {
-  const m = new RegExp("string\\[\\]\\s+" + name + "\\s*=\\s*\\{([\\s\\S]*?)\\}").exec(KIT);
-  if (!m) throw new Error("CatalogKit.cs 里找不到 string[] " + name);
+const CODEC = fs.readFileSync(path.join(ROOT, "Bpc", "BpcCodec.cs"), "utf8");
+const idsOf = (name, src = KIT) => {
+  const m = new RegExp("string\\[\\]\\s+(?:readonly\\s+)?" + name + "\\s*=\\s*\\{([\\s\\S]*?)\\}").exec(src)
+    || new RegExp("readonly\\s+string\\[\\]\\s+" + name + "\\s*=\\s*\\{([\\s\\S]*?)\\}").exec(src);
+  if (!m) throw new Error("找不到 string[] " + name);
   return [...m[1].matchAll(/"([^"]+)"/g)].map((x) => x[1]);
 };
 const CAT_IDS = ["all", ...idsOf("CategoryIds")];
 const SORT_IDS = idsOf("SortIds");
+/** 详情页那五个分节名（BpcCodec.kSectionNames）：前端用 "SECTION_" + 节名取词，键集必须由同一份常量推出来。 */
+const SECTION_IDS = ["EMPTY", ...idsOf("kSectionNames", CODEC)];
 if (!CAT_IDS.length || !SORT_IDS.length) throw new Error("CatalogKit.cs 的 id 表是空的");
 
 const fail = [];
@@ -56,15 +61,33 @@ function tableOf(fnName) {
 const ZH = tableOf("PanelZh");
 const TW = tableOf("PanelZhTw");
 const EN = tableOf("PanelEn");
+/**
+ * 需求 5：面板有 12 份官方语言表，**每一份都必须与 PanelEn 键集完全一致**。
+ * 少一个键不是「显示英文」那么客气 —— 前端拿不到词条就把裸 slug 直接印在界面上。
+ */
+const EXTRA = ["PanelDe", "PanelFr", "PanelEs", "PanelIt", "PanelJa", "PanelKo", "PanelPl", "PanelPtBr", "PanelRu"];
+const EXTRA_LOCALES = ["de-DE", "fr-FR", "es-ES", "it-IT", "ja-JP", "ko-KR", "pl-PL", "pt-BR", "ru-RU"];
+const ALL_TABLES = [["zh-HANS", ZH], ["zh-HANT", TW], ["en-US", EN],
+  ...EXTRA.map((fn, i) => [EXTRA_LOCALES[i], tableOf(fn)])];
 
-console.log("\n[1] 三份面板词条表键集一致");
+console.log("\n[1] 十二份面板词条表键集一致");
 const keysOf = (t) => Object.keys(t).sort().join(",");
-if (keysOf(ZH) === keysOf(TW) && keysOf(ZH) === keysOf(EN)) ok(`三份表都是 ${Object.keys(ZH).length} 条`);
-else {
-  const a = Object.keys(ZH);
-  const b = new Set(Object.keys(TW)), c = new Set(Object.keys(EN));
-  bad("键集不一致 → zh-HANT 缺: " + a.filter((x) => !b.has(x)).join("|")
-    + " / en-US 缺: " + a.filter((x) => !c.has(x)).join("|"));
+{
+  const base = Object.keys(EN);
+  const drift = [];
+  for (const [loc, tbl] of ALL_TABLES) {
+    const have = Object.keys(tbl);
+    if (!have.length) { drift.push(loc + "：一份都没解析出来（函数名写错或表是空的）"); continue; }
+    if (keysOf(tbl) === keysOf({})) { drift.push(loc + "：空表"); continue; }
+    const set = new Set(have);
+    const miss = base.filter((k) => !set.has(k));
+    const want = new Set(base);
+    const extra = have.filter((k) => !want.has(k));
+    if (miss.length || extra.length)
+      drift.push(`${loc}：缺 ${miss.length ? miss.join("|") : "—"} / 多 ${extra.length ? extra.join("|") : "—"}`);
+  }
+  if (!drift.length) ok(`${ALL_TABLES.length} 份表都是 ${base.length} 条，键集与 en-US 完全一致`);
+  else bad("键集漂移:" + String.fromCharCode(10) + "      " + drift.join(String.fromCharCode(10) + "      "));
 }
 
 console.log("\n[2] 用到的 slug 都在表里，表里也没有躺着不用的");
@@ -90,12 +113,13 @@ for (const f of files) {
   for (const m of src.matchAll(/\bt\(\s*"([A-Z][A-Z0-9_]*)"/g)) used.add(m[1]);
   for (const m of src.matchAll(/Toast\(\s*"([A-Z][A-Z0-9_]*)"/g)) used.add(m[1]);
   // C# 那边是拼出来的（"CAT_" + id / "SORT_" + id / "AREA_" + id / "AGO_" + unit.toUpperCase()）
-  for (const m of src.matchAll(/"(CAT|DESC|AREA|SORT|AGO)_" *\+/g)) {
+  for (const m of src.matchAll(/"(CAT|DESC|AREA|SORT|AGO|SECTION)_" *\+/g)) {
     const pre = m[1];
     const ids = pre === "CAT" ? CAT_IDS
       : pre === "DESC" ? CAT_IDS.filter((x) => x !== "all")          // 「全部」按作者要求不配定义说明
       : pre === "AREA" ? ["all", "small", "medium", "large"]
       : pre === "SORT" ? SORT_IDS
+      : pre === "SECTION" ? SECTION_IDS                              // 详情页五个分节 + 「空节」
       : ["NOW", "MIN", "HOUR", "DAY", "MONTH", "YEAR"];      // AGO_* 表里用大写档名
     for (const id of ids) used.add(pre + "_" + id);
   }
@@ -117,12 +141,12 @@ console.log("\n[3] 模板占位符只允许已知的几个");
 // 留在白名单里只会让旧写法悄悄过关，所以这里同时是「删过的项目不许回来」的清单。
 const ALLOWED = new Set(["u", "tiles", "tileu", "cellm", "n", "total", "max", "key", "path", "err"]);
 const stray = [];
-for (const [name, tbl] of [["zh", ZH], ["tw", TW], ["en", EN]]) {
+for (const [name, tbl] of ALL_TABLES) {
   for (const [k, v] of Object.entries(tbl)) {
     for (const m of String(v).matchAll(/\{(\w+)\}/g)) if (!ALLOWED.has(m[1])) stray.push(name + ":" + k + "{" + m[1] + "}");
   }
 }
-if (!stray.length) ok("三份表里所有 {占位符} 都在允许集合（" + [...ALLOWED].join(", ") + "）");
+if (!stray.length) ok("十二份表里所有 {占位符} 都在允许集合（" + [...ALLOWED].join(", ") + "）");
 else bad("未知占位符（C# 不会发这个数）: " + stray.join(", "));
 
 console.log("\n[3b] 词条里的类别/排序 id 必须与 CatalogKit 的 id 表一模一样");

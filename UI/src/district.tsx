@@ -89,6 +89,15 @@ const UploadForm = ({ p, onClose }: { p: DistrictSectionProps; onClose: () => vo
           onInput={(e: any) => setDesc(String(e?.target?.value ?? ""))}
           onChange={(e: any) => setDesc(String(e?.target?.value ?? ""))} />
       </div>
+      {/* 需求 7：封面与截图的规格写在上传界面里，而不是让人猜 ——
+          数字来自 C#（SPEC_* 词条只放句子，尺寸与上限由 Locale 里写清，改标准时三处一起改）。 */}
+      <div className="bph-spec">
+        <div className="bph-spec-h">{t("SPEC_TITLE")}</div>
+        <div className="bph-spec-l">{t("SPEC_COVER")}</div>
+        <div className="bph-spec-l">{t("SPEC_SHOTS")}</div>
+        <div className="bph-spec-l">{t("SPEC_LIMIT")}</div>
+        <div className="bph-spec-l">{t("SPEC_TEXT")}</div>
+      </div>
       <div className="bph-form-foot">
         <button type="button" className="bph-btn bph-btn-main" onClick={submit}>{t("DUPLOAD_SUBMIT")}</button>
         <button type="button" className="bph-btn" onClick={onClose}>{t("DUPLOAD_CANCEL")}</button>

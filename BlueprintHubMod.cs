@@ -20,7 +20,7 @@ namespace BlueprintHub
     public class BlueprintHubMod : IMod
     {
         /// <summary>与 Properties/PublishConfiguration.xml 的 &lt;ModVersion&gt; 一致，由 scripts/verify.mjs 钉死。</summary>
-        public const string kVersion = "0.4.0";
+        public const string kVersion = "0.5.0";
 
         public const string MOD_NAME = nameof(BlueprintHub);
 
@@ -31,10 +31,13 @@ namespace BlueprintHub
         public static bool PanelVisible { get; set; }
 
         /// <summary>
-        /// 「非目录数据变了」的计数器：账号状态、采集相位、市辖区选中项都往它 +1，
-        /// 桥层的 getter 拿它参与缓存判据（目录自己的 Seq 只管列表，管不到这些）。
+        /// 注册过的词条源（每个语言 × 两份源）。留着是为了 OnDispose 能按官方口径**摘掉**：
+        /// FACT：Colossal.Localization.LocalizationManager 有 `RemoveSource(string localeId, IDictionarySource source)`
+        /// （ilspycmd 反编译 Colossal.Localization.dll:357），与 AddSource 成对。
+        /// 0.5.0 需求 9：模组卸载之后不该在游戏的本地化管线里留一个来自已卸载模组的源。
         /// </summary>
-        public static volatile int StateEpoch;
+        private Colossal.IDictionarySource[] m_LocaleSources;
+        private Colossal.IDictionarySource[] m_PanelSources;
 
         private BlueprintHubSetting m_Setting;
         private ProxyAction m_TogglePanelAction;
@@ -61,10 +64,16 @@ namespace BlueprintHub
                 LocaleTable.SetActiveLocale(active);
 
                 string[] locales = LocaleTable.Locales;
+                m_LocaleSources = new Colossal.IDictionarySource[locales.Length];
+                m_PanelSources = new Colossal.IDictionarySource[locales.Length];
                 for (int i = 0; i < locales.Length; i++)
                 {
-                    GameManager.instance.localizationManager.AddSource(locales[i], new LocaleSource(m_Setting, locales[i]));
-                    GameManager.instance.localizationManager.AddSource(locales[i], new PanelLocaleSource(locales[i]));
+                    LocaleSource ls = new LocaleSource(m_Setting, locales[i]);
+                    PanelLocaleSource ps = new PanelLocaleSource(locales[i]);
+                    m_LocaleSources[i] = ls;
+                    m_PanelSources[i] = ps;
+                    GameManager.instance.localizationManager.AddSource(locales[i], ls);
+                    GameManager.instance.localizationManager.AddSource(locales[i], ps);
                 }
                 log.Info("词条已注册：" + locales.Length + " 个语言 × 2 份源，当前语言 " + active);
             }
@@ -235,6 +244,35 @@ namespace BlueprintHub
         public void OnDispose()
         {
             log.Info("BlueprintHub OnDispose");
+
+            // 需求 9：模组被卸载（取消订阅 / 删文件夹后重开游戏）之前，先把「还在跑的」和「还挂在游戏上的」两样收干净。
+            // 后台活儿一律 Cancel：不这么做的话会有请求在模组消失之后继续往 %TEMP%\BlueprintHub 落文件、
+            // 继续往已经没人听的绑定上 bump，最坏情况是日志里出现我们自己的异常。
+            try { Workshop.CatalogService cs = Workshop.CatalogService.Instance; if (cs != null) cs.CancelAll(); }
+            catch (Exception ex) { log.Warn("catalog cancel: " + ex.GetType().Name); }
+            try { Workshop.DetailService.CancelAll(); } catch (Exception ex) { log.Warn("detail cancel: " + ex.GetType().Name); }
+            try { Workshop.ProfileService.CancelAll(); } catch (Exception ex) { log.Warn("profile cancel: " + ex.GetType().Name); }
+            try { Systems.UI.DistrictUploadSection.JsHookOk = false; } catch (Exception) { }
+
+            // 词条源按官方成对接口摘掉（FACT：LocalizationManager.RemoveSource，见上面的字段注释）
+            try
+            {
+                Colossal.Localization.LocalizationManager lm =
+                    GameManager.instance != null ? GameManager.instance.localizationManager : null;
+                if (lm != null && m_LocaleSources != null)
+                {
+                    string[] locales = LocaleTable.Locales;
+                    for (int i = 0; i < locales.Length && i < m_LocaleSources.Length; i++)
+                    {
+                        if (m_LocaleSources[i] != null) lm.RemoveSource(locales[i], m_LocaleSources[i]);
+                        if (m_PanelSources != null && m_PanelSources[i] != null) lm.RemoveSource(locales[i], m_PanelSources[i]);
+                    }
+                    m_LocaleSources = null;
+                    m_PanelSources = null;
+                }
+            }
+            catch (Exception ex) { log.Warn("RemoveSource: " + ex.GetType().Name); }
+
             try
             {
                 if (m_TogglePanelAction != null) m_TogglePanelAction.onInteraction -= OnTogglePanelInteraction;

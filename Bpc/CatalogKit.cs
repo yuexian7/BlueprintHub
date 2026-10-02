@@ -210,9 +210,18 @@ namespace BlueprintHub.Bpc
         }
 
         // ---- 分页与 URL ----
-        public const int PAGE_SIZE = 15;      // 需求 3：默认 3 排 × 5
+        // 0.5.0 需求 6：一排 4 张 × 5 排 = 20 张一页。这只是**兜底默认值**，
+        // 真正生效的是 catalog/index.json 里的 pageSize（见 BrowseKit.Query.PageSize）——
+        // 线上索引没重新生成就还是 15 一页，客户端按索引切，不会切错。
+        public const int PAGE_SIZE = 20;
 
-        public static int PageCount(int total) => total <= 0 ? 0 : (total + PAGE_SIZE - 1) / PAGE_SIZE;
+        public static int PageCount(int total) => PageCount(total, PAGE_SIZE);
+
+        public static int PageCount(int total, int pageSize)
+        {
+            int ps = pageSize > 0 ? pageSize : PAGE_SIZE;
+            return total <= 0 ? 0 : (total + ps - 1) / ps;
+        }
 
         /// <summary>mirror 只能是 catalog/index.json 里 mirrors 数组的元素；空串当根路径。</summary>
         public static string BuildUrl(string mirrorBase, string relativeRepoPath)

@@ -77,6 +77,47 @@ export interface AccountState {
   loggedIn: boolean;
   avatar: string;       // coui:// 地址；空 = 还没拿到（未登录或平台没给）
   author: string;       // 本机署名（不是 Paradox 账号名，见 UploadService.AuthorName 的注释）
+  authorId: string;     // 本机作者键（16 位十六进制）；个人页用它挑出「我发的」
+}
+
+/** 详情页：列表项的全部字段 + meta.json 里那些只有点进来才需要的东西。 */
+export interface DetailState {
+  open: boolean;
+  loading: boolean;
+  error: string;
+  item?: ItemCard;
+  gameBuild?: string;
+  generator?: string;
+  createdAt?: string;
+  updatedAt?: string;
+  districtName?: string;
+  widthM?: number;
+  depthM?: number;
+  counts?: { segments: number; nodes: number; buildings: number; props: number; trees: number; zones: number };
+  sections?: { name: string; bytes: number; sha16: string }[];
+  assets?: { name: string; kind: string; modId: string; modName: string }[];
+  requiredMods?: string[];
+  totalBytes?: number;
+}
+
+/** 个人页：本机草稿箱 + 我在工坊发过的蓝图。 */
+export interface DraftRow {
+  bpId: string;
+  name: string;
+  category: string;
+  path: string;
+  bytes: number;
+  createdAt: string;
+  missing: number;
+}
+
+export interface ProfileState {
+  open: boolean;
+  drafts: DraftRow[];
+  mine: ItemCard[];
+  draftsBytes: number;
+  /** 草稿箱保留几张（C# 的 UploadService.KEEP_DRAFTS）：那句提示要的是这个数，不是目录封顶 400 */
+  draftKeep?: number;
 }
 
 export interface UploadState {
@@ -111,6 +152,10 @@ export interface UiState {
   account?: AccountState;
   hooks?: { districtSection: boolean };
   upload?: UploadState;
+  /** 0.5.0：面板有三个视图（需求 4 的个人页、需求 7 的详情页），由 C# 决定当前是哪个，前端不留副本 */
+  view?: "list" | "detail" | "profile" | string;
+  detail?: DetailState;
+  profile?: ProfileState;
   toast?: { id: number; slug: string; kind: string };
   categories: CategoryCell[];
   menu?: {
@@ -135,7 +180,7 @@ export const EMPTY_STATE: UiState = {
   opacity: 0.8,
   lang: "en-US",
   dev: false,
-  modVersion: "0.3.0",
+  modVersion: "0.5.0",
   titleSlug: "PANEL_TITLE",
   hotkey: "",
   status: "loading",
@@ -152,9 +197,12 @@ export const EMPTY_STATE: UiState = {
   catDescSlug: "",
   cellM: "8",
   tileU: "6070.4",
-  account: { loggedIn: false, avatar: "", author: "" },
+  account: { loggedIn: false, avatar: "", author: "", authorId: "" },
   hooks: { districtSection: true },
   upload: { phase: "idle", detail: "", path: "", bpId: "", name: "", cover: "", missing: 0, bytes: 0 },
+  view: "list",
+  detail: { open: false, loading: false, error: "" },
+  profile: { open: false, drafts: [], mine: [], draftsBytes: 0, draftKeep: 12 },
   menu: {
     search: "",
     area: "all",
@@ -180,12 +228,23 @@ export const EMPTY_STATE: UiState = {
     page: 1,
     pages: 0,
     total: 0,
-    pageSize: 15,
+    pageSize: 20,      // 0.5.0 需求 6：一排 4 张 × 5 排；真正生效的值由 C# 从 index.json 带过来
   },
   items: [],
 };
 
-/** 解析失败 / 后端还没起来时一律回退到 EMPTY_STATE：面板永远能画出来。 */
+/**
+ * 解析失败 / 后端还没起来时一律回退到 EMPTY_STATE：面板永远能画出来。
+ *
+ * 0.5.0 需求 8：加一层「同一条字符串只解析一次」的缓存。入口方块、面板壳、顶栏、列表、区面板条目
+ * 五个组件都调这个 hook，而 C# 的 getter **每帧都跑**（值没变时返回同一个字符串引用）。
+ * 不缓存 = 每帧把一条几十 KB 的 JSON parse 五遍 —— 这是 Cohtml 主线程上的纯浪费，
+ * 面板开着就一直吃帧时间。判据用字符串引用/相等比较：C# 那边已经是「没变就返回同一实例」，
+ * 所以 `raw === lastRaw` 一次引用比较就能挡住全部重复。
+ */
+let lastRaw = "";
+let lastParsed: UiState = EMPTY_STATE;
+
 export function useUiState(): UiState {
   if (!state$) return EMPTY_STATE;
   let raw = "";
@@ -196,10 +255,12 @@ export function useUiState(): UiState {
     return EMPTY_STATE;
   }
   if (!raw) return EMPTY_STATE;
+  if (raw === lastRaw) return lastParsed;
   try {
     const parsed = JSON.parse(raw) as UiState;
     if (!parsed || typeof parsed !== "object") return EMPTY_STATE;
-    return {
+    lastRaw = raw;
+    lastParsed = {
       ...EMPTY_STATE,
       ...parsed,
       categories: Array.isArray(parsed.categories) && parsed.categories.length
@@ -208,6 +269,7 @@ export function useUiState(): UiState {
       menu: parsed.menu ? { ...EMPTY_STATE.menu!, ...parsed.menu } : EMPTY_STATE.menu!,
       items: Array.isArray(parsed.items) ? parsed.items : [],
     };
+    return lastParsed;
   } catch (e) {
     console.warn("[BlueprintHub] state json parse failed", e);
     return EMPTY_STATE;

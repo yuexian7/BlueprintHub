@@ -40,14 +40,25 @@ const TILE_EDGE_M = 14336 / 23;              // 623.304347826087（1 区块边�
 
 const args = process.argv.slice(2);
 const N = (() => {
+  // indexOf 命中第一个参数时是 0，不是「没找到」—— 用 i>=0 判，否则 `--items 40` 打头会被忽略
   const i = args.indexOf("--items");
-  return i > 0 && args[i + 1] ? Math.max(1, Math.min(200, Number(args[i + 1]) || 18)) : 18;
+  return i >= 0 && args[i + 1] ? Math.max(1, Math.min(200, Number(args[i + 1]) || 18)) : 18;
 })();
 
 if (args.includes("--clean")) {
   fs.rmSync(DEV, { recursive: true, force: true });
   console.log("已删除开发覆盖：", DEV);
   console.log("下次开面板会回到真实三镜像。");
+  process.exit(0);
+}
+
+// 这个脚本会往本机写一堆「看起来像真蓝图」的东西，作者 2026-10-02 就是把假数据里的中文名
+// 当成了 BLG 机翻的真条目。开关必须真的存在：没有 --yes-dev-data 就只打印用法，不造数据。
+if (!args.includes("--yes-dev-data")) {
+  console.log("没有造任何数据。这个脚本只在你显式要假蓝图的时候才动手。");
+  console.log("  node tools/seed-dev-catalog.mjs --yes-dev-data [--items N]   # 造开发覆盖（N 默认 18，上限 200）");
+  console.log("  node tools/seed-dev-catalog.mjs --clean                       # 删掉开发覆盖，回到真实工坊");
+  console.log("开发覆盖位置：" + DEV);
   process.exit(0);
 }
 
@@ -121,8 +132,10 @@ for (let i = 0; i < N; i++) {
   const ageDays = 1 + (i * 5) % 400;          // 首次上传（createdAt）
   const updDays = (i * 3) % Math.max(1, ageDays);   // 后来又有更新（updatedAt）—— 两个排序键才有区分度
   items.push({
-    bpId, authorId, authorName,
-    name: CAT_ZH[cat] + SUFFIX[i % SUFFIX.length] + (i >= SUFFIX.length ? " " + Math.floor(i / SUFFIX.length + 1) : ""),
+    bpId, authorId, authorName: "DEV·" + authorName,
+    // 名字开头钉死 DEV：上一版假数据叫「住宅北岸」，作者把它当成了 BLG 机翻的真实条目。
+    // 顶栏的「测试数据」标签不够，条目自己也要一眼看出是夹具（CJK 仍然留着，排版照样测）。
+    name: "DEV " + CAT_ZH[cat] + SUFFIX[i % SUFFIX.length] + (i >= SUFFIX.length ? " " + Math.floor(i / SUFFIX.length + 1) : ""),
     cat, u, areaM2, side, tilesX, tilesY,
     areaClass: u < 1000 ? "small" : u <= 4000 ? "medium" : "large",
     likes: (i * 7) % 60, downloads: (i * 11) % 90,

@@ -351,6 +351,7 @@ namespace BlueprintHub
             { "CARD_USE_TIP", "套用次数" },
             { "CARD_LIKED_TIP", "本机已经点过" },
             { "CARD_USED_TIP", "本机已经记过" },
+            { "STATS_NOTE", "数字来自工坊的计数文件：你在本机点的那一下立刻显示给自己，等作者把计数发布到工坊才会算进别人看到的数。" },
             { "ANONYMOUS", "匿名玩家" },
 
             { "AGO_NOW", "刚刚" },
@@ -509,6 +510,7 @@ namespace BlueprintHub
             { "CARD_USE_TIP", "套用次數" },
             { "CARD_LIKED_TIP", "本機已經點過" },
             { "CARD_USED_TIP", "本機已經記過" },
+            { "STATS_NOTE", "數字來自工坊的計數檔案：你在本機點的那一下立刻顯示給自己，等作者把計數發布到工坊才會算進別人看到的數。" },
             { "ANONYMOUS", "匿名玩家" },
 
             { "AGO_NOW", "剛剛" },
@@ -667,6 +669,7 @@ namespace BlueprintHub
             { "CARD_USE_TIP", "Times applied" },
             { "CARD_LIKED_TIP", "Already liked on this device" },
             { "CARD_USED_TIP", "Already counted on this device" },
+            { "STATS_NOTE", "These counts come from the workshop's stats file: your tap shows for you right away, and reaches everyone once the author publishes the counts." },
             { "ANONYMOUS", "Anonymous" },
 
             { "AGO_NOW", "Just now" },
@@ -827,6 +830,7 @@ namespace BlueprintHub
             { "CARD_USE_TIP", "Angewendet" },
             { "CARD_LIKED_TIP", "Auf diesem Gerät bereits geliked" },
             { "CARD_USED_TIP", "Auf diesem Gerät bereits gezählt" },
+            { "STATS_NOTE", "Diese Zahlen stammen aus der Statistikdatei der Werkstatt: Dein Tipp ist sofort für dich sichtbar, für alle anderen nach der nächsten Veröffentlichung." },
             { "ANONYMOUS", "Anonym" },
 
             { "AGO_NOW", "Gerade eben" },
@@ -985,6 +989,7 @@ namespace BlueprintHub
             { "CARD_USE_TIP", "Veces aplicado" },
             { "CARD_LIKED_TIP", "Ya marcado en este dispositivo" },
             { "CARD_USED_TIP", "Ya contado en este dispositivo" },
+            { "STATS_NOTE", "Estos números vienen del archivo de recuentos del taller: tu voto se ve al instante en tu equipo y en el de todos cuando el autor publique los recuentos." },
             { "ANONYMOUS", "Anónimo" },
 
             { "AGO_NOW", "Ahora mismo" },
@@ -1143,6 +1148,7 @@ namespace BlueprintHub
             { "CARD_USE_TIP", "Fois appliqué" },
             { "CARD_LIKED_TIP", "Déjà aimé sur cet appareil" },
             { "CARD_USED_TIP", "Déjà compté sur cet appareil" },
+            { "STATS_NOTE", "Ces chiffres viennent du fichier de compteurs de l'atelier : votre vote s'affiche immédiatement chez vous, et chez tous après publication par l'auteur." },
             { "ANONYMOUS", "Anonyme" },
 
             { "AGO_NOW", "À l'instant" },
@@ -1301,6 +1307,7 @@ namespace BlueprintHub
             { "CARD_USE_TIP", "Volte applicato" },
             { "CARD_LIKED_TIP", "Già piaciuto su questo dispositivo" },
             { "CARD_USED_TIP", "Già contato su questo dispositivo" },
+            { "STATS_NOTE", "Questi numeri vengono dal file dei conteggi dell'officina: il tuo voto è subito visibile per te, per tutti dopo la pubblicazione dei conteggi." },
             { "ANONYMOUS", "Anonimo" },
 
             { "AGO_NOW", "Proprio ora" },
@@ -1459,6 +1466,7 @@ namespace BlueprintHub
             { "CARD_USE_TIP", "適用回数" },
             { "CARD_LIKED_TIP", "この端末で済み" },
             { "CARD_USED_TIP", "この端末で記録済み" },
+            { "STATS_NOTE", "数値はワークショップの統計ファイルから取得します。自分の投票はすぐ自分に表示され、作者が統計を公開すると全員に反映されます。" },
             { "ANONYMOUS", "匿名" },
 
             { "AGO_NOW", "たった今" },
@@ -1617,6 +1625,7 @@ namespace BlueprintHub
             { "CARD_USE_TIP", "적용 횟수" },
             { "CARD_LIKED_TIP", "이 기기에서 이미 눌렀음" },
             { "CARD_USED_TIP", "이 기기에서 이미 기록됨" },
+            { "STATS_NOTE", "숫자는 워크숍 통계 파일에서 가져옵니다. 내 추천은 즉시 나에게 표시되고, 제작자가 통계를 게시하면 모두에게 반영됩니다." },
             { "ANONYMOUS", "익명 플레이어" },
 
             { "AGO_NOW", "방금" },
@@ -1775,6 +1784,7 @@ namespace BlueprintHub
             { "CARD_USE_TIP", "Razy zastosowano" },
             { "CARD_LIKED_TIP", "Już polubione na tym urządzeniu" },
             { "CARD_USED_TIP", "Już policzone na tym urządzeniu" },
+            { "STATS_NOTE", "Te liczby pochodzą z pliku statystyk warsztatu: Twoje kliknięcie widać od razu u siebie, a u wszystkich po opublikowaniu liczb przez autora." },
             { "ANONYMOUS", "Anonimowy" },
 
             { "AGO_NOW", "Właśnie teraz" },
@@ -1933,6 +1943,7 @@ namespace BlueprintHub
             { "CARD_USE_TIP", "Vezes aplicado" },
             { "CARD_LIKED_TIP", "Já curtido neste dispositivo" },
             { "CARD_USED_TIP", "Já contado neste dispositivo" },
+            { "STATS_NOTE", "Esses números vêm do arquivo de contagens da oficina: seu voto aparece na hora para você e para todos quando o autor publicar as contagens." },
             { "ANONYMOUS", "Anônimo" },
 
             { "AGO_NOW", "Agora mesmo" },
@@ -2091,6 +2102,7 @@ namespace BlueprintHub
             { "CARD_USE_TIP", "Раз применено" },
             { "CARD_LIKED_TIP", "Уже отмечено на этом устройстве" },
             { "CARD_USED_TIP", "Уже засчитано на этом устройстве" },
+            { "STATS_NOTE", "Эти числа берутся из файла статистики мастерской: ваш голос сразу виден у вас и у всех после публикации статистики автором." },
             { "ANONYMOUS", "Аноним" },
 
             { "AGO_NOW", "Только что" },

@@ -204,7 +204,7 @@ function cardOf(it, src) {
 // ---------------- 假 C# 侧：一条 GetState + 一条 Cmd ----------------
 const session = {
   category: "", search: "", area: "all", sort: "weekly", page: 1,
-  forceStatus: "", votes: new Set(), toast: null, demo: 0, lang: "zh-HANS", opacity: 0.9, closed: false,
+  forceStatus: "", votes: new Set(), toast: null, demo: 0, lang: "zh-HANS", opacity: 1, closed: false,
   // 账号 / 挂钩 / 上传：这三块 0.4.0 才有，预览台把它们做成可 URL 驱动的，方便逐态截图
   loggedIn: false, avatar: "", hook: true,
   // 0.5.0 需求 4/7：面板有三屏。视图与那两屏的数据都由台子持有（= C# 的位置），前端不留副本。
@@ -821,7 +821,7 @@ const server = http.createServer((req, res) => {
     session.forceStatus = ["error", "empty", "loading"].includes(url.searchParams.get("status")) ? url.searchParams.get("status") : "";
     session.demo = Math.max(0, Math.min(30, Number(g("demo", "0")) || 0));
     session.lang = Object.keys(PANEL_TABLE).includes(g("lang", "zh-HANS")) ? g("lang", "zh-HANS") : "en-US";
-    session.opacity = Math.max(0, Math.min(1, Number(g("alpha", "0.9"))));            // 需求 1：默认 90%
+    session.opacity = Math.max(0, Math.min(1, Number(g("alpha", "1"))));              // 0.7.0：默认 100%（不透明），?alpha= 仍可拍各档
     session.toast = null;
     session.closed = url.searchParams.get("closed") === "1";
     const liked = g("like", "");

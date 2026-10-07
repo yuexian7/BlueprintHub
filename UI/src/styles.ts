@@ -127,13 +127,17 @@ export const PANEL_CSS = `
 .bph-stat+.bph-stat{margin-left:2rem;}
 .bph-stat-n{font-size:11rem;color:#dbe6f0;margin-left:3rem;}
 .bph-stat-on .bph-stat-n{color:var(--positiveColor);}
-.bph-name{font-size:13.5rem;padding:7rem 8rem 0 8rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#F0FBFF;}
-.bph-meta{display:flex;flex-direction:row;align-items:center;padding:3rem 8rem 8rem 8rem;}
-.bph-mini-av{width:16rem;height:16rem;border-radius:8rem;display:flex;align-items:center;justify-content:center;flex:0 0 16rem;}
-.bph-mini-txt{font-size:10rem;color:#121a26;font-weight:bold;}
-.bph-by{font-size:11.5rem;color:#9fb0c0;margin-left:5rem;white-space:nowrap;
-  overflow:hidden;text-overflow:ellipsis;max-width:150rem;}
-.bph-when{font-size:11rem;color:#7f93a6;margin-left:auto;white-space:nowrap;}
+/* 0.7.0 需求 3：名称 · 作者 · 时间同一排。名字吃掉剩余宽度并最先截断（min-width:0 是不让
+   flex 项被内容撑住的关键），作者名给上限，时间永远不缩（它是玩家判断"这张还新不新"的依据）。
+   封面高度不动：Cohtml 不吃 object-fit，改比例会把所有玩家上传的 16:9 封面拉变形。 */
+.bph-foot{display:flex;flex-direction:row;align-items:center;padding:6rem 8rem 8rem 8rem;}
+.bph-name{font-size:13rem;color:#F0FBFF;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+  flex:1 1 auto;min-width:0;}
+.bph-mini-av{width:14rem;height:14rem;border-radius:7rem;display:flex;align-items:center;justify-content:center;flex:0 0 14rem;}
+.bph-mini-txt{font-size:9.5rem;color:#121a26;font-weight:bold;}
+.bph-by{font-size:11rem;color:#9fb0c0;margin-left:6rem;display:flex;flex-direction:row;align-items:center;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:0 1 auto;max-width:92rem;}
+.bph-when{font-size:10.5rem;color:#7f93a6;margin-left:6rem;white-space:nowrap;flex:0 0 auto;}
 
 /* ---------- 状态位（加载中 / 空 / 无结果 / 失败）---------- */
 .bph-state{flex:1 1 auto;display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:0;padding:0 40rem;}
@@ -148,6 +152,8 @@ export const PANEL_CSS = `
 .bph-btn:hover{border-top-color:var(--accentColorNormal);border-right-color:var(--accentColorNormal);border-bottom-color:var(--accentColorNormal);border-left-color:var(--accentColorNormal);background-color:rgba(255,255,255,0.09);}
 .bph-btn-warn{color:var(--warningColor);}
 .bph-btn-row{display:flex;flex-direction:row;align-items:center;margin-top:18rem;}
+/* 计数说明（0.7.0 需求 4）：紧贴在那两个数字下面一行小字 —— 解释的是它们，不该跑到屏幕外 */
+.bph-dstats{margin:2rem 0 0 0;padding:0 2rem;font-size:10.5rem;line-height:1.45;color:#7f93a6;white-space:normal;}
 
 /* ---------- 分页 ---------- */
 .bph-pager{height:42rem;flex:0 0 42rem;display:flex;flex-direction:row;align-items:center;justify-content:center;

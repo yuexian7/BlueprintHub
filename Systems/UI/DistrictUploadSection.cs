@@ -5,6 +5,7 @@ using BlueprintHub.Workshop;
 using Colossal.UI.Binding;
 using Game.UI.InGame;
 using Unity.Entities;
+using UnityEngine.Scripting;   // [Preserve]：OnUpdate 由游戏的 PerformUpdate 反射式调到基类虚方法，跟内置 section 同一标注
 
 namespace BlueprintHub.Systems.UI
 {
@@ -75,8 +76,64 @@ namespace BlueprintHub.Systems.UI
         }
 
         /// <summary>
-        /// 只有「选中的是一个市辖区」时才亮起来：visible 是基类交给 Visible() 的开关，
-        /// Destroyed / OutsideConnection / UnderConstruction / Upgrade 四种情形基类已经替我们挡掉了。
+        /// **0.7.0 修的那条死锁**：`visible` 必须在这里设，不能留在 OnProcess 里。
+        ///
+        /// FACT（ilspycmd 反编译 Game.dll，逐字对照）：
+        ///  · `InfoSectionBase.PerformUpdate()` = `OnPreUpdate(); if (m_Dirty) { Reset(); Update(); if (Visible()) OnProcess(); }`
+        ///    —— OnProcess 被 Visible() 挡着；
+        ///  · `Visible()` 的第一个条件就是 `visible`，而它是 `public bool visible { get; protected set; }` 自动属性，
+        ///    **默认 false**，基类没有任何地方替我们置真；
+        ///  · 游戏自己的 section 全都在 OnUpdate 里置它：`Game.UI.InGame.LevelSection.OnUpdate()` 第 135 行
+        ///    `base.visible = Visible(); if (base.visible) {...采样...}`。
+        /// 我们 0.4.0~0.6.0 只在 OnProcess 里写 `visible = ...` ⇒ 永远进不去 ⇒ <c>Write()</c> 走
+        /// `writer.WriteNull()` ⇒ 游戏渲染器 `XU` 里 `if (item == null) return;` 静默跳过。
+        /// 这一条把作者看到的现象整个解释完了：**没有按钮、也没有报错**。组件名对不上才会红底黄字
+        /// （`Unknown element type …`），而实机从来没红过 —— 说明前端钩子（日志那句"挂上了"）一直是好的，
+        /// 坏的是数据根本没送出去。
+        ///
+        /// 顺带修掉同源的第二个洞：「选中的不是区」那段清理以前也在 OnProcess 里，于是永远不跑 ——
+        /// 玩家从市辖区切到建筑/车辆时，<c>UploadService.ReadyDistrict</c> 会留在上一个区上。
+        /// 这一段每帧都可能跑，所以只做一次 HasComponent 判定，不碰 buffer（采样仍在 OnProcess）。
+        /// 整段包 try：游戏的 PerformUpdate 不 catch（FACT：SelectedInfoUISystem.cs:554）。
+        /// </summary>
+        [Preserve]
+        protected override void OnUpdate()
+        {
+            try
+            {
+                Entity e = selectedEntity;
+                bool isDistrict = false;
+                try { isDistrict = e != Entity.Null && EntityManager.HasComponent<Game.Areas.District>(e); }
+                catch (Exception ex) { WarnOnce("OnUpdate", ex); isDistrict = false; }
+
+                if (!isDistrict)
+                {
+                    visible = false;
+                    UploadService.ReadyDistrict = Entity.Null;   // 切走选中项：上传目标立刻清空
+                    ReadyName = string.Empty;
+                    ReadyAreaU = 0L;
+                    ReadyRingPts = string.Empty;
+                    return;
+                }
+                UploadService.ReadyDistrict = e;
+                // 前端没挂上组件时干脆不送（需求 9）：C# 送了而 JS 没有对应组件 = 红底 Unknown element
+                visible = JsHookOk;
+            }
+            catch (Exception ex) { WarnOnce("OnUpdate", ex); visible = false; }
+        }
+
+        /// <summary>异常只报第一次：这一段跟着面板刷新反复跑，刷屏本身就是性能问题。</summary>
+        private void WarnOnce(string where, Exception ex)
+        {
+            if (m_HasWarned) return;
+            m_HasWarned = true;
+            BlueprintHubMod.log.Warn("DistrictUploadSection." + where + ": " + ex.GetType().Name + " " + ex.Message);
+        }
+
+        /// <summary>
+        /// 采样：区名 / 面积 u / 区界轮廓。跑到这里就说明 <see cref="OnUpdate"/> 已经判定「选中的是个市辖区」
+        /// 且 Visible() 通过（Destroyed / OutsideConnection / UnderConstruction / Upgrade 四种情形基类替我们挡掉）。
+        /// 0.7.0 起这里**不再写 visible** —— 开关只有 OnUpdate 一个写者，两处写同一个标志迟早再打架。
         ///
         /// 0.5.0 需求 8 改的两处（行为等价，只是不再产生垃圾）：
         ///  · 原来每次 OnProcess 都 `new double[n]` 两份并把整条环复制进去再算鞋带公式 ——
@@ -92,23 +149,6 @@ namespace BlueprintHub.Systems.UI
             try
             {
                 Entity e = selectedEntity;
-                bool isDistrict = false;
-                try { isDistrict = e != Entity.Null && EntityManager.HasComponent<Game.Areas.District>(e); }
-                catch (Exception ex) { m_AreaKeyErr = ex.GetType().Name; }
-
-                if (!isDistrict)
-                {
-                    visible = false;
-                    UploadService.ReadyDistrict = Entity.Null;   // 选中的不是区：上传目标清空，按钮也不会出现
-                    m_AreaEntity = Entity.Null;
-                    m_AreaRing = -1;
-                    ReadyName = string.Empty;
-                    ReadyAreaU = 0L;
-                    ReadyRingPts = string.Empty;
-                    return;
-                }
-                UploadService.ReadyDistrict = e;
-                visible = JsHookOk;
 
                 try { m_Name = m_NameSystem != null ? (m_NameSystem.GetRenderedLabelName(e) ?? string.Empty) : string.Empty; }
                 catch (Exception) { m_Name = string.Empty; }
@@ -157,12 +197,7 @@ namespace BlueprintHub.Systems.UI
             {
                 m_HasArea = false;
                 m_AreaKeyErr = ex.GetType().Name;
-                // 只报第一次：这一段每帧都可能跑到，刷屏本身就是性能问题
-                if (m_HasWarned == false)
-                {
-                    m_HasWarned = true;
-                    BlueprintHubMod.log.Warn("DistrictUploadSection.OnProcess: " + ex.GetType().Name + " " + ex.Message);
-                }
+                WarnOnce("OnProcess", ex);      // 只报第一次：这一段跟着面板刷新反复跑，刷屏本身就是性能问题
             }
         }
 

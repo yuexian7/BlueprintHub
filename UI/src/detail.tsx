@@ -171,6 +171,8 @@ export const DetailBody = ({ st, t }: { st: UiState; t: Translate }) => {
           <span className="bph-dstat"><IconDownload size={13} /><span className="bph-dstat-n">{prettyCount(it.downloads, st.lang)}</span></span>
           <span className="bph-dstat"><IconArea size={13} /><span className="bph-dstat-n">{it.assets}</span></span>
         </div>
+        {/* 0.7.0 需求 4：那两个数字到底是什么，紧贴在它们下面一句，不让玩家靠猜 */}
+        <div className="bph-dstats"><span>{t("STATS_NOTE")}</span></div>
         <TerrainPreview d={d} t={t} />
         {/* 需求 7：能不能套、缺什么，这里就说什么；不藏 */}
         <div className="bph-dapply">

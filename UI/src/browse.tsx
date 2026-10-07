@@ -180,12 +180,17 @@ export const Card = ({ it, t, lang }: { it: ItemCard; t: Translate; lang: string
           </div>
         </div>
       </div>
-      <div className="bph-name" title={it.desc || it.name}>{it.name}</div>
-      <div className="bph-meta">
-        <span className="bph-mini-av" style={{ background: avatarColor(it.authorId || it.author) }}>
-          <span className="bph-mini-txt">{nick.substr(0, 1).toUpperCase()}</span>
+      {/* 0.7.0 需求 3：名称 · 作者 · 时间挤同一排，卡片脚注从两行变一行 —— 省下来的竖向空间让封面
+          在整张卡片里的占比从 74% 提到 83%（封面本身仍是 16:9 = 256×144rem：Cohtml 不吃 object-fit，
+          改高度会把所有玩家封面拉变形，所以「更大」只能靠减少脚注占的垂直空间来给）。 */}
+      <div className="bph-foot">
+        <span className="bph-name" title={it.desc || it.name}>{it.name}</span>
+        <span className="bph-by" title={nick}>
+          <span className="bph-mini-av" style={{ background: avatarColor(it.authorId || it.author) }}>
+            <span className="bph-mini-txt">{nick.substr(0, 1).toUpperCase()}</span>
+          </span>
+          <span>{nick}</span>
         </span>
-        <span className="bph-by">{nick}</span>
         <span className="bph-when">{agoText(t, it)}</span>
       </div>
     </div>

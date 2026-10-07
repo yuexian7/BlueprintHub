@@ -14,7 +14,7 @@
 ## 设置项（游戏选项 → 模组）
 | 项 | 默认 | 说明 |
 |---|---|---|
-| 面板透明度 | 90% | 0~100%，1% 一档；调的是面板**背景**，卡片与文字不受影响（0.4.0 把默认从 80% 提到 90%） |
+| 面板透明度 | 100% | 0~100%，1% 一档；调的是面板**背景**，卡片与文字不受影响（0.4.0 把默认从 80% 提到 90%，0.7.0 起默认 100%） |
 | 打开 / 关闭蓝图工坊 | 未绑定 | 默认空，由玩家自己设；左上角那颗按钮常驻可用 |
 | 关于 | — | 版本 / 作者 yuexian / Ko-fi / 论坛 / RAINBOW 官网 |
 
@@ -193,7 +193,7 @@ stream 6 = 异常记录（`code` 在 +8、`ExceptionAddress` 在 +24、参数从
 | 端到端投递 | `dotnet run --project tests/t3 -c Release -- --draft <目录>` → `BLUEPRINTHUB_WORKSHOP=<仓库副本> BPH_STATE=<state 副本> node scripts/ingest-draft.mjs <该目录>`（只发署名：加 `--profile-only`） | 用**真的**编码链造一张草稿，再走 ingest + 工坊 builder：格式一改这条就会红。0.6.0 起这条链还要带走 `state/nickname-pending.json` → `profiles/<用户ID>.json`，脏的待发布档必须「跳过且不消费」（`--profile-only` 下退出码 1），脏的署名档必须被 builder 拒 |
 | 文案 | `node tools/check-copy.mjs` | **12 份**面板词条表键集一致（139 条 × 12 语言）、没有裸 slug 上界面、没有硬编码句子、占位符白名单、CAT_/DESC_/SORT_/SECTION_ 与 id 表互相对得上、三处版本号一致 |
 | CSS | `node tools/check-css.mjs` | Cohtml 吃不下的一切写法（shorthand 里的 `var()`、逗号兜底、data URI、未支持属性、token 白名单） |
-| 交互后状态 | `node tools/dev-preview.mjs &` 然后 `node tools/verify-ui.mjs` | 62 条 DOM 断言：下拉互斥、点外面收起、u 面积与两位小数、上传四态、4×5 网格与首页/末页直跳、详情页三态、个人页、昵称改名的整条命令链（改 → 保存 → 提示 → 工坊那行四态）、**切语言时玩家数据必须原样不动** |
+| 交互后状态 | `node tools/dev-preview.mjs &` 然后 `node tools/verify-ui.mjs` | 68 条 DOM 断言：下拉互斥、点外面收起、u 面积与两位小数、上传四态、4×5 网格与首页/末页直跳、详情页三态、个人页、昵称改名的整条命令链（改 → 保存 → 提示 → 工坊那行四态）、卡片一排（名称·作者·时间）与默认 100% 不透明、**切语言时玩家数据必须原样不动** |
 | 实拍 | `node tools/shot.mjs` | 同一批状态出图（`?act=` 驱动页面自己点），给人眼复核布局 |
 | 有目录可读 | `node tools/seed-dev-catalog.mjs --yes-dev-data` | 假蓝图喂进**真的**工坊 builder 再复制成 dev-catalog，杜绝「开发机能跑、线上不能跑」。**注意**：dev-catalog 在玩家机器上不存在，所以它只会出现在开发者的面板上（顶栏挂「测试数据」标签）—— 报 bug 前先确认这个标签有没有亮 |
 
@@ -223,6 +223,37 @@ stream 6 = 异常记录（`code` 在 +8、`ExceptionAddress` 在 +24、参数从
    `cs2/modding` 的 `getModule` 兜底 → `extend`（回调同样原地改），最后**读回 map 验证**再报 `hookok`，
    回执进 `BlueprintHub.log`，下次实机一眼能看出挂没挂上。
 
+## 区面板按钮：0.7.0 找到的第三条根因（0.5.5 那条只修对了一半）
+0.5.5 把「原地写活 map」修完之后，作者实机仍然**看不到那颗按钮**，而日志里明明白白写着「区面板钩子回执：挂上了」。这一次把游戏的代码逐字读了一遍，根因在 C# 侧，而且和前端完全无关：
+
+```csharp
+// FACT：InfoSectionBase（ilspycmd 反编译 Game.dll）
+public bool visible { get; protected set; }        // 自动属性 ⇒ 默认 false，基类不替我们置真
+public void PerformUpdate() { OnPreUpdate(); if (m_Dirty) { Reset(); Update(); if (Visible()) OnProcess(); } }
+private bool Visible() => visible && (!Destroyed || …) && (!UnderConstruction || …) …;
+public void Write(IJsonWriter w) { if (Visible()) { w.TypeBegin(GetType().FullName); … } else w.WriteNull(); }
+```
+
+我们把 `visible = JsHookOk` 写在 **OnProcess** 里 —— 而 OnProcess 只有 `Visible()` 为真时才会被调用，`Visible()` 的第一个条件就是 `visible`。**这是个自锁**：false → 不跑 OnProcess → 永远 false → `Write()` 送出 `null`。游戏渲染器对 null 是静默跳过的（FACT：UI bundle 里 `function XU({components,data}){ … data.map(t=>{ if(null==t) return; … }) }`），所以**既不显示、也不报错** —— 与作者看到的现场完全吻合。（如果数据送出去了而组件没注册，看到的会是红底黄字 `Unknown element type …`，实机从来没红过。）
+
+正解就是游戏自己的写法：`Game.UI.InGame.LevelSection` 在 **OnUpdate** 里 `base.visible = Visible(); if (base.visible) {…采样…}`（ilspycmd:135）。现在 `DistrictUploadSection.OnUpdate` 只做「选中的是不是市辖区 + 前端钩子在不在」这两个便宜判断并置 `visible`，采样仍留在 OnProcess（那里保证已经是个区）。顺带修掉同源的第二个洞：「选中的不是区时清空 `UploadService.ReadyDistrict`」那段以前也在 OnProcess 里，永远不跑，玩家从区切到建筑时上传目标会留在上一个区上。
+
+**这条留给以后的规矩**：实机回执要证明的是「数据送到了并被渲染」，不是「钩子挂上了」。所以 `DistrictUploadSectionView` 现在首次渲染会往 `Player.log` 打一行 `[BlueprintHub] 区面板条目已渲染 name=… areaU=… phase=…`。下次实机三种情况一眼分开：没有这行 = C# 没送出去；有这行但看不见 = 样式/布局；有这行且看得见 = 修好了。
+
+## 点赞与下载计数（0.7.0：数字到底从哪来）
+**先说现状，三句**：① 工坊 `stats/<作者键>/<bpId>.json` 是这两个数的唯一真值源，`build-catalog.mjs` 把它读进 catalog，`hotWeekly` 排序也算它；② 这份文件现在**只有作者搬运时才会创建，创建时是 0**，没有任何自动累加通道 —— 所以线上所有蓝图的点赞/下载目前恒为 0；③ 玩家点一下卡片上的心，模组记的是**本机账**（`state/votes.json`，按 `设备键|bpId|类型` 去重，一人一张一次），它让你自己看到 +1 与「点过了」的状态，**不会**变成别人看到的数。这三件事现在写在详情页那两个数字下面一行小字（`STATS_NOTE`，12 语言），不让玩家靠猜。
+
+**为什么不能自动**：与署名同一个原因 —— 计数是**写**，而客户端没有任何写公共仓库的凭据。三条候选路，代价各不同：
+
+| 方案 | 能自动吗 | 要什么 | 滥用面 |
+|---|---|---|---|
+| A 现状 + 诚实措辞（**0.7.0 已做**） | 否 | 无 | 无 |
+| B 计数回传，作者合并 | 半自动 | 面板把本机增量导出成 `state/votes-out.json`；玩家随投稿一起给作者；作者跑一个 `ingest-votes.mjs` 合并进 `stats/` 再重建。仍然零凭据 | 需要合并侧按 设备键+bpId 去重 + 只加不减；作者成为审核点 |
+| C 中转写服务 | 是 | 一个能写仓库的服务端凭据 + 常驻小函数（免费档即可）+ 限流 | 最大：等于把写权限放到一个公开端点后面，必须配配额与封禁 |
+
+B 是唯一一条既不动「客户端零凭据」这条纪律、又能让数字真的涨起来的办法，代价是多一个脚本与「玩家得把文件交上来」这一步。**要不要做 B、什么时候做 C，归作者拍板**；0.7.0 先把 A 做实（措辞 + 这份边界写进文档），不把 B 的收件格式假装成已经存在。
+
+
 ## 地形预览与套用（0.5.5 需求 5 的结论）
 **套用能不能打通**：道路 / 建筑 / 摆件的放置预览是各自工具自带的 gizmo，套用走游戏的放置入口即可；
 地形不一样 —— `Game.Tools.TerrainToolSystem` 的预览是**跟着鼠标走的笔刷圈**（`TerraformingBrushValues` /
@@ -239,10 +270,11 @@ stream 6 = 异常记录（`code` 在 +8、`ExceptionAddress` 在 +24、参数从
   这一步解决「落下去之前再确认一次」。
 
 ## 当前状态
+**0.7.0**（作者实机四条）：① **区面板那颗「上传蓝图」以前从来没出现过** —— 第三条根因是 `visible` 自锁（详见上面那节），现在按游戏自己的写法在 `OnUpdate` 里置开关，并给前端组件加了首次渲染回执；② 面板透明度默认 100%；③ 卡片把名称·作者·时间收进同一排，封面在卡片里占得更大（封面本身仍是 16:9，Cohtml 不吃 `object-fit`，改比例会把玩家封面拉变形）；④ 详情页写清点赞与套用次数到底从哪来（三条候选通道的边界在《点赞与下载计数》那节）。
+
 **0.6.0**（个人页署名可改）：昵称有「改昵称 → 输入 → 保存」的编辑态，保存成功有 toast；本机立刻生效（之后每张蓝图的 `authorName` 都是它），并留一份待发布标记，由作者跑 `ingest-draft` 时发布成工坊的 `profiles/<用户ID>.json`；个人页把那一份读回来对照，四种状态（一致 / 落后 / 待投递 / 从没发布）都写进界面。同时「作者键 / 用户键」在 12 份语言表里统一改叫**用户ID**。写路径的边界与「为什么不能秒级上服务器」见上面那节《署名（昵称）这条写路径》。
 
-**0.5.5**（实机反馈五条）：区面板按钮真的挂上、样式走官方 .css 通路、默认头像、上传视图与地形晕渲预览；0.5.0 的九条不变 ——
-①~⑨ 见下（0.5.0 记录）。
+**0.5.5**（实机反馈五条）：样式走官方 .css 通路、默认头像、上传视图与地形晕渲预览；0.5.0 的九条不变 —— ①~⑨ 见下（0.5.0 记录）。**这条当时写的「区面板按钮真的挂上」只对了一半**：钩子确实挂上了，但条目因为 `visible` 自锁从来没被渲染（见 0.7.0 那节）。
 
 **0.5.0**
 ① 搜索结果不再被拉到底：网格拆成「可滚动外层 + 按内容长高的内层」（0.4.0 那层既撑满又裁切，两个职责叠在一起就是那个样子）；

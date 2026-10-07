@@ -115,6 +115,22 @@ const CASES = [
   { name: "从没发布过署名（0.6.0）", q: "?view=profile&logged=1", has: ["bph-p-dim", "署名还没上过工坊：投递第一张蓝图时一起发布"] },
   { name: "昵称词条也没漏（0.6.0）", q: "?view=profile&logged=1&nickpend=1", not: ["NICK_", "PROFILE_KEY"] },
   { name: "英文个人页同一批昵称词条（0.6.0）", q: "?lang=en-US&view=profile&logged=1", has: ["Author ID: ", "Edit nickname"], not: ["NICK_", "用户ID"] },
+  // ---- 0.7.0 ----
+  // 需求 3：名称 · 作者 · 时间收进同一排（一排 = 一个 bph-foot），三样都还在 DOM 里
+  {
+    name: "卡片一排：名称+作者+时间（0.7.0 需求 3）", q: "?demo=24",
+    counts: [["bph-foot", 20], ["bph-name", 20], ["bph-when", 20], ["bph-by", 20]],
+    not: ["bph-meta"],
+  },
+  { name: "封面没被拉变形：仍是 16:9 那一档（0.7.0 需求 3）", q: "?demo=24", has: ["bph-cover"] },
+  // 需求 4：那两个数字到底从哪来，写在详情页上（玩家不该靠猜）
+  { name: "详情页说清计数是哪来的（0.7.0 需求 4）", q: "?view=detail&demo=24", has: ["数字来自工坊的计数文件", "bph-dstats"], not: ["STATS_NOTE"] },
+  { name: "英文详情页同一句计数说明（0.7.0 需求 4）", q: "?lang=en-US&view=detail", has: ["These counts come from the workshop"], not: ["STATS_NOTE", "数字来自"] },
+  // 需求 1：默认不透明（预览台与 C# 同一默认值）
+  // 需求 1：默认不透明。浏览器会把 alpha=1 的 rgba 归一化回 `rgb(...)`（空格也是它加的），
+  // 所以判的是渲染后的样子，不是 React 写出去的那个串 —— 断言写错形态比断言缺失更难查。
+  { name: "默认透明度 100%（0.7.0 需求 1）", q: "", has: ["linear-gradient(rgb(23, 34, 47) 0%, rgb(18, 26, 38) 100%)"], not: ["rgba(23, 34, 47, 0.9"] },
+  { name: "?alpha=0.5 仍可拍半透明（0.7.0 需求 1）", q: "?alpha=0.5", has: ["rgba(23, 34, 47, 0.5"] },
 ];
 
 const profile = path.join(os.tmpdir(), "BlueprintHub", "chrome-verify-" + Date.now().toString(16));

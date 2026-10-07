@@ -35,9 +35,24 @@ export interface DistrictSectionProps {
   [k: string]: unknown;
 }
 
+/**
+ * 首次渲染回执（只打一次）。0.5.5 那次「日志说挂上了、玩家什么都没看见」查了很久的教训是：
+ * 钩子注册成功 ≠ 组件真的被渲染。游戏渲染器 XU 对 `null` 的 section 是静默跳过的
+ * （`if (item == null) return;`），所以 C# 那边 visible 没置真时前端一句错都不会报。
+ * 有了这一行，实机日志就能把三种情况分开：没有=数据没送来（C# 侧）、有=组件渲染了（那就是样式/布局）。
+ */
+let s_Rendered = false;
+
 export const DistrictUploadSectionView = (props: DistrictSectionProps) => {
   const t = useT();
   const st = useUiState();
+  if (!s_Rendered) {
+    s_Rendered = true;
+    try {
+      console.log("[BlueprintHub] 区面板条目已渲染 name=" + (props.districtName || "") +
+        " areaU=" + (props.areaU || "") + " phase=" + (props.phase || "") + " loggedIn=" + (props.loggedIn || ""));
+    } catch (e) { /* 拿不到 console 就丢掉，绝不影响渲染 */ }
+  }
   const phase: string = (props.phase || st.upload?.phase || "idle") as string;
   const p: DistrictSectionProps = {
     ...props,

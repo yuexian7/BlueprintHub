@@ -76,9 +76,11 @@ const unesc = (s) => (s || "").replace(/&#xA;/g, "\n").replace(/&amp;/g, "&").re
   urls.push(["search-blueprint", "https://api.paradox-interactive.com/mods/search?query=Blueprint&os=windows"]);
 
   let found = null;
+  let anyOk = false;      // 有没有任何一次真的拿到 200（403 与"没有条目"是两件事）
   for (const [name, url] of urls) {
     const r = await get(url, t);
     console.log(`\n[${name}] HTTP ${r.status}  ${url.replace(/^https:\/\//, "")}`);
+    if (r.status === 200) anyOk = true;
     if (!r.json) { console.log("  非 JSON：" + r.text.slice(0, 160)); continue; }
     const list = r.json.data || r.json.mods || (Array.isArray(r.json) ? r.json : []);
     console.log("  命中 " + (list.length || 0) + " 条");
@@ -92,7 +94,16 @@ const unesc = (s) => (s || "").replace(/&#xA;/g, "\n").replace(/&amp;/g, "&").re
   }
 
   if (!found) {
-    console.log("\n结论：线上没有 BlueprintHub 条目 → 本次是首发（NewMod），没有「线上被我改过」的东西要保护。");
+    // 0.7.0 补的一条：403 / 网络失败时**不能**下「线上没有条目」这个结论。
+    // 首发那天这三个端点全部 403（ModPublisher 走的是另一条认证路径，它成功了），
+    // 而旧逻辑照样打印"线上没有 → 本次是首发"—— 这句话要是被当成检查通过，下一步就是造重复条目。
+    if (!anyOk) {
+      console.log("\n结论：**没查到，不等于没有** —— 上面没有任何一次 200（多半是 403：这几个读接口不吃 Session 认证）。");
+      console.log("  线上到底有没有条目，改看 Properties/PublishConfiguration.xml 的 <ModId>：非空 = 已首发，之后一律 --new-version。");
+      console.log("  （publish.mjs 里有硬闸：ModId 非空时拒绝 Publish，只让走 NewVersion。）");
+      process.exit(2);
+    }
+    console.log("\n结论：查询都通了（200）但没匹配到 BlueprintHub → 本次是首发（NewMod），没有「线上被我改过」的东西要保护。");
     process.exit(0);
   }
 

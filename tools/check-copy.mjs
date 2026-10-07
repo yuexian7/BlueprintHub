@@ -213,5 +213,28 @@ console.log("\n[6] 版本号三处必须一模一样");
   else bad(`版本漂移：kVersion=${k} / UI/mod.json=${u} / PublishConfiguration=${p}`);
 }
 
+console.log("\n[7] PublishConfiguration.xml 必须是**真的**能解析的 XML");
+// 上面那条 [6] 是正则取值的，XML 坏了它照样绿 —— 0.5.0 那条更新日志里有个裸 & 和两个裸 <，
+// 一路带病进了仓库，直到 0.7.0 真要发布时才炸：ModPublisher 只丢一句
+// "ReturnCodeException ... 在 Binder`1.ParseConfig"，看不出根因是属性值里的一个字符。
+// 属性值里合法的写法只有 &lt; &amp; &quot; &#xA;，出现裸 < 或裸 & 就是解析失败。
+{
+  const pub = fs.readFileSync(path.join(ROOT, "Properties", "PublishConfiguration.xml"), "utf8");
+  const badChars = [];
+  for (const mm of pub.matchAll(/Value="([^"]*)"/g)) {
+    const v = mm[1];
+    const lt = v.indexOf("<");
+    if (lt >= 0) badChars.push("属性值里有裸 <：…" + v.slice(Math.max(0, lt - 24), lt + 24) + "…");
+    for (const am of v.matchAll(/&(?!(?:amp|lt|gt|quot|apos|#\d+|#x[0-9a-fA-F]+);)/g))
+      badChars.push("属性值里有裸 &：…" + v.slice(Math.max(0, am.index - 24), am.index + 24) + "…");
+  }
+  // 标签也得配平（ModConfiguration 根元素在不在、有没有少个斜杠）
+  const open = (pub.match(/<ModConfiguration\b/g) || []).length;
+  const close = (pub.match(/<\/ModConfiguration>/g) || []).length;
+  if (open !== 1 || close !== 1) badChars.push(`根元素配平不对：<ModConfiguration> ${open} 个 / 闭合 ${close} 个`);
+  if (!badChars.length) ok("属性值里没有裸 < 与裸 &，根元素配平（ModPublisher 能解析）");
+  else bad("PublishConfiguration.xml 解析不了：\n      " + badChars.join("\n      "));
+}
+
 console.log("\n" + (fail.length ? "✗ 文案门禁未过：" + fail.length + " 条" : "✓ 文案门禁全绿"));
 process.exit(fail.length ? 1 : 0);

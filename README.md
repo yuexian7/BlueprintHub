@@ -288,5 +288,9 @@ B 是唯一一条既不动「客户端零凭据」这条纪律、又能让数字
 
 M4 待做：**套用**（spawn 道路是最难的一段，判据已在设计文档里）、截图收件（规格已定，`ingest-draft` 的白名单还只收封面）、草稿的一键投递（现在要作者本机跑脚本）。昵称的**秒级**发布同样落在这一档：要么给客户端配可写凭据（已被明确否决），要么在仓库前面挂一个有写权限的中转服务（那就不是「静态数据面 + 无服务器」这套架构）—— 两条都要作者拍板，所以 0.6.0 做的是「随投递一起发布」。
 
-**上传仍按作者指示暂缓**：`ModPublisher Publish` 回 "You have too many private mods, max 3." —— 账号已有 3 个 Private 模组（公开 API 列不出 Private 条目，只列到 3 个 public）。内容包与命令都备好了（`node scripts/pull-live.mjs` 先核对线上 → `node scripts/publish.mjs`），等作者决定腾哪个名额；不擅自改 Public 绕过。
+**0.7.0 已经发到线上（Private）**：`ModPublisher Publish` 成功，**ModId = 162361**，已写回 `Properties/PublishConfiguration.xml` 的 `<ModId>` —— 之后一律走 `node scripts/publish.mjs --new-version`（publish.mjs 有硬闸：ModId 非空时拒绝再 Publish，防造重复条目）。之前挡路的 "too many private mods, max 3" 是账号名额问题，作者腾出名额并重新登录后解除。访问控制照旧：匿名打 `api.paradox-interactive.com/mods?modId=162361` 回 **403 "User does not have access to this mod"**（= 条目在、且是 Private），测试者要由作者加白。
+
+两条这次踩出来的工具链事实（都已经有门禁兜着）：
+- **`PublishConfiguration.xml` 以前一直是坏的**：0.5.0 那条更新日志里有一个裸 `&` 和两个裸 `<`，ModPublisher 解析时只丢一句 `ReturnCodeException … Binder.ParseConfig`，完全看不出根因。`check-copy` 的 [6] 是正则取值，XML 烂了照样绿 —— 现在多了 [7]：属性值里不许有裸 `<` / 裸 `&`，根元素必须配平。
+- **`pull-live.mjs` 的三个读接口不吃 Session 认证**（一律 403，而 ModPublisher 走的是另一条认证路径，能成功）。旧逻辑把 403 当成「线上没有条目」打印出来 —— 这句话被当成检查通过就会去造重复条目。现在区分「没查到」与「没有」：没有任何一次 200 就退码 2 并指向 `<ModId>`。
 桥接口形状已冻结（`GetState` + `Cmd`），后续只在 JSON 里加字段、在 `OnCmd` 里加分支，不加新绑定。

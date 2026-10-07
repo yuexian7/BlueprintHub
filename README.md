@@ -148,10 +148,10 @@ stream 6 = 异常记录（`code` 在 +8、`ExceptionAddress` 在 +24、参数从
 |---|---|---|---|---|
 | 本机署名 | `ModsData/BlueprintHub/state/author.json` | **不能**（在玩家自己机器上） | `UploadService.SaveAuthorName()`，点保存那一下 | 立刻：`AuthorName()` 的缓存同时换掉，之后每张草稿 `meta.json` 的 `authorName` 都是它 |
 | 待发布档 | `state/nickname-pending.json` | **不能** | 同上一条一起写 | 只是个「欠一次发布」的标记，被 ingest 消费后删除 |
-| 工坊署名档 | 仓库 `profiles/<authorId>.json` | **能**（三个 CDN 镜像，与 catalog 同一条读路径） | 只有跑 `scripts/ingest-draft.mjs` 的作者本人 | 下一次投递时发布，`git push` 之后全网可见 |
+| 工坊署名档 | 仓库 `profiles/<authorId>.json` | **能**（三个 CDN 镜像，与 catalog 同一条读路径） | 只有跑 `scripts/ingest-draft.mjs` 的作者本人 | **随时**：`node scripts/ingest-draft.mjs --profile-only` 只发署名、不动蓝图；投递草稿时也会顺路发 |
 | 面板上那行「工坊上的署名」 | `ProfileService.ServerName` | — | 读上面那个文件 | 打开个人页时后台取一次，**5 分钟限流**（跟着 UI 刷新走 = 每帧一次网络请求，红线） |
 
-界面上因此有四种状态，全走词条：与本机一致 / 工坊还是旧名字（新昵称随下一次投递更新）/ 有未投递的改动 / 从没发布过。**没做到的那一条要说清**：改完昵称并不能秒级出现在别人的个人页上 —— 要等这张账号下一次投递蓝图。真要秒级，只有两种改法，都需要作者拍板：① 给客户端配一个能写仓库的 token（已被明确否决）；② 在 GitHub 前面挂一个有写权限的中转服务（那就不是「静态数据面 + 无服务器」这套架构了）。
+界面上因此有四种状态，全走词条：与本机一致 / 工坊还是旧名字（新昵称随下一次投递更新）/ 有未投递的改动 / 从没发布过。**没做到的那一条要说清**：改完昵称不会**自动**出现在别人机器上 —— 中间那一步（写仓库）只有作者本人能做，`--profile-only` 只是把它从「等下一张蓝图」变成「随时可发」。真要玩家自己秒级发布，只有两种改法，都需要作者拍板：① 给客户端配一个能写仓库的 token（已被明确否决）；② 在 GitHub 前面挂一个有写权限的中转服务（那就不是「静态数据面 + 无服务器」这套架构了，还要配限流与内容审核）。**同一件事也说明白：现在这条投递链是作者本机的，非 owner 玩家的草稿与署名都还上不去 —— 那是 M4「一键投递 / PR 收件」要解的问题，不是昵称独有的。**
 
 `ingest-draft` 对这份文件只做三件事：校验 `authorKey` 是 16 位十六进制且等于 `bpId` 尾段、校验名字 4~48 字符且不含引号/竖线/反斜杠，然后写进仓库。**它不接受面板直接送来的任意字符串** —— 昵称的输入校验在 C# 侧也做过一遍（`SanitizeNick`），两处任一不过都进不了仓库。
 
@@ -188,7 +188,7 @@ stream 6 = 异常记录（`code` 在 +8、`ExceptionAddress` 在 +24、参数从
 | 闸门 | 命令 | 钉住什么 |
 |---|---|---|
 | 读侧算术 | `dotnet run --project tests/t3 -c Release` | 解析 / 排序 / 分页 / 量化 / 桥层键名 / 地形晕渲，294 条断言；同一份 `Bpc/*.cs` 两边编，不写桩 |
-| 端到端投递 | `dotnet run --project tests/t3 -c Release -- --draft <目录>` → `BLUEPRINTHUB_WORKSHOP=<仓库副本> BPH_STATE=<state 副本> node scripts/ingest-draft.mjs <该目录>` | 用**真的**编码链造一张草稿，再走 ingest + 工坊 builder：格式一改这条就会红。0.6.0 起这条链还要带走 `state/nickname-pending.json` → `profiles/<用户ID>.json`，脏的待发布档必须「跳过且不消费」，脏的署名档必须被 builder 拒 |
+| 端到端投递 | `dotnet run --project tests/t3 -c Release -- --draft <目录>` → `BLUEPRINTHUB_WORKSHOP=<仓库副本> BPH_STATE=<state 副本> node scripts/ingest-draft.mjs <该目录>`（只发署名：加 `--profile-only`） | 用**真的**编码链造一张草稿，再走 ingest + 工坊 builder：格式一改这条就会红。0.6.0 起这条链还要带走 `state/nickname-pending.json` → `profiles/<用户ID>.json`，脏的待发布档必须「跳过且不消费」（`--profile-only` 下退出码 1），脏的署名档必须被 builder 拒 |
 | 文案 | `node tools/check-copy.mjs` | **12 份**面板词条表键集一致（139 条 × 12 语言）、没有裸 slug 上界面、没有硬编码句子、占位符白名单、CAT_/DESC_/SORT_/SECTION_ 与 id 表互相对得上、三处版本号一致 |
 | CSS | `node tools/check-css.mjs` | Cohtml 吃不下的一切写法（shorthand 里的 `var()`、逗号兜底、data URI、未支持属性、token 白名单） |
 | 交互后状态 | `node tools/dev-preview.mjs &` 然后 `node tools/verify-ui.mjs` | 62 条 DOM 断言：下拉互斥、点外面收起、u 面积与两位小数、上传四态、4×5 网格与首页/末页直跳、详情页三态、个人页、昵称改名的整条命令链（改 → 保存 → 提示 → 工坊那行四态）、**切语言时玩家数据必须原样不动** |

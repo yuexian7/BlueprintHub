@@ -3,6 +3,7 @@
  * 把模组导出的草稿搬进工坊仓库（M3 的最后一米）：
  *   node scripts/ingest-draft.mjs --latest                 # 草稿箱里最新那一张
  *   node scripts/ingest-draft.mjs "<草稿目录>"              # 指定一张（面板上「选中路径」复制出来的就是它）
+ *   node scripts/ingest-draft.mjs --profile-only           # 只发布待发的署名档，不动蓝图（改完昵称想立刻上工坊就用这条）
  *   node scripts/ingest-draft.mjs --latest --dry-run       # 只说会做什么，不落盘
  *
  * 为什么要这个脚本：游戏里点「生成蓝图」只到**本机草稿箱**为止 —— 模组拿不到任何写仓库的凭据
@@ -33,6 +34,7 @@ const DRAFTS = path.resolve(process.env.BPH_DRAFTS || path.join(
 const args = process.argv.slice(2);
 const DRY = args.includes("--dry-run");
 const NO_BUILD = args.includes("--no-build");
+const PROFILE_ONLY = args.includes("--profile-only");
 const byName = (n) => { const i = args.indexOf(n); return i > 0 ? args[i + 1] : ""; };
 
 const BP_ID = /^b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}-[0-9a-f]{16}$/;
@@ -50,6 +52,60 @@ const put = (file, buf) => {
   fs.writeFileSync(abs, buf);
   console.log("  ✓ " + file + "（" + buf.length + " B）");
 };
+
+// ---------- 署名档（0.6.0）：客户端里不许藏能写公共仓库的凭据，所以「昵称上服务器」走的还是
+// 作者搬运这条路 —— 游戏里改昵称只写本机 state/nickname-pending.json，这里把它发布成
+// profiles/<作者键>.json（跨用户可读：三个镜像都服务它），然后消费掉待发布档。
+// 「等下一张蓝图」只是顺路，不是必须：想现在就发，跑 `--profile-only`（同一套判据、同一条校验）。
+const STATE = path.resolve(process.env.BPH_STATE || path.join(
+  os.homedir(), "AppData", "LocalLow", "Colossal Order", "Cities Skylines II",
+  "ModsData", "BlueprintHub", "state"));
+const PEND_FILE = path.join(STATE, "nickname-pending.json");
+
+/** 发布待发的署名档。返回 "written" / "skipped"（脏档：不写也不消费，下次还会再试）/ "absent"。 */
+function publishPendingProfile(draftAuthorId) {
+  if (!fs.existsSync(PEND_FILE)) return "absent";
+  let pend = null;
+  try { pend = JSON.parse(fs.readFileSync(PEND_FILE, "utf8")); } catch (e) { pend = null; }
+  const key = String((pend && pend.authorKey) || "");
+  // 与模组 UploadService.SanitizeNick 同一条清洗（控制字符 + | " 反斜杠；空格与 < ' 保留，
+  // 因为蓝图名本来就允许它们）：两头都算一遍，脏的那份进不了公共仓库
+  const name = String((pend && pend.name) || "").replace(/[\u0000-\u001f|"\\]/g, "").trim();
+  if (!HEX16.test(key)) { console.log("· 待发布署名档的作者键不合法，跳过（待发布档留着，下次再试）：" + key); return "skipped"; }
+  if (name.length < 4 || name.length > 48) { console.log("· 待发布署名长度不合法（4~48），跳过（待发布档留着）"); return "skipped"; }
+  if (draftAuthorId && key !== draftAuthorId) console.log("· 注意：待发布署名的用户ID 与本张草稿的作者不是同一个键（换过机器？）");
+  put("profiles/" + key + ".json", Buffer.from(JSON.stringify({
+    schemaVersion: 1, authorKey: key, name: name,
+    savedAt: String((pend && pend.savedAt) || ""),
+    publishedAt: new Date().toISOString().replace(/\.\d+Z$/, "Z"),
+  }, null, 2) + "\n"));
+  if (!DRY) { fs.rmSync(PEND_FILE, { force: true }); console.log("  ✓ 待发布档已消费：" + PEND_FILE); }
+  return "written";
+}
+
+const gitHint = (paths, what, extra) => {
+  console.log("\n下一步（提交与发布由你自己做，脚本不碰 git）：");
+  console.log("  cd " + WS);
+  console.log("  git add " + paths + " && git commit -m \"" + what + "\"");
+  console.log("  git push        # 推上去几分钟后三个镜像就能读到" + (extra || ""));
+};
+
+if (PROFILE_ONLY) {
+  if (!fs.existsSync(path.join(WS, "tools", "build-catalog.mjs")))
+    fail("找不到工坊仓库：" + WS + "\n  设一下环境变量 BLUEPRINTHUB_WORKSHOP 指向 blueprinthub-workshop 目录。");
+  console.log((DRY ? "预演：只发布署名档 " : "只发布署名档 ") + PEND_FILE);
+  const r = publishPendingProfile(null);
+  if (r === "absent") { console.log("· 没有待发布的署名档（" + PEND_FILE + " 不存在）—— 什么都没做"); process.exit(0); }
+  if (r !== "written") fail("待发布档不合格：没发布、也没消费掉（" + PEND_FILE + "）");
+  if (DRY) { console.log("\n（--dry-run：什么都没写）"); process.exit(0); }
+  // profiles/ 不进 catalog，但判据要过同一道 CI 门禁 —— 用 --check（只判不写，不动索引的时间戳）
+  const chk = spawnSync(process.execPath, ["tools/build-catalog.mjs", "--check"], { cwd: WS, encoding: "utf8" });
+  console.log(((chk.stdout || "") + (chk.stderr || "")).trim());
+  if (chk.status !== 0) fail("署名档没通过工坊校验：文件已写进仓库，先修数据再提交");
+  gitHint("profiles", "nickname: 更新署名档");
+  console.log("玩家那边：面板下次打开个人页就会重读（本地 5 分钟限流 + CDN 缓存，实际几分钟到十几分钟）。");
+  process.exit(0);
+}
 
 // ---------- 1. 定位草稿 ----------
 let dir = args.find((a) => !a.startsWith("--")) || "";
@@ -135,32 +191,8 @@ if (!fs.existsSync(path.join(WS, statsFile))) {
   put(statsFile, Buffer.from(JSON.stringify({ downloads: 0, likes: 0, downloads7d: 0, likes7d: 0 }, null, 1) + "\n"));
 }
 
-// ---------- 3.5 署名档（0.6.0）：客户端里不许藏能写公共仓库的凭据，所以「昵称上服务器」
-// 走的是同一条作者搬运路 —— 游戏里改昵称只写本机 state/nickname-pending.json，
-// 这里把它发布成 profiles/<作者键>.json（跨用户可读：三个镜像都服务它），然后消费掉待发布档。
-const STATE = path.resolve(process.env.BPH_STATE || path.join(
-  os.homedir(), "AppData", "LocalLow", "Colossal Order", "Cities Skylines II",
-  "ModsData", "BlueprintHub", "state"));
-const pendFile = path.join(STATE, "nickname-pending.json");
-if (fs.existsSync(pendFile)) {
-  let pend = null;
-  try { pend = JSON.parse(fs.readFileSync(pendFile, "utf8")); } catch (e) { pend = null; }
-  const key = String((pend && pend.authorKey) || "");
-  // 与模组 UploadService.SanitizeNick 同一条清洗（控制字符 + | " 反斜杠；空格与 < ' 保留，
-  // 因为蓝图名本来就允许它们）：两头都算一遍，脏的那份进不了公共仓库
-  const name = String((pend && pend.name) || "").replace(/[\u0000-\u001f|"\\]/g, "").trim();
-  if (!HEX16.test(key)) console.log("· 待发布署名档的作者键不合法，跳过（待发布档留着，下次投递再试）：" + key);
-  else if (name.length < 4 || name.length > 48) console.log("· 待发布署名长度不合法（4~48），跳过（待发布档留着）");
-  else {
-    if (key !== meta.authorId) console.log("· 注意：待发布署名的用户ID 与本张草稿的作者不是同一个键（换过机器？）");
-    put("profiles/" + key + ".json", Buffer.from(JSON.stringify({
-      schemaVersion: 1, authorKey: key, name: name,
-      savedAt: String((pend && pend.savedAt) || ""),
-      publishedAt: new Date().toISOString().replace(/\.\d+Z$/, "Z"),
-    }, null, 2) + "\n"));
-    if (!DRY) { fs.rmSync(pendFile, { force: true }); console.log("  ✓ 待发布档已消费：" + pendFile); }
-  }
-}
+// ---------- 3.5 署名档：与投递顺路一起发（想单独发就跑 --profile-only）----------
+publishPendingProfile(meta.authorId);
 
 if (DRY) { console.log("\n（--dry-run：什么都没写）"); process.exit(0); }
 
@@ -171,8 +203,6 @@ if (!NO_BUILD) {
   if (run.status !== 0) fail("catalog 重建失败：草稿已复制进仓库，但索引没更新 —— 修好后再跑一次 node tools/build-catalog.mjs");
 }
 
-console.log("\n下一步（提交与发布由你自己做，脚本不碰 git）：");
-console.log("  cd " + WS);
-console.log(`  git add ${target} blob stats catalog && git commit -m "add《${meta.name}》 ${meta.bpId}"`);
-console.log("  git push        # 推上去几分钟后三个镜像就能读到，面板里就会出现这张");
+gitHint(`${target} blob stats catalog profiles`, `add《${meta.name}》 ${meta.bpId}`,
+  "，面板里就会出现这张");
 console.log("本地先看效果：node tools/seed-dev-catalog.mjs --yes-dev-data 之后开面板（DEV 标签会提示是测试数据）");

@@ -386,7 +386,7 @@ namespace BlueprintHub.Systems.UI
                 Workshop.ProfileService.Refresh(true);
             }
             else if (err == "len") Toast("NICK_BAD", "warn");
-            else Toast("NICK_IO", "err");
+            else Toast("NICK_IO", "error");     // "error" 才对得上 .bph-toast-err（前端认的是这个字面量）
             Bump();
         }
 

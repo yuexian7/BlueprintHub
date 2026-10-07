@@ -141,7 +141,10 @@ console.log("\n[3] 模板占位符只允许已知的几个");
 // 留在白名单里只会让旧写法悄悄过关，所以这里同时是「删过的项目不许回来」的清单。
 const ALLOWED = new Set(["u", "tiles", "tileu", "cellm", "n", "total", "max", "key", "path", "err",
   // 0.5.5 需求 5：地形晕渲那句要的三个数（C# 从蓝图自己的地形节解出来）
-  "min", "step", "kb"]);
+  "min", "step", "kb",
+  // 0.6.0：第一个**不是数字**的占位符 = 玩家自己的署名。它不是界面文案、不经翻译，
+  // 内容由 C# 的 SanitizeNick + ingest-draft 两头校验过（4~48 字、无引号/竖线/反斜杠）才允许上屏。
+  "name"]);
 const stray = [];
 for (const [name, tbl] of ALL_TABLES) {
   for (const [k, v] of Object.entries(tbl)) {

@@ -10,7 +10,8 @@
  * 这个脚本负责把「复制 meta / 复制 blob / 建 stats / 重建 catalog」四步钉成一条命令，
  * 并在搬运前后各校验一次内容哈希，避免手复制把 sha16 与文件对不上这种脏数据带进库。
  *
- * 它**只往工坊仓库里写**，且只写四类路径；不 git add / commit / push（提交与发布是人的决定）。
+ * 它**只往工坊仓库里写**，且只写五类路径（blueprints/ blob/ stats/ catalog/ profiles/）；
+ * 不 git add / commit / push（提交与发布是人的决定）。
  * 环境变量 BLUEPRINTHUB_WORKSHOP 指工坊仓库位置（默认 ../blueprinthub-workshop）。
  */
 import crypto from "node:crypto";
@@ -132,6 +133,33 @@ for (const b of blobs) {
 const statsFile = `stats/${meta.authorId}/${meta.bpId}.json`;
 if (!fs.existsSync(path.join(WS, statsFile))) {
   put(statsFile, Buffer.from(JSON.stringify({ downloads: 0, likes: 0, downloads7d: 0, likes7d: 0 }, null, 1) + "\n"));
+}
+
+// ---------- 3.5 署名档（0.6.0）：客户端里不许藏能写公共仓库的凭据，所以「昵称上服务器」
+// 走的是同一条作者搬运路 —— 游戏里改昵称只写本机 state/nickname-pending.json，
+// 这里把它发布成 profiles/<作者键>.json（跨用户可读：三个镜像都服务它），然后消费掉待发布档。
+const STATE = path.resolve(process.env.BPH_STATE || path.join(
+  os.homedir(), "AppData", "LocalLow", "Colossal Order", "Cities Skylines II",
+  "ModsData", "BlueprintHub", "state"));
+const pendFile = path.join(STATE, "nickname-pending.json");
+if (fs.existsSync(pendFile)) {
+  let pend = null;
+  try { pend = JSON.parse(fs.readFileSync(pendFile, "utf8")); } catch (e) { pend = null; }
+  const key = String((pend && pend.authorKey) || "");
+  // 与模组 UploadService.SanitizeNick 同一条清洗（控制字符 + | " 反斜杠；空格与 < ' 保留，
+  // 因为蓝图名本来就允许它们）：两头都算一遍，脏的那份进不了公共仓库
+  const name = String((pend && pend.name) || "").replace(/[\u0000-\u001f|"\\]/g, "").trim();
+  if (!HEX16.test(key)) console.log("· 待发布署名档的作者键不合法，跳过（待发布档留着，下次投递再试）：" + key);
+  else if (name.length < 4 || name.length > 48) console.log("· 待发布署名长度不合法（4~48），跳过（待发布档留着）");
+  else {
+    if (key !== meta.authorId) console.log("· 注意：待发布署名的用户ID 与本张草稿的作者不是同一个键（换过机器？）");
+    put("profiles/" + key + ".json", Buffer.from(JSON.stringify({
+      schemaVersion: 1, authorKey: key, name: name,
+      savedAt: String((pend && pend.savedAt) || ""),
+      publishedAt: new Date().toISOString().replace(/\.\d+Z$/, "Z"),
+    }, null, 2) + "\n"));
+    if (!DRY) { fs.rmSync(pendFile, { force: true }); console.log("  ✓ 待发布档已消费：" + pendFile); }
+  }
 }
 
 if (DRY) { console.log("\n（--dry-run：什么都没写）"); process.exit(0); }

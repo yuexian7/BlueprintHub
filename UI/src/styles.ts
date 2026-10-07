@@ -353,4 +353,14 @@ export const PANEL_CSS = `
 .bph-up-close{margin-top:12rem;}
 .bph-dokbox{display:flex;flex-direction:column;}
 .bph-dok{font-size:11.5rem;color:var(--positiveColor);}
+
+/* ---------- 昵称编辑（0.6.0）---------- */
+.bph-p-namerow{display:flex;flex-direction:row;align-items:center;}
+.bph-nick-btn{margin-left:10rem;padding:3rem 8rem;font-size:11rem;}
+.bph-nick-btn svg{margin-right:4rem;}
+.bph-nick-edit{display:flex;flex-direction:row;align-items:center;}
+.bph-nick-in{width:280rem;flex:0 0 280rem;margin-right:8rem;}
+.bph-p-server{font-size:11rem;color:#9fb0c0;margin-top:5rem;}
+.bph-p-server-ok{color:var(--positiveColor);}
+.bph-p-dim{color:#7f93a6;}
 `;

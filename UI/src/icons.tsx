@@ -84,8 +84,11 @@ export const IconDownload = ({ size = 14, color = C.download, style }: P) =>
   wrap(size, color, style, <><path d="M12 4v10" /><path d="M7.5 10 12 14.5 16.5 10" /><path d="M5 19h14" /></>);
 
 /** 顶栏那颗上传按钮：方框 + 向上箭头（与原版「上传资产」同族语义）。 */
-export const IconUpload = ({ size = 18, color = C.text, style }: P) =>
-  wrap(size, color, style, <><path d="M12 19.5V9" /><path d="M7.5 13.5 12 9l4.5 4.5" /><path d="M4.5 5.5h15" /></>);
+export const IconUpload = ({ size = 18, color = C.text, style }: P) =>  wrap(size, color, style, <><path d="M12 19.5V9" /><path d="M7.5 13.5 12 9l4.5 4.5" /><path d="M4.5 5.5h15" /></>);
+
+/** 改昵称（0.6.0）：一支方角铅笔，直线段画成，与入口图案同一套笔画语言 */
+export const IconPencil = ({ size = 13, color = C.dim, style }: P) =>
+  wrap(size, color, style, <><path d="M4 20h4l11-11-4-4L4 16v4Z" /><path d="M13.5 6.5 17.5 10.5" /></>);
 
 export const IconArea = ({ size = 14, color = C.dim, style }: P) =>
   wrap(size, color, style, <><path d="M4 7.5 12 4l8 3.5v9L12 20l-8-3.5Z" /><path d="M12 4v16" opacity=".55" /></>);

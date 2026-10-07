@@ -85,7 +85,7 @@ const CASES = [
   { name: "末页按钮真的跳到末页（需求 6）", q: "?demo=28&act=clickN:.bph-pg-edge=1;wait:400", has: ["bph-card"], counts: [["bph-card", 8]] },
   // 索引点击的写法是 clickN:<选择器>=<序号>（click: 后面跟的是纯选择器，带 =0 会变成找不到元素）
   { name: "点卡片进详情（需求 7）", q: "?demo=24&act=clickN:.bph-card=0;wait:600", has: ["bph-detail", "构成", "套用这张蓝图"], budget: 4200 },
-  { name: "个人页按钮进模组个人页（需求 4）", q: "?logged=1&act=click:.bph-avatar;wait:600", has: ["bph-profile", "草稿箱", "作者键："], not: ["bph-grid"], budget: 4200 },
+  { name: "个人页按钮进模组个人页（需求 4）", q: "?logged=1&act=click:.bph-avatar;wait:600", has: ["bph-profile", "草稿箱", "用户ID："], not: ["bph-grid", "作者键"], budget: 4200 },
   { name: "详情页返回键回列表（需求 7）", q: "?demo=24&act=clickN:.bph-card=0;wait:500;click:.bph-btn;wait:500", has: ["bph-grid"], not: ["bph-detail"], budget: 5200 },
   { name: "详情页列分节与资产（需求 7）", q: "?view=detail&demo=24", has: ["地形", "路网", "物件", "功能区", "区界", "资产（"], not: ["SECTION_terrain"] },
   // 0.5.5 需求 5：游戏没有可编程的地形预览，详情页自己带一张晕渲图（24×24 = 576 个 rect）
@@ -96,8 +96,25 @@ const CASES = [
   { name: "区面板按钮进上传视图（0.5.5 需求 2/4）", q: "?dpanel=1&logged=1&act=click:.bph-dpanel .bph-btn-main;wait:700", has: ["bph-upload", "bph-up-canvas"], not: ["bph-grid"], budget: 4200 },
   { name: "详情失败态给一句人话（需求 7）", q: "?view=detail&derr=no-response", has: ["详情没拿到", "bph-btn"] },
   { name: "上传界面标了封面与截图规格（需求 7）", q: "?dpanel=1&logged=1&act=click:.bph-btn-main", has: ["封面与截图规格", "640×360", "24 MB"] },
-  { name: "个人页：草稿箱与我发布的（需求 4）", q: "?view=profile&logged=1&uphase=done", has: ["草稿箱（1）", "作者键：", "已登录 Paradox 账号"] },
+  { name: "个人页：草稿箱与我发布的（需求 4）", q: "?view=profile&logged=1&uphase=done", has: ["草稿箱（1）", "用户ID：", "已登录 Paradox 账号"] },
   { name: "个人页不露账号信息（需求 1 的硬约束）", q: "?view=profile&logged=1", not: ["SteamID", "7656119", "paradox", "邮箱"] },
+  // ---- 0.6.0：昵称可改 + 「上服务器」的进度看得见 ----
+  { name: "个人页有改昵称那颗（0.6.0）", q: "?view=profile&logged=1", has: ["bph-nick-btn", "改昵称", "本机作者"], counts: [["bph-nick-in", 0]] },
+  { name: "点改昵称出输入框（0.6.0）", q: "?view=profile&logged=1&act=click:.bph-nick-btn;wait:300", has: ["bph-nick-in", "value=\"本机作者\"", "保存", "取消"], counts: [["bph-nick-btn", 0]] },
+  // 改完保存 = 一条 nick 命令走到底：本机立刻生效（名字换了）+ 成功提示 + 「还没上工坊」那一行
+  {
+    name: "改昵称保存后立刻生效并给提示（0.6.0）",
+    q: "?view=profile&logged=1&act=click:.bph-nick-btn;wait:300;text:.bph-nick-in=新署名甲;wait:300;click:.bph-nick-edit .bph-btn-main;wait:700",
+    has: ["新署名甲", "昵称已保存：本机立刻生效", "新昵称还没上工坊"], not: ["本机作者", "NICK_"], budget: 5200,
+  },
+  { name: "太短的昵称被挡下（0.6.0）", q: "?view=profile&logged=1&act=click:.bph-nick-btn;wait:300;text:.bph-nick-in=甲;wait:300;click:.bph-nick-edit .bph-btn-main;wait:700", has: ["昵称要 4~48 个字符", "本机作者"], budget: 5200 },
+  { name: "取消不改名（0.6.0）", q: "?view=profile&logged=1&act=click:.bph-nick-btn;wait:300;text:.bph-nick-in=白改的名字;wait:300;clickN:.bph-nick-edit .bph-btn=1;wait:500", has: ["本机作者", "改昵称"], not: ["白改的名字"], budget: 5200 },
+  // 工坊上那份署名读回来对照：一致 / 落后 / 没发布过 三态各拍各判
+  { name: "工坊署名与本机一致（0.6.0）", q: "?view=profile&logged=1&servernick=本机作者", has: ["bph-p-server-ok", "工坊上的署名：本机作者（与本机一致）"] },
+  { name: "工坊署名落后于本机（0.6.0）", q: "?view=profile&logged=1&nick=新署名甲&servernick=旧名字", has: ["工坊上还是「旧名字」", "新署名甲"], not: ["bph-p-server-ok"] },
+  { name: "从没发布过署名（0.6.0）", q: "?view=profile&logged=1", has: ["bph-p-dim", "署名还没上过工坊：投递第一张蓝图时一起发布"] },
+  { name: "昵称词条也没漏（0.6.0）", q: "?view=profile&logged=1&nickpend=1", not: ["NICK_", "PROFILE_KEY"] },
+  { name: "英文个人页同一批昵称词条（0.6.0）", q: "?lang=en-US&view=profile&logged=1", has: ["Author ID: ", "Edit nickname"], not: ["NICK_", "用户ID"] },
 ];
 
 const profile = path.join(os.tmpdir(), "BlueprintHub", "chrome-verify-" + Date.now().toString(16));

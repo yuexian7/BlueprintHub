@@ -1,16 +1,19 @@
 import React from "react";
 import { cmd, type UiState } from "./api";
-import { IconOutbox, IconUpload, IconWarning } from "./icons";
+import { IconOutbox, IconUpload, IconWarning, IconPencil, IconClose } from "./icons";
 import { CAT_COLOR } from "./api";
 import { Translate } from "./l10n";
 
 /**
  * 本模组的个人页（需求 4：识别到已登录，点账号按钮就该到这里，而不是平台的资料页）。
  *
- * 两块内容都是**本机**的东西，不请求任何外部接口：
+ * 三块内容：
+ *  · 署名（昵称）+ 用户ID：昵称可改（0.6.0），本机立刻生效，之后每张蓝图的 authorName 就是它；
+ *    「上服务器」走作者搬运那条路（ingest-draft 发布成 profiles/<用户ID>.json），客户端零凭据 ——
+ *    所以这里把「工坊上的署名」读回来对照显示，玩家看得见同步到哪一步了。
  *  · 草稿箱 = 模组生成过、还没投递的蓝图（UploadService 写进 ModsData 的那些目录）
  *  · 我发布的 = 工坊目录里作者键等于本机作者键的那些条目
- * 玩家账号本身不在这里显示：只出现「署名」与 16 位作者键，不出现 Paradox 账号名 / 邮箱 / SteamID。
+ * 玩家账号本身不在这里显示：只出现「署名 + 16 位用户ID」，不出现 Paradox 账号名 / 邮箱 / SteamID。
  */
 
 const fmtBytes = (n: number): string => {
@@ -40,13 +43,46 @@ export const ProfileBody = ({ st, t }: { st: UiState; t: Translate }) => {
   const acc = st.account;
   const drafts = (p && p.drafts) || [];
   const mine = (p && p.mine) || [];
+  const nick = (p && p.nick) || (acc?.author || "");
+  const [editing, setEditing] = React.useState(false);
+  const [draft, setDraft] = React.useState(nick);
+  React.useEffect(() => { if (!editing) setDraft(nick); }, [nick, editing]);
+  const save = () => { cmd("nick", draft); setEditing(false); };
+  const server = (p && p.serverName) || "";
+  const pending = !!(p && p.nickPending);
   return (
     <div className="bph-profile">
       <div className="bph-p-head">
-        <div className="bph-p-ava"><span>{(acc?.author || acc?.authorId || "?").substr(0, 1).toUpperCase()}</span></div>
+        <div className="bph-p-ava"><span>{(nick || acc?.authorId || "?").substr(0, 1).toUpperCase()}</span></div>
         <div className="bph-p-id">
-          <div className="bph-p-name">{acc?.author || t("ANONYMOUS")}</div>
+          {editing ? (
+            <div className="bph-nick-edit">
+              <input className="bph-input bph-nick-in" type="text" value={draft} maxLength={48}
+                onInput={(e: any) => setDraft(String(e?.target?.value ?? ""))}
+                onChange={(e: any) => setDraft(String(e?.target?.value ?? ""))} />
+              <button type="button" className="bph-btn bph-btn-main" onClick={save}><span>{t("NICK_SAVE")}</span></button>
+              <button type="button" className="bph-btn" onClick={() => { setDraft(nick); setEditing(false); }}>
+                <IconClose size={12} /><span>{t("NICK_CANCEL")}</span>
+              </button>
+            </div>
+          ) : (
+            <div className="bph-p-namerow">
+              <div className="bph-p-name">{nick || t("ANONYMOUS")}</div>
+              <button type="button" className="bph-btn bph-nick-btn" title={t("NICK_EDIT")}
+                onClick={() => setEditing(true)}>
+                <IconPencil size={12} /><span>{t("NICK_EDIT")}</span>
+              </button>
+            </div>
+          )}
           <div className="bph-p-key">{t("PROFILE_KEY")}<span className="bph-p-mono">{acc?.authorId || "—"}</span></div>
+          {/* 0.6.0：工坊上那份署名读回来对照 —— 玩家看得见「上服务器」走到哪一步 */}
+          {server && server === nick
+            ? <div className="bph-p-server bph-p-server-ok"><span>{t("NICK_SERVER_OK", { name: server })}</span></div>
+            : server
+              ? <div className="bph-p-server"><span>{t("NICK_SERVER_WAIT", { name: server })}</span></div>
+              : pending
+                ? <div className="bph-p-server"><span>{t("NICK_SERVER_WAIT_NONE")}</span></div>
+                : <div className="bph-p-server bph-p-dim"><span>{t("NICK_SERVER_NONE")}</span></div>}
           <div className="bph-p-sign">{acc?.loggedIn ? t("PROFILE_SIGNED_IN") : t("PROFILE_NOT_SIGNED_IN")}</div>
         </div>
       </div>

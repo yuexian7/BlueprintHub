@@ -139,7 +139,22 @@ stream 6 = 异常记录（`code` 在 +8、`ExceptionAddress` 在 +24、参数从
 1. **采集**（`Workshop/DistrictCapture.cs`）：选中市辖区 → 读边界环、四类四叉树、地形相对高差、资产表；每类都有条数上限（`CaptureModel.MAX_*`），超了直接失败，并把「哪一类、多少、上限多少」交给词条 `DUPLOAD_TOO_BIG`（上限是**条目数**，不是面积）。
 2. **打包**（`Bpc/BpcCodec.cs` + `MetaWriter.cs` + `CoverSvg.cs`）：五节各自编码成 `BPC1` 定长记录块，按 sha256 前 16 位内容寻址；`meta.json` 只写 schema 要求的字段，封面是一张自绘 SVG。
 3. **落草稿**（`Workshop/UploadService.cs`）：写到 `ModsData/BlueprintHub/drafts/<bpId>/`，**到此为止** —— 模组不持有任何能写公共仓库的凭据（这是有意的：客户端里塞可写 token = 谁的仓库都能推）。
-4. **投递**（`scripts/ingest-draft.mjs`）：作者本机把草稿搬进工坊仓库（验 bpId/authorId 形状、逐节复算哈希、拒绝草稿目录里的陌生文件、同 ID 不同内容硬失败），再跑工坊的 `tools/build-catalog.mjs` 重建索引，最后由人 `git push`。
+4. **投递**（`scripts/ingest-draft.mjs`）：作者本机把草稿搬进工坊仓库（验 bpId/authorId 形状、逐节复算哈希、拒绝草稿目录里的陌生文件、同 ID 不同内容硬失败），顺带把待发布的署名发成 `profiles/<authorId>.json`（见下一节），再跑工坊的 `tools/build-catalog.mjs` 重建索引，最后由人 `git push`。
+
+## 署名（昵称）这条写路径（0.6.0）
+「改昵称并保存到服务器」这句话在本项目里必须拆开答，因为**客户端没有任何写公共仓库的凭据**（这是硬约束，不是遗漏：可写 token 塞进分发给所有人的客户端 = 谁都能往公共仓库推东西）。所以做成了「本机立即生效 + 随投递发布 + 读回来对照」三段，每条通道的边界都标清楚：
+
+| 通道 | 位置 | 跨用户读 | 谁写 | 何时生效 |
+|---|---|---|---|---|
+| 本机署名 | `ModsData/BlueprintHub/state/author.json` | **不能**（在玩家自己机器上） | `UploadService.SaveAuthorName()`，点保存那一下 | 立刻：`AuthorName()` 的缓存同时换掉，之后每张草稿 `meta.json` 的 `authorName` 都是它 |
+| 待发布档 | `state/nickname-pending.json` | **不能** | 同上一条一起写 | 只是个「欠一次发布」的标记，被 ingest 消费后删除 |
+| 工坊署名档 | 仓库 `profiles/<authorId>.json` | **能**（三个 CDN 镜像，与 catalog 同一条读路径） | 只有跑 `scripts/ingest-draft.mjs` 的作者本人 | 下一次投递时发布，`git push` 之后全网可见 |
+| 面板上那行「工坊上的署名」 | `ProfileService.ServerName` | — | 读上面那个文件 | 打开个人页时后台取一次，**5 分钟限流**（跟着 UI 刷新走 = 每帧一次网络请求，红线） |
+
+界面上因此有四种状态，全走词条：与本机一致 / 工坊还是旧名字（新昵称随下一次投递更新）/ 有未投递的改动 / 从没发布过。**没做到的那一条要说清**：改完昵称并不能秒级出现在别人的个人页上 —— 要等这张账号下一次投递蓝图。真要秒级，只有两种改法，都需要作者拍板：① 给客户端配一个能写仓库的 token（已被明确否决）；② 在 GitHub 前面挂一个有写权限的中转服务（那就不是「静态数据面 + 无服务器」这套架构了）。
+
+`ingest-draft` 对这份文件只做三件事：校验 `authorKey` 是 16 位十六进制且等于 `bpId` 尾段、校验名字 4~48 字符且不含引号/竖线/反斜杠，然后写进仓库。**它不接受面板直接送来的任意字符串** —— 昵称的输入校验在 C# 侧也做过一遍（`SanitizeNick`），两处任一不过都进不了仓库。
+
 
 **临时文件**（作者点名要自动清理）：载入时 `LocalLibrary.PurgeTemp()` 清整个 TempDir；面板关闭时再清一次（正在预览的封面用 pinned 名单保住）；封面缓存限量 240 个 / 160 MB，超了按最后访问时间淘汰；草稿箱只留最近 12 张；写入先落 `.tmp` 再改名，异常路径上 `.tmp` 必删；登出与卸载删掉头像缓存文件。上一版遗留的旧命名草稿/封面（bpId 换代之前的形状）也会被这一轮清理带走。
 
@@ -150,7 +165,7 @@ stream 6 = 异常记录（`code` 在 +8、`ExceptionAddress` 在 +24、参数从
 |---|---|---|
 | **不进模拟步的活儿一律不占 ECS 依赖链**：本模组没有 `OnUpdate` 覆写、没有定时器、没有每帧遍历城市 | 拖慢「模拟速度」的不是掉帧，是 `SimulationSteps` 里的成本；UI 侧的活儿全留在 UI 世界与线程池 | 全仓库：`grep -n "OnUpdate" *.cs` 只在 UISystem 的桥层缓存处出现 |
 | **getter 每帧跑 ⇒ 值没变必须返回同一个字符串引用** | `GetterValueBinding<string>` 的 getter 是每帧调的，返回新串就是每帧一次全字符串比对 | `BlueprintHubUISystem.GetState` 的 seq 缓存 + `ReferenceStringComparer` |
-| **主线程不做磁盘 IO、不 parse JSON**（0.5.0 修的两条必修） | 一次 `File.ReadAllText` + JSON 解析看起来便宜，但它挂在「每次状态刷新」上：拖透明度滑条 = 上百次 | `UploadService.AuthorName()` 结果缓存；`DistrictUploadSection.OnProcess` 改为零分配鞋带 + (实体,环长,首顶点) 缓存 |
+| **主线程不做磁盘 IO、不 parse JSON**（0.5.0 修的两条必修） | 一次 `File.ReadAllText` + JSON 解析看起来便宜，但它挂在「每次状态刷新」上：拖透明度滑条 = 上百次 | `UploadService.AuthorName()` 结果缓存；`UploadService.NicknamePending()` 读的是缓存、真查盘在后台扫描里（0.6.0）；`DistrictUploadSection.OnProcess` 改为零分配鞋带 + (实体,环长,首顶点) 缓存 |
 | **扫盘一律后台** | `GetFiles(AllDirectories)` + 排序 + 逐个删除是肉眼可见的一次卡顿 | 关面板的 `PruneTemp`、个人页的 `ProfileService` 都在线程池；`DetailService` 只发网络请求 |
 | **只在站那一屏才发那一份数据** | 列表页每帧的 JSON 不该被资产表撑胖；开一屏扫一次盘也不该跟着 UI 刷新走 | `Build()` 里 `view=="detail"/"profile"` 才发；`ProfileService` 5 秒限流；`CatalogService.Refresh` 的「已加载过」判据（0.4.0 写的是 `Items.Count>=0`，恒真 = 每开一次面板全量重下） |
 | **前端同一条状态串只 parse 一次** | 五个组件都读 `GetState`，不缓存 = 每帧 parse 五遍几十 KB | `UI/src/api.ts` 的 `lastRaw/lastParsed` |
@@ -173,10 +188,10 @@ stream 6 = 异常记录（`code` 在 +8、`ExceptionAddress` 在 +24、参数从
 | 闸门 | 命令 | 钉住什么 |
 |---|---|---|
 | 读侧算术 | `dotnet run --project tests/t3 -c Release` | 解析 / 排序 / 分页 / 量化 / 桥层键名 / 地形晕渲，294 条断言；同一份 `Bpc/*.cs` 两边编，不写桩 |
-| 端到端投递 | `dotnet run --project tests/t3 -c Release -- --draft <目录>` → `node scripts/ingest-draft.mjs <该目录>` | 用**真的**编码链造一张草稿，再走 ingest + 工坊 builder：格式一改这条就会红 |
-| 文案 | `node tools/check-copy.mjs` | **12 份**面板词条表键集一致（129 条 × 12 语言）、没有裸 slug 上界面、没有硬编码句子、占位符白名单、CAT_/DESC_/SORT_/SECTION_ 与 id 表互相对得上、三处版本号一致 |
+| 端到端投递 | `dotnet run --project tests/t3 -c Release -- --draft <目录>` → `BLUEPRINTHUB_WORKSHOP=<仓库副本> BPH_STATE=<state 副本> node scripts/ingest-draft.mjs <该目录>` | 用**真的**编码链造一张草稿，再走 ingest + 工坊 builder：格式一改这条就会红。0.6.0 起这条链还要带走 `state/nickname-pending.json` → `profiles/<用户ID>.json`，脏的待发布档必须「跳过且不消费」，脏的署名档必须被 builder 拒 |
+| 文案 | `node tools/check-copy.mjs` | **12 份**面板词条表键集一致（139 条 × 12 语言）、没有裸 slug 上界面、没有硬编码句子、占位符白名单、CAT_/DESC_/SORT_/SECTION_ 与 id 表互相对得上、三处版本号一致 |
 | CSS | `node tools/check-css.mjs` | Cohtml 吃不下的一切写法（shorthand 里的 `var()`、逗号兜底、data URI、未支持属性、token 白名单） |
-| 交互后状态 | `node tools/dev-preview.mjs &` 然后 `node tools/verify-ui.mjs` | 52 条 DOM 断言：下拉互斥、点外面收起、u 面积与两位小数、上传四态、4×5 网格与首页/末页直跳、详情页三态、个人页、**切语言时玩家数据必须原样不动** |
+| 交互后状态 | `node tools/dev-preview.mjs &` 然后 `node tools/verify-ui.mjs` | 62 条 DOM 断言：下拉互斥、点外面收起、u 面积与两位小数、上传四态、4×5 网格与首页/末页直跳、详情页三态、个人页、昵称改名的整条命令链（改 → 保存 → 提示 → 工坊那行四态）、**切语言时玩家数据必须原样不动** |
 | 实拍 | `node tools/shot.mjs` | 同一批状态出图（`?act=` 驱动页面自己点），给人眼复核布局 |
 | 有目录可读 | `node tools/seed-dev-catalog.mjs --yes-dev-data` | 假蓝图喂进**真的**工坊 builder 再复制成 dev-catalog，杜绝「开发机能跑、线上不能跑」。**注意**：dev-catalog 在玩家机器上不存在，所以它只会出现在开发者的面板上（顶栏挂「测试数据」标签）—— 报 bug 前先确认这个标签有没有亮 |
 
@@ -222,6 +237,8 @@ stream 6 = 异常记录（`code` 在 +8、`ExceptionAddress` 在 +24、参数从
   这一步解决「落下去之前再确认一次」。
 
 ## 当前状态
+**0.6.0**（个人页署名可改）：昵称有「改昵称 → 输入 → 保存」的编辑态，保存成功有 toast；本机立刻生效（之后每张蓝图的 `authorName` 都是它），并留一份待发布标记，由作者跑 `ingest-draft` 时发布成工坊的 `profiles/<用户ID>.json`；个人页把那一份读回来对照，四种状态（一致 / 落后 / 待投递 / 从没发布）都写进界面。同时「作者键 / 用户键」在 12 份语言表里统一改叫**用户ID**。写路径的边界与「为什么不能秒级上服务器」见上面那节《署名（昵称）这条写路径》。
+
 **0.5.5**（实机反馈五条）：区面板按钮真的挂上、样式走官方 .css 通路、默认头像、上传视图与地形晕渲预览；0.5.0 的九条不变 ——
 ①~⑨ 见下（0.5.0 记录）。
 
@@ -235,7 +252,7 @@ stream 6 = 异常记录（`code` 在 +8、`ExceptionAddress` 在 +24、参数从
 ⑦ 详情页（构成 / 五个分节 / 资产表 / 需要哪些模组）+ 上传界面标出封面与截图规格；**套用仍然没做**，理由见详情页那句 `APPLY_NOTE`：往别人存档里造东西必须先过实机验证；
 ⑧⑨ 性能与卸载两条规矩写进上面的两节，并各自修掉了实机才会暴露的问题。
 
-M4 待做：**套用**（spawn 道路是最难的一段，判据已在设计文档里）、截图收件（规格已定，`ingest-draft` 的白名单还只收封面）、草稿的一键投递（现在要作者本机跑脚本）。
+M4 待做：**套用**（spawn 道路是最难的一段，判据已在设计文档里）、截图收件（规格已定，`ingest-draft` 的白名单还只收封面）、草稿的一键投递（现在要作者本机跑脚本）。昵称的**秒级**发布同样落在这一档：要么给客户端配可写凭据（已被明确否决），要么在仓库前面挂一个有写权限的中转服务（那就不是「静态数据面 + 无服务器」这套架构）—— 两条都要作者拍板，所以 0.6.0 做的是「随投递一起发布」。
 
 **上传仍按作者指示暂缓**：`ModPublisher Publish` 回 "You have too many private mods, max 3." —— 账号已有 3 个 Private 模组（公开 API 列不出 Private 条目，只列到 3 个 public）。内容包与命令都备好了（`node scripts/pull-live.mjs` 先核对线上 → `node scripts/publish.mjs`），等作者决定腾哪个名额；不擅自改 Public 绕过。
 桥接口形状已冻结（`GetState` + `Cmd`），后续只在 JSON 里加字段、在 `OnCmd` 里加分支，不加新绑定。

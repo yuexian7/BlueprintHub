@@ -23,8 +23,9 @@
  *   ?status=loading|error|empty   ?native=0  ?neighbors=0 ?alpha=0.9 ?demo=15
  *   ?dpanel=1 拍市辖区面板    ?logged=1 已登录    ?nohook=1 钩子没挂上（拍主面板兜底入口）
  *   ?uphase=busy|done|failed 直落某一态   ?upfail=1 点上传后走失败   ?upmissing=1 完成态带缺采提示
- *   ?view=list|detail|profile 直落某一屏（需求 4/7）；?did=<bpId> 指定详情看哪张；?derr=no-response 拍详情失败态
+ *   ?view=list|detail|profile|upload 直落某一屏（需求 4/7）；?did=<bpId> 指定详情看哪张；?derr=no-response 拍详情失败态
  *   ?dist=<区名>  ?areaU=<u 数>
+ *   ?nick=<本机署名>  ?servernick=<工坊上那份>（给了就算已发布）  ?nickpend=1 待搬运档还在 —— 0.6.0 昵称四态
  *   ?act=click:<css>;clickN:<css>=<n>;text:<css>=<值>;wait:<ms> —— 页面自己把动作跑一遍，配 tools/shot.mjs 拍「点下去之后」
  */
 import fs from "node:fs";
@@ -209,6 +210,9 @@ const session = {
   // 0.5.0 需求 4/7：面板有三屏。视图与那两屏的数据都由台子持有（= C# 的位置），前端不留副本。
   view: "list",                       // list | detail | profile
   authorId: "0f1e2d3c4b5a6978",       // 16 位作者键：个人页用它挑「我发布的」，与真机同一形状
+  // 0.6.0：昵称四件套。nick = 本机 state/author.json 里那一个；serverName/serverKnown = 从
+  // 工坊 profiles/<authorKey>.json 读回来的（读不到 = serverKnown false）；nickPending = 待搬运档在不在。
+  nick: "本机作者", serverName: "", serverKnown: false, nickPending: false,
   detail: { open: false, loading: false, error: "", bpId: "" },
   upload: { phase: "idle", detail: "", path: "", bpId: "", name: "", cover: "", missing: 0, bytes: 0, seq: 0 },
   district: { name: "滨江新区", areaU: "12480" },
@@ -277,7 +281,7 @@ async function buildState() {
     // 需求 6 那句换算提示的两个数：C# 由常量现算（cellM=8、tileU≈6070.4），这里同一口径
     cellM: String(U_EDGE_M), tileU: tileUValue(),
     // 需求 4：顶栏那颗按钮 = 个人资料；未登录显示「登录」，登录后显示头像
-    account: { loggedIn: session.loggedIn, avatar: session.avatar, author: session.loggedIn ? "本机作者" : "", authorId: session.authorId },
+    account: { loggedIn: session.loggedIn, avatar: session.avatar, author: session.loggedIn ? session.nick : "", authorId: session.authorId },
     // 需求 2：市辖区面板那条钩子挂没挂上（没挂上时主面板要出兜底入口）
     hooks: { districtSection: session.hook },
     // seq/ticks/auto/pinned 只属于预览台自己的推进逻辑，C# 的 upload 块没有这几项 ——
@@ -407,7 +411,12 @@ function profilePayload(src) {
       bytes: u.bytes, createdAt: new Date().toISOString().slice(0, 10), missing: u.missing,
     });
   }
-  return { open: true, drafts, mine, draftsBytes: drafts.reduce((a, x) => a + x.bytes, 0), draftKeep: 12 };
+  return {
+    open: true, drafts, mine, draftsBytes: drafts.reduce((a, x) => a + x.bytes, 0), draftKeep: 12,
+    // 0.6.0：昵称 + 工坊上那份署名的对照（真机由 ProfileService 从 profiles/<用户ID>.json 读回来）
+    nick: session.nick, serverName: session.serverKnown ? session.serverName : "",
+    serverKnown: session.serverKnown, nickPending: session.nickPending,
+  };
 }
 
 async function onCmd(raw) {
@@ -445,6 +454,17 @@ async function onCmd(raw) {
   // 目的是「未登录显示登录 / 已登录显示头像」两态都能拍到，不是冒充平台流程。
   else if (kind === "account") { session.loggedIn = true; session.avatar = session.avatar || "/files/avatar.svg"; }
   else if (kind === "logout") { session.loggedIn = false; session.avatar = ""; }
+  // 0.6.0：改昵称。判据与 C# 的 UploadService.SanitizeNick + SaveAuthorName 逐字一致
+  // （去掉控制字符与 | " 反斜杠，两端 trim，4..48 字；空格与 < ' 保留 —— 与蓝图名同一口径），
+  // 保存成功后本机立刻生效，并留一份「待搬运」标记 —— 工坊上那份要等作者跑 ingest-draft 才会更新。
+  else if (kind === "nick") {
+    const name = String(arg).replace(/[\u0000-\u001f|"\\]/g, "").trim();
+    if (name.length < 4 || name.length > 48) session.toast = { id: ++toastId, slug: "NICK_BAD", kind: "warn" };
+    else {
+      session.nick = name; session.nickPending = true; session.serverKnown = false; session.serverName = "";
+      session.toast = { id: ++toastId, slug: "NICK_SAVED", kind: "ok" };
+    }
+  }
 
   // 需求 2：市辖区面板的上传按钮。这里没有 ECS，采集用定时模拟：busy → done（?upfail=1 则 failed），
   // 为的是把「表单收起 → 进度 → 草稿路径」这条 UI 流转拍全（真采集只能在游戏里验）。
@@ -677,7 +697,7 @@ ${dpanel ? `<div id="dpanel">
 <a href="/?cat=park">选中类</a><a href="/?page=2">翻页</a><a href="/?lang=en-US">EN</a><a href="/?lang=zh-HANT">繁</a>
 <a href="/?sort=createdDesc">按创建</a><a href="/?demo=15">合成布局</a>
 <a href="/?dpanel=1">区面板</a><a href="/?dpanel=1&logged=1">区面板+已登录</a><a href="/?dpanel=1&logged=1&uphase=done">草稿完成</a>
-<a href="/?view=detail&demo=24">详情页</a><a href="/?view=profile">个人页</a><a href="/?view=profile&logged=1">个人页+已登录</a><a href="/?demo=24">24 张网格</a><a href="/?nohook=1">钩子没挂上</a><a href="/?native=0">降级按钮</a><a href="/?neighbors=0">去掉邻居</a><a href="/">恢复</a></div>
+<a href="/?view=detail&demo=24">详情页</a><a href="/?view=profile">个人页</a><a href="/?view=profile&logged=1">个人页+已登录</a><a href="/?view=profile&logged=1&servernick=%E6%9C%AC%E6%9C%BA%E4%BD%9C%E8%80%85">个人页+署名已发布</a><a href="/?view=profile&logged=1&nickpend=1">个人页+待搬运</a><a href="/?demo=24">24 张网格</a><a href="/?nohook=1">钩子没挂上</a><a href="/?native=0">降级按钮</a><a href="/?neighbors=0">去掉邻居</a><a href="/">恢复</a></div>
 <script type="module">
 import register from "/BlueprintHub.mjs";
 const roots = { Game: ReactDOM.createRoot(document.getElementById("game")) };
@@ -813,6 +833,13 @@ const server = http.createServer((req, res) => {
     session.avatar = session.loggedIn ? (av === "none" ? "" : (av || "/files/avatar.svg")) : "";
     // 需求 2：市辖区那条钩子（nohook=1 用来拍主面板的兜底入口）
     session.hook = url.searchParams.get("nohook") !== "1";
+    // 0.6.0 昵称四态：?nick=本机署名  ?servernick=工坊上那份（给了就算已发布）  ?nickpend=1 待搬运档在
+    const nk = g("nick", "");
+    session.nick = String(nk || "本机作者").slice(0, 48);
+    const sv = g("servernick", "");
+    session.serverKnown = !!sv;
+    session.serverName = sv ? String(sv).slice(0, 48) : "";
+    session.nickPending = url.searchParams.get("nickpend") === "1";
     // 需求 4/7：三屏各拍一张。?view=detail&did=<id>（不给 did 就用目录第一张）/?view=profile
     session.view = ["list", "detail", "profile", "upload"].includes(g("view", "list")) ? g("view", "list") : "list";
     session.detail = {

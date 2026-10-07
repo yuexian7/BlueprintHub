@@ -119,6 +119,8 @@ namespace BlueprintHub.Systems.UI
             {
                 // 身份在主线程解析一次并缓存：平台未就绪时它会退回设备 ID（本机去重够用，见 IdentityKit）
                 svc.PlayerKey = IdentityKit.PlayerKey();
+                // 个人页要拿它拼 profiles/<作者键>.json 的路径（0.6.0 的「工坊上的署名」）
+                Workshop.ProfileService.PlayerKey = svc.PlayerKey;
             }
             catch (Exception ex) { BlueprintHubMod.log.Warn("PlayerKey: " + ex.GetType().Name); }
 
@@ -315,6 +317,8 @@ namespace BlueprintHub.Systems.UI
                         break;
                     case "account": Platform.AccountKit.SignIn(); break;
                     case "upload": SubmitUpload(arg); break;
+                    // 0.6.0：个人页改昵称。落本机 + 记待发布档；上服务器走 ingest-draft 那条作者搬运路
+                    case "nick": SaveNickname(arg); break;
                     case "uploadreset": UploadService.Reset(); break;
 
                     default: BlueprintHubMod.log.Warn("未知命令 " + kind); break;
@@ -366,6 +370,24 @@ namespace BlueprintHub.Systems.UI
                 Toast(UploadService.Detail != null && UploadService.Detail.StartsWith("too-big", StringComparison.Ordinal)
                     ? "DUPLOAD_TOO_BIG" : "DUPLOAD_FAIL", "warn");
             else Toast("DUPLOAD_NONE", "warn");
+        }
+
+        /// <summary>
+        /// 0.6.0：个人页改昵称。保存成功给一句实话说清两件事 —— 本机立刻生效、
+        /// 上服务器是随下一次投递（客户端里没有能写公共仓库的凭据，这是定死的纪律）。
+        /// </summary>
+        private void SaveNickname(string arg)
+        {
+            string err = UploadService.SaveAuthorName(arg);
+            if (err.Length == 0)
+            {
+                Toast("NICK_SAVED", "ok");
+                Workshop.ProfileService.InvalidateServerName();
+                Workshop.ProfileService.Refresh(true);
+            }
+            else if (err == "len") Toast("NICK_BAD", "warn");
+            else Toast("NICK_IO", "err");
+            Bump();
         }
 
         private void Vote(CatalogService svc, string bpId, string kind)
@@ -795,6 +817,11 @@ namespace BlueprintHub.Systems.UI
             System.Collections.Generic.List<ProfileService.Row> rows = ProfileService.Rows;
             w.Num("draftsBytes", ProfileService.TotalBytes);
             w.Num("draftKeep", UploadService.KEEP_DRAFTS);   // 那句「最多留 N 张」要的是草稿箱上限，不是目录封顶
+            // 0.6.0：昵称的三态 —— 本机这份、工坊上那份、以及还有没有待发布的改动
+            w.Str("nick", UploadService.AuthorName());
+            w.Str("serverName", Workshop.ProfileService.ServerName);
+            w.Bool("serverKnown", Workshop.ProfileService.ServerKnown);
+            w.Bool("nickPending", UploadService.NicknamePending());
             w.BeginArr("drafts");
             for (int i = 0; i < rows.Count; i++)
             {

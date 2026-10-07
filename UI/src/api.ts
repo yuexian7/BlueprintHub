@@ -145,6 +145,13 @@ export interface ProfileState {
   draftsBytes: number;
   /** 草稿箱保留几张（C# 的 UploadService.KEEP_DRAFTS）：那句提示要的是这个数，不是目录封顶 400 */
   draftKeep?: number;
+  /** 0.6.0：本机昵称（= 之后每张蓝图 meta.json 的 authorName） */
+  nick?: string;
+  /** 工坊 profiles/<作者键>.json 里的署名；没发布过 = 空串 */
+  serverName?: string;
+  serverKnown?: boolean;
+  /** 本机还有没随投递发布的昵称改动 */
+  nickPending?: boolean;
 }
 
 export interface UploadState {

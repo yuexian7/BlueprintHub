@@ -24,6 +24,8 @@ namespace BlueprintHub.Workshop
     {
         public const int MIN_INTERVAL_MS = 5000;
         public const int MAX_ROWS = 64;             // 草稿箱上限是 12 张（KEEP_DRAFTS），这里只是防御性封顶
+        /// <summary>「工坊上的署名」多久核对一次：它只在作者跑过 ingest-draft 后才变，5 分钟足够。</summary>
+        public const int SERVER_INTERVAL_S = 300;
 
         private static readonly object s_Gate = new object();
         private static List<Row> s_Rows = new List<Row>();
@@ -32,6 +34,23 @@ namespace BlueprintHub.Workshop
         private static int _running;
         private static DateTime s_LastUtc = DateTime.MinValue;
         private static CancellationTokenSource s_Cts;
+
+        // ---- 工坊上的署名（0.6.0）：profiles/<作者键>.json，只读 ----
+        private static string s_ServerName = string.Empty;
+        private static bool s_ServerKnown;
+        private static DateTime s_ServerFetchUtc = DateTime.MinValue;
+
+        /// <summary>本机作者键（UISystem 初始化时注入）：没有它就没法拼 profiles/ 的路径。</summary>
+        public static string PlayerKey = string.Empty;
+
+        /// <summary>工坊上那份署名；没发布过 / 没读到 = 空串。</summary>
+        public static string ServerName { get { lock (s_Gate) return s_ServerName; } }
+
+        /// <summary>是否真读到过署名档（区分「还没发布」与「读到了空名字」，界面那句实话靠它）。</summary>
+        public static bool ServerKnown { get { lock (s_Gate) return s_ServerKnown; } }
+
+        /// <summary>改完昵称调一次：下一次扫描立刻重新核对工坊，不等 5 分钟。</summary>
+        public static void InvalidateServerName() { s_ServerFetchUtc = DateTime.MinValue; }
 
         /// <summary>一行草稿。字段在后台构造完，通过 volatile 的列表引用发布给主线程。</summary>
         public sealed class Row
@@ -90,12 +109,58 @@ namespace BlueprintHub.Workshop
             }
             catch (Exception ex) { BlueprintHubMod.log.Warn("profile scan: " + ex.GetType().Name); }
 
+            // 需求 8：待发布署名档在不在也是「扫一次盘」，跟着这次后台扫描算，不留给主线程的 getter
+            UploadService.RefreshNicknamePending();
+            FetchServerName(token);
+
             if (gen == Volatile.Read(ref s_Gen) && !token.IsCancellationRequested)
             {
                 lock (s_Gate) { s_Rows = rows; s_Bytes = bytes; }
                 BlueprintHubUISystem.BumpIfAny();
             }
             Interlocked.Exchange(ref _running, 0);
+        }
+
+        /// <summary>
+        /// 读工坊上的署名档 <c>profiles/&lt;作者键&gt;.json</c>（0.6.0）。
+        /// 只读、限流、失败即「不知道」：这一档由作者跑 ingest-draft 时发布，客户端永远不写仓库。
+        /// 404 与网络失败在这里同形（都当「还没发布」），个人页据此显示「待发布」而不是报错 ——
+        /// 对玩家来说这两种情况要做的动作是同一个：投递下一张草稿。
+        /// </summary>
+        private static void FetchServerName(CancellationToken token)
+        {
+            string key = PlayerKey;
+            if (string.IsNullOrEmpty(key) || !BlueprintId.IsAuthorKey(key)) return;
+            DateTime now = DateTime.UtcNow;
+            if ((now - s_ServerFetchUtc).TotalSeconds < SERVER_INTERVAL_S) return;
+            s_ServerFetchUtc = now;
+            string name = string.Empty;
+            bool known = false;
+            try
+            {
+                string text = WorkshopClient.GetTextAsync("profiles/" + key + ".json", token)
+                    .GetAwaiter().GetResult();
+                if (!string.IsNullOrEmpty(text) && text.Length < 64 * 1024)
+                {
+                    JsonValue v;
+                    string err;
+                    if (Json.TryParse(text, out v, out err) && v.IsObject)
+                    {
+                        // 读的是公共数据面，照「不信任文件内容」的口径再过一遍判据（与工坊 builder 同三条）：
+                        // 键名对不上、长度出格、带桥层分隔符的，一律当「没有这份档」，不上屏
+                        string pk = v.Str("authorKey");
+                        string nn = v.Str("name");
+                        bool bad = pk != key || nn.Length < 4 || nn.Length > 48;
+                        if (!bad) foreach (char ch in nn) if (ch < ' ' || ch == '|' || ch == '"' || ch == '\\') { bad = true; break; }
+                        if (!bad) { name = nn; known = true; }
+                        else BlueprintHubMod.log.Warn("server nickname file rejected (key/length/chars)");
+                    }
+                }
+            }
+            catch (OperationCanceledException) { return; }
+            catch (Exception ex) { BlueprintHubMod.log.Warn("server nickname: " + ex.GetType().Name); }
+            if (token.IsCancellationRequested) return;
+            lock (s_Gate) { s_ServerName = name; s_ServerKnown = known; }
         }
 
         private static Row ReadOne(string dir)
@@ -153,7 +218,9 @@ namespace BlueprintHub.Workshop
             s_Cts = null;
             if (cts != null) { try { cts.Cancel(); } catch (Exception) { } }
             Interlocked.Exchange(ref _running, 0);
-            lock (s_Gate) { s_Rows = new List<Row>(); s_Bytes = 0L; }
+            // 需求 9：快照整份清掉，工坊上那份署名也一样 —— 卸载后不该还有模组数据留在内存里被人读到
+            lock (s_Gate) { s_Rows = new List<Row>(); s_Bytes = 0L; s_ServerName = string.Empty; s_ServerKnown = false; }
+            s_ServerFetchUtc = DateTime.MinValue;
         }
     }
 }

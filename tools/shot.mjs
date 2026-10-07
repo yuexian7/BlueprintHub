@@ -75,6 +75,10 @@ const SHOTS = [
   { name: "30-spec", q: "?dpanel=1&logged=1&act=click:.bph-btn-main;wait:300", note: "需求 7：上传界面里的封面/截图规格" },
   { name: "31-en-detail", q: "?lang=en-US&view=detail", note: "需求 5：英文详情（玩家数据不翻译，界面句子走词条）" },
   { name: "32-zh-tw", q: "?lang=zh-HANT&view=profile&logged=1", note: "需求 5：繁体个人页" },
+  // ---- 0.6.0：昵称可改 + 「上服务器」进度 ----
+  { name: "36-nick-edit", q: "?view=profile&logged=1&act=click:.bph-nick-btn;wait:300", note: "0.6.0：点「改昵称」后的输入态（保存 / 取消）" },
+  { name: "37-nick-saved", q: "?view=profile&logged=1&act=click:.bph-nick-btn;wait:300;text:.bph-nick-in=新署名甲;wait:300;click:.bph-nick-edit .bph-btn-main;wait:700", note: "0.6.0：保存后的成功提示 + 「待随投递发布」那一行" },
+  { name: "38-nick-server", q: "?view=profile&logged=1&servernick=本机作者", note: "0.6.0：工坊署名读回来且与本机一致" },
 ];
 
 const only = opt("only", "");

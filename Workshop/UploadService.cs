@@ -342,6 +342,93 @@ namespace BlueprintHub.Workshop
         /// <summary>玩家改了署名（或将来做署名编辑）时调一次，让下一次 AuthorName() 重新读盘。</summary>
         public static void InvalidateAuthorName() { s_AuthorName = null; }
 
+        /// <summary>
+        /// 改昵称（0.6.0）。返回空串 = 成功；否则是一个失败键（前端拼 NICK_* 词条）。
+        ///
+        /// 落两处：
+        ///  · `state/author.json` —— 本机生效，之后每张蓝图的 meta.json `authorName` 就是它
+        ///    （schema 上限 48，本模组自己再卡 4~48 下限，太短的署名在列表里没法认）；
+        ///  · `state/nickname-pending.json` —— **待发布档**。工坊仓库只有 owner 可写、客户端里
+        ///    不许藏能写公共仓库的 token（作者 0.3.x 定死的纪律），所以「上服务器」走的还是那条
+        ///    作者搬运路：`scripts/ingest-draft.mjs` 投递草稿时顺带把它发布成
+        ///    `profiles/&lt;作者键&gt;.json`，别的客户端读得到（跨用户读：能）。
+        ///    个人页会把这个文件读回来，告诉玩家「工坊上的署名」是哪一个、和本机一致不一致。
+        /// </summary>
+        public static string SaveAuthorName(string raw)
+        {
+            string name = SanitizeNick(raw);
+            if (name.Length < 4 || name.Length > 48) return "len";
+            try
+            {
+                LocalLibrary.EnsureDirs();
+                string quoted = JsonQuote(name);
+                string file = Path.Combine(LocalLibrary.StateDir, "author.json");
+                LocalLibrary.WriteText(file, "{\"schemaVersion\":1,\"name\":" + quoted + "}\n");
+                string pend = Path.Combine(LocalLibrary.StateDir, "nickname-pending.json");
+                LocalLibrary.WriteText(pend,
+                    "{\"schemaVersion\":1,\"name\":" + quoted +
+                    ",\"authorKey\":\"" + (IdentityKit.PlayerKey() ?? string.Empty) + "\"" +
+                    ",\"savedAt\":\"" + DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture) + "\"}\n");
+                s_AuthorName = name;
+                s_NickPending = 1;      // 刚写完待发布档：不等后台扫描，界面那行立刻改口
+                return string.Empty;
+            }
+            catch (Exception ex)
+            {
+                BlueprintHubMod.log.Warn("save nickname: " + ex.GetType().Name);
+                return "io";
+            }
+        }
+
+        /// <summary>
+        /// 昵称清洗：去控制字符与换行（要进 JSON 与 meta.json），去掉 '|'（桥层命令的分隔符），
+        /// 去掉引号与反斜杠（少一层转义就少一处脏数据），首尾空白不算长度。
+        /// </summary>
+        public static string SanitizeNick(string raw)
+        {
+            if (string.IsNullOrEmpty(raw)) return string.Empty;
+            System.Text.StringBuilder sb = new System.Text.StringBuilder(raw.Length);
+            foreach (char ch in raw)
+            {
+                if (ch < ' ') continue;
+                if (ch == '|' || ch == '"' || ch == '\\') continue;
+                sb.Append(ch);
+            }
+            return sb.ToString().Trim();
+        }
+
+        /// <summary>最小 JSON 字符串转义：只可能出现 " 与 \ 与控制字符，前两者已在清洗里去掉。</summary>
+        private static string JsonQuote(string s)
+        {
+            System.Text.StringBuilder sb = new System.Text.StringBuilder(s.Length + 2);
+            sb.Append('"');
+            foreach (char ch in s)
+            {
+                if (ch == '"') sb.Append("\\\"");
+                else if (ch == '\\') sb.Append("\\\\");
+                else sb.Append(ch);
+            }
+            sb.Append('"');
+            return sb.ToString();
+        }
+
+        /// <summary>
+        /// 待发布档还在不在（= 本机署名与工坊上那份还可能不一致）。
+        ///
+        /// 需求 8：这条**不查盘**，只读缓存。写它的人有三个 —— <see cref="SaveAuthorName"/> 写完直接置 1、
+        /// <see cref="RefreshNicknamePending"/>（后台扫盘时调）置实际结果、工坊侧 ingest 消费掉文件后
+        /// 由下一次后台扫描带回 0。 getter 是每次状态刷新都跑的，主线程 File.Exists 就是红线。
+        /// </summary>
+        public static bool NicknamePending() { return s_NickPending == 1; }
+        private static int s_NickPending = -1;      // -1 = 还没查过（第一次进个人页之前）
+
+        /// <summary>后台扫一次盘刷新待发布标记（ProfileService.Scan 里调，不在主线程）。</summary>
+        public static void RefreshNicknamePending()
+        {
+            try { s_NickPending = File.Exists(Path.Combine(LocalLibrary.StateDir, "nickname-pending.json")) ? 1 : 0; }
+            catch (Exception) { }   // 查不动就把上一次的结果留着，别把未知当没有
+        }
+
         private static void Bump()
         {
             BlueprintHubUISystem.BumpIfAny();

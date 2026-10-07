@@ -98,11 +98,12 @@ if (PROFILE_ONLY) {
   if (r === "absent") { console.log("· 没有待发布的署名档（" + PEND_FILE + " 不存在）—— 什么都没做"); process.exit(0); }
   if (r !== "written") fail("待发布档不合格：没发布、也没消费掉（" + PEND_FILE + "）");
   if (DRY) { console.log("\n（--dry-run：什么都没写）"); process.exit(0); }
-  // profiles/ 不进 catalog，但判据要过同一道 CI 门禁 —— 用 --check（只判不写，不动索引的时间戳）
-  const chk = spawnSync(process.execPath, ["tools/build-catalog.mjs", "--check"], { cwd: WS, encoding: "utf8" });
-  console.log(((chk.stdout || "") + (chk.stderr || "")).trim());
-  if (chk.status !== 0) fail("署名档没通过工坊校验：文件已写进仓库，先修数据再提交");
-  gitHint("profiles", "nickname: 更新署名档");
+  // 署名是**身份层**：catalog 每张卡片的 authorName 与 search.json 都从它解析，所以改完名必须重建索引，
+  // 否则旧蓝图还顶着旧名字（工坊的 --check 会因为 index.authors 对不上而红，这里是把那条路走通）
+  const run = spawnSync(process.execPath, ["tools/build-catalog.mjs"], { cwd: WS, encoding: "utf8" });
+  console.log(((run.stdout || "") + (run.stderr || "")).trim());
+  if (run.status !== 0) fail("署名档没通过工坊校验或索引没重建成功：文件已写进仓库，先修数据再提交");
+  gitHint("profiles catalog", "nickname: 更新署名档（全部蓝图的显示名一起改）");
   console.log("玩家那边：面板下次打开个人页就会重读（本地 5 分钟限流 + CDN 缓存，实际几分钟到十几分钟）。");
   process.exit(0);
 }

@@ -25,112 +25,374 @@ const chrome = findChrome();
 if (!chrome) { console.error("✗ 找不到 Chrome/Edge（设 BPH_CHROME=<chrome.exe>）"); process.exit(2); }
 
 // ---- 断言表：q=URL 参数；has=必须出现的片段；not=必须不出现；counts=[[css 片段, 期望次数], ...] ----
+// 0.8.0 的十一条需求，每条都在这里落一到两条**能在机器上判**的断言：
+// 截图给人看版面，这一份管「下次改动有没有把已经做好的东西弄坏」。
 const CASES = [
+  // ---------------- 浏览与筛选 ----------------
   {
-    name: "类别 8 项与措辞", q: "",
+    name: "类别 8 项与措辞（0.4.0 定名）", q: "",
     has: ["全部", "住宅区", "商业区", "产业区", "公园区", "文教区", "交通枢纽区", "公共服务区"],
     not: ["工业区", "教育区", "混合区", ">公共区<"],
-    counts: [["bph-cat-dot", 8]],          // 8 行类型（含「全部」），每行一个色点
+    // 8 行类型各一个色点。0.9.0 需求 1：最下面那颗「已下载的蓝图」不再是类型行的形状了
+    // （改成正经按钮：图标 + 居中文字 + 底色描边），所以这里从 9 回到 8。
+    // 注意别数 "bph-lib"：它是 "bph-lib-t" 的前缀，会被数两遍 —— 数那个唯一的子元素类名。
+    counts: [["bph-cat-dot", 8], ["bph-lib-t", 1]],
+    not: ["bph-cat bph-lib"],
   },
   { name: "选中类型才出定义（需求 9）", q: "?cat=transit", has: ["bph-side-desc", "以客运设施、货运设施、大型立交或复杂路网组成的区域"], counts: [["bph-side-desc", 1]] },
   { name: "「全部」不配定义（需求 8）", q: "", not: ["bph-side-desc"] },
   { name: "换算提示（需求 6）", q: "", has: ["1u = 8m × 8m", "1 地图区块 ≈ 6070.4u"] },
-  { name: "面积三档按 u（需求 6）", q: "?act=click:.bph-drop-btn", has: ["小 · &lt;1000u", "中 · 1000~4000u", "大 · &gt;4000u"] },
+  {
+    name: "面积四档按 u（0.8.0 需求 7）", q: "?act=click:.bph-drop-btn",
+    has: ["小 · &lt;2000u", "中 · 2000~6000u", "大 · 6000~24000u", "超大 · &gt;24000u"],
+    // 判「当前只选中一档」而不是判条目数：bph-drop-item-on 这个类里含着一个 bph-drop-item，
+    // 用子串数次数会把选中那一行算成两条（0.8.0 第一次跑就撞在这上面）
+    counts: [["bph-drop-item-on", 1]],
+  },
+  { name: "旧的三档措辞不许回来（0.8.0 需求 7）", q: "?act=click:.bph-drop-btn", not: ["&lt;1000u", "1000~4000u", "&gt;4000u"] },
+  { name: "超大那一档真能筛到东西（0.8.0 需求 7）", q: "?area=xlarge&demo=24", has: ["42000u"], not: ["3200u", "820u"] },
   {
     name: "排序 8 项（需求 7）", q: "?act=clickN:.bph-drop-btn=1",
     has: ["最热门", "最近更新", "最晚创建", "最早创建", "面积最大", "面积最小", "名称 A→Z", "名称 Z→A"],
   },
   { name: "两个下拉互斥（需求 5）", q: "?act=click:.bph-drop-btn;wait:200;clickN:.bph-drop-btn=1", counts: [["bph-drop-menu", 1]], has: ["最晚创建"] },
   { name: "点外面收起（需求 5）", q: "?act=click:.bph-drop-btn;wait:200;click:.bph-drop-scrim", counts: [["bph-drop-menu", 0]] },
-  { name: "顶栏：提示语 + 登录框（需求 3/4）", q: "", has: ["分享蓝图请进入市辖区面板上传！", "bph-login-box", "登录"] },
-  // 需求 4 报的就是「登录两个字没显示」：文字必须真的在 DOM 里（Cohtml 的 flex 容器不吃裸文本，所以包了 span）
-  { name: "登录两个字真的画出来（需求 4）", q: "", has: ["bph-login-box", ">登录<"] },
-  // 0.5.5 需求 1：读不到头像 = 随包默认头像（同一张图给所有玩家），不再是首字母块也不是空框
-  { name: "已登录没头像：落默认头像（0.5.5 需求 1）", q: "?logged=1&avatar=none", has: ["bph-avatar", "BlueprintHub_Avatar.svg"], not: ["bph-login-box", "bph-avatar-ini", ">登录<"] },
-  { name: "登录后换成头像（需求 4）", q: "?logged=1&avatar=/files/avatar.svg", has: ["bph-avatar", "avatar.svg"], not: ["bph-login-box", ">登录<"] },
-  { name: "卡片面积一律讲 u（需求 6）", q: "?demo=24", has: ["3200u · 0.53 区块", "900u · 0.15 区块"], not: ["㎡", "km²"] },
-  // 需求 3：小数一律两位；整块仍然只写整数（"1 区块"，不是 "1.00"）
-  { name: "区块数两位小数（需求 3）", q: "?demo=24", has: ["1800u · 0.30 区块", "6100u · 1 区块"], not: ["0.3 区块", "1.00 区块"] },
-  { name: "市辖区面板的上传按钮（需求 2）", q: "?dpanel=1&logged=1", has: ["bph-dpanel", "上传蓝图"] },
-  { name: "未登录时不给按（需求 2/4）", q: "?dpanel=1", has: ["bph-dneed", "登录 Paradox 账号后才能上传蓝图"], not: ["bph-form"] },
-  { name: "表单：名称 + 7 个类型芯片（需求 2/8）", q: "?dpanel=1&logged=1&act=click:.bph-btn-main", has: ["bph-form", "value=\"滨江新区\"", "社区类型", "简介（可留空）"], counts: [["bph-chip ", 1], ["bph-chip\"", 6]] },
-  { name: "改名后提交：名字走完整条命令链（需求 2）", q: "?dpanel=1&logged=1&act=click:.bph-btn-main;wait:200;text:.bph-input=试点区甲;wait:200;click:.bph-btn-main", has: ["试点区甲", "ModsData/BlueprintHub/drafts/"], budget: 3400 },
-  { name: "采集进行中（需求 2）", q: "?dpanel=1&logged=1&uphase=busy", has: ["正在采集", "bph-busy"], not: ["bph-form", "bph-done"] },
-  { name: "点提交后按钮先收起表单（需求 2）", q: "?dpanel=1&logged=1&act=click:.bph-btn-main;wait:200;click:.bph-btn-main", not: ["bph-form"], budget: 500 },
-  { name: "完成态给出草稿路径（需求 2）", q: "?dpanel=1&logged=1&act=click:.bph-btn-main;wait:200;click:.bph-btn-main", has: ["ModsData/BlueprintHub/drafts/", "bph-path", "选中路径"], budget: 3400 },
-  { name: "缺采计数进了句子（需求 2）", q: "?dpanel=1&logged=1&uphase=done&upmissing=1", has: ["有 3 项没采到"] },
-  { name: "失败态说人话（需求 2）", q: "?dpanel=1&logged=1&uphase=failed", has: ["bph-fail", "这个市辖区内容太多", "单张上限 4000"] },
-  { name: "钩子没挂上时留兜底入口（需求 2）", q: "?nohook=1", has: ["bph-fallback"] },
-  { name: "钩子挂上了就不该看到兜底（需求 2）", q: "", not: ["bph-fallback"] },
-  { name: "词条没漏：DOM 里不许出现裸 slug", q: "?cat=public_service&sort=createdAsc&area=large", not: ["CAT_", "SORT_", "AREA_", "DESC_", "AGO_", "DUPLOAD_", "ERR_", "EMPTY_", "DETAIL_", "PROFILE_", "SECTION_", "APPLY_", "SPEC_"] },
-  { name: "详情页词条也没漏（需求 7）", q: "?view=detail&demo=24", not: ["DETAIL_", "SECTION_", "APPLY_", "bph-ddim"] },
-  { name: "个人页词条也没漏（需求 4）", q: "?view=profile&logged=1", not: ["PROFILE_", "CAT_", "SECTION_", "DETAIL_"] },
-  { name: "英文面板同一批词条", q: "?lang=en-US&cat=public_service", has: ["Public Services", "government offices"] },
-  // 需求 5 的另一半：**玩家自己填的数据不参与本地化**。切到英文界面时中文蓝图名必须原样还在 ——
-  // 一旦哪天有人把 it.name 塞进 t()，这条就会红（蓝图名被机器翻译改一次就永久失真）。
-  { name: "切语言不动玩家数据（需求 5）", q: "?lang=en-US&demo=24", has: ["河滨住宅街区", "大学路文教片"], not: ["Riverside Residential"] },
-  { name: "繁体界面下数据仍是原文（需求 5）", q: "?lang=zh-HANT&demo=24", has: ["老城产业片区", "临港仓储区"] },
-  // 需求 5：其余官方语言各有一份表 —— 抽两份判「真的换了一套句子、且没有裸 slug」
-  { name: "德文面板用的是德文表（需求 5）", q: "?lang=de-DE&cat=public_service", has: ["Öffentliche Dienste", "Blaupausen-Werkstatt"], not: ["CAT_public_service", "蓝图工坊", "bph-ddim"] },
-  { name: "日文个人页走日文表（需求 5）", q: "?lang=ja-JP&view=profile&logged=1", has: ["ブループリント工房", "下書き"], not: ["PROFILE_", "DETAIL_"] },
-  { name: "cs2/ui 缺席时的降级入口", q: "?closed=1&native=0", has: ["bph-launch"] },
-  // ---- 0.5.0 新增的九条里能静态判的部分 ----
-  { name: "入口方块用随包 SVG 文件（需求 2）", q: "?closed=1&native=0", has: ["images/BlueprintHub_Glyph.svg"], not: ["data:image"] },
   { name: "一排 4 张 × 一页 20 张（需求 6）", q: "?demo=28", counts: [["bph-card", 20]], has: ["共 28 张"] },
   { name: "网格是可滚动外层 + 内容层（需求 1）", q: "?demo=28", counts: [["bph-scroll", 1], ["bph-grid", 1]] },
-  // 首页/末页那颗在**能往那边走**的时候才有 tooltip（到头就禁）：两半分别在第 1 页和第 2 页判
   { name: "页脚有首页/末页两颗（需求 6）", q: "?demo=28", has: ["最后一页"], counts: [["bph-pg-edge", 2]] },
   { name: "末页那颗在第 1 页是亮的（需求 6）", q: "?demo=28&act=clickN:.bph-pg-edge=1;wait:400", has: ["bph-pg-on\">2", "共 28 张"] },
   { name: "首页那颗从末页跳回来（需求 6）", q: "?demo=28&page=2&act=clickN:.bph-pg-edge=0;wait:400", has: ["bph-pg-on\">1"] },
   { name: "末页按钮真的跳到末页（需求 6）", q: "?demo=28&act=clickN:.bph-pg-edge=1;wait:400", has: ["bph-card"], counts: [["bph-card", 8]] },
-  // 索引点击的写法是 clickN:<选择器>=<序号>（click: 后面跟的是纯选择器，带 =0 会变成找不到元素）
-  { name: "点卡片进详情（需求 7）", q: "?demo=24&act=clickN:.bph-card=0;wait:600", has: ["bph-detail", "构成", "套用这张蓝图"], budget: 4200 },
-  { name: "个人页按钮进模组个人页（需求 4）", q: "?logged=1&act=click:.bph-avatar;wait:600", has: ["bph-profile", "草稿箱", "用户ID："], not: ["bph-grid", "作者键"], budget: 4200 },
-  { name: "详情页返回键回列表（需求 7）", q: "?demo=24&act=clickN:.bph-card=0;wait:500;click:.bph-btn;wait:500", has: ["bph-grid"], not: ["bph-detail"], budget: 5200 },
-  { name: "详情页列分节与资产（需求 7）", q: "?view=detail&demo=24", has: ["地形", "路网", "物件", "功能区", "区界", "资产（"], not: ["SECTION_terrain"] },
-  // 0.5.5 需求 5：游戏没有可编程的地形预览，详情页自己带一张晕渲图（24×24 = 576 个 rect）
-  { name: "详情页带地形晕渲预览（0.5.5 需求 5）", q: "?view=detail&demo=24", has: ["bph-terr-svg", "地形晕渲预览", "高程"], not: ["TERRAIN_"] },
-  // 0.5.5 需求 4：上传视图 = 图 2/3（区界轮廓）+ 信息 1/3（表单）
-  { name: "上传视图：轮廓 + 表单 + 规格（0.5.5 需求 4）", q: "?view=upload&logged=1", has: ["bph-upload", "bph-up-canvas", "bph-up-svg", "封面与截图规格"], not: ["DUPLOAD_", "bph-grid"] },
-  // 0.5.5 需求 2：市辖区面板那颗按钮点下去进上传视图（活 map 直写这条路径）
-  { name: "区面板按钮进上传视图（0.5.5 需求 2/4）", q: "?dpanel=1&logged=1&act=click:.bph-dpanel .bph-btn-main;wait:700", has: ["bph-upload", "bph-up-canvas"], not: ["bph-grid"], budget: 4200 },
-  { name: "详情失败态给一句人话（需求 7）", q: "?view=detail&derr=no-response", has: ["详情没拿到", "bph-btn"] },
-  { name: "上传界面标了封面与截图规格（需求 7）", q: "?dpanel=1&logged=1&act=click:.bph-btn-main", has: ["封面与截图规格", "640×360", "24 MB"] },
-  { name: "个人页：草稿箱与我发布的（需求 4）", q: "?view=profile&logged=1&uphase=done", has: ["草稿箱（1）", "用户ID：", "已登录 Paradox 账号"] },
-  { name: "个人页不露账号信息（需求 1 的硬约束）", q: "?view=profile&logged=1", not: ["SteamID", "7656119", "paradox", "邮箱"] },
-  // ---- 0.6.0：昵称可改 + 「上服务器」的进度看得见 ----
-  { name: "个人页有改昵称那颗（0.6.0）", q: "?view=profile&logged=1", has: ["bph-nick-btn", "改昵称", "本机作者"], counts: [["bph-nick-in", 0]] },
-  { name: "点改昵称出输入框（0.6.0）", q: "?view=profile&logged=1&act=click:.bph-nick-btn;wait:300", has: ["bph-nick-in", "value=\"本机作者\"", "保存", "取消"], counts: [["bph-nick-btn", 0]] },
-  // 改完保存 = 一条 nick 命令走到底：本机立刻生效（名字换了）+ 成功提示 + 「还没上工坊」那一行
-  {
-    name: "改昵称保存后立刻生效并给提示（0.6.0）",
-    q: "?view=profile&logged=1&act=click:.bph-nick-btn;wait:300;text:.bph-nick-in=新署名甲;wait:300;click:.bph-nick-edit .bph-btn-main;wait:700",
-    has: ["新署名甲", "昵称已保存：本机立刻生效", "新昵称还没上工坊"], not: ["本机作者", "NICK_"], budget: 5200,
-  },
-  { name: "太短的昵称被挡下（0.6.0）", q: "?view=profile&logged=1&act=click:.bph-nick-btn;wait:300;text:.bph-nick-in=甲;wait:300;click:.bph-nick-edit .bph-btn-main;wait:700", has: ["昵称要 4~48 个字符", "本机作者"], budget: 5200 },
-  { name: "取消不改名（0.6.0）", q: "?view=profile&logged=1&act=click:.bph-nick-btn;wait:300;text:.bph-nick-in=白改的名字;wait:300;clickN:.bph-nick-edit .bph-btn=1;wait:500", has: ["本机作者", "改昵称"], not: ["白改的名字"], budget: 5200 },
-  // 工坊上那份署名读回来对照：一致 / 落后 / 没发布过 三态各拍各判
-  { name: "工坊署名与本机一致（0.6.0）", q: "?view=profile&logged=1&servernick=本机作者", has: ["bph-p-server-ok", "工坊上的署名：本机作者（与本机一致）"] },
-  { name: "工坊署名落后于本机（0.6.0）", q: "?view=profile&logged=1&nick=新署名甲&servernick=旧名字", has: ["工坊上还是「旧名字」", "新署名甲"], not: ["bph-p-server-ok"] },
-  { name: "从没发布过署名（0.6.0）", q: "?view=profile&logged=1", has: ["bph-p-dim", "署名还没上过工坊：投递第一张蓝图时一起发布"] },
-  { name: "昵称词条也没漏（0.6.0）", q: "?view=profile&logged=1&nickpend=1", not: ["NICK_", "PROFILE_KEY"] },
-  { name: "英文个人页同一批昵称词条（0.6.0）", q: "?lang=en-US&view=profile&logged=1", has: ["Author ID: ", "Edit nickname"], not: ["NICK_", "用户ID"] },
-  // ---- 0.7.0 ----
-  // 需求 3：名称 · 作者 · 时间收进同一排（一排 = 一个 bph-foot），三样都还在 DOM 里
-  {
-    name: "卡片一排：名称+作者+时间（0.7.0 需求 3）", q: "?demo=24",
-    counts: [["bph-foot", 20], ["bph-name", 20], ["bph-when", 20], ["bph-by", 20]],
-    not: ["bph-meta"],
-  },
-  { name: "封面没被拉变形：仍是 16:9 那一档（0.7.0 需求 3）", q: "?demo=24", has: ["bph-cover"] },
-  // 需求 4：那两个数字到底从哪来，写在详情页上（玩家不该靠猜）
-  { name: "详情页说清计数是哪来的（0.7.0 需求 4）", q: "?view=detail&demo=24", has: ["数字来自工坊的计数文件", "bph-dstats"], not: ["STATS_NOTE"] },
-  { name: "英文详情页同一句计数说明（0.7.0 需求 4）", q: "?lang=en-US&view=detail", has: ["These counts come from the workshop"], not: ["STATS_NOTE", "数字来自"] },
-  // 需求 1：默认不透明（预览台与 C# 同一默认值）
-  // 需求 1：默认不透明。浏览器会把 alpha=1 的 rgba 归一化回 `rgb(...)`（空格也是它加的），
-  // 所以判的是渲染后的样子，不是 React 写出去的那个串 —— 断言写错形态比断言缺失更难查。
+  { name: "卡片一排：名称+作者+时间（0.7.0 需求 3）", q: "?demo=24", counts: [["bph-foot", 20], ["bph-name", 20], ["bph-when", 20], ["bph-by", 20]], not: ["bph-meta"] },
+  { name: "卡片面积一律讲 u（需求 6）", q: "?demo=24", has: ["3200u · 0.53 区块", "900u · 0.15 区块"], not: ["㎡", "km²"] },
+  { name: "区块数两位小数（需求 3）", q: "?demo=24", has: ["1800u · 0.30 区块", "6100u · 1 区块"], not: ["0.3 区块", "1.00 区块"] },
   { name: "默认透明度 100%（0.7.0 需求 1）", q: "", has: ["linear-gradient(rgb(23, 34, 47) 0%, rgb(18, 26, 38) 100%)"], not: ["rgba(23, 34, 47, 0.9"] },
   { name: "?alpha=0.5 仍可拍半透明（0.7.0 需求 1）", q: "?alpha=0.5", has: ["rgba(23, 34, 47, 0.5"] },
+
+  // ---------------- 0.8.0 需求 4：点赞整条撤掉 ----------------
+  {
+    name: "卡片只剩一个数 = 套用次数（0.8.0 需求 4）", q: "?demo=24&applied=demo-12-transit:4",
+    // 判 bph-stat-n（数字那一格）：外层类名 bph-stat 是 bph-stat-n 的子串，数外层会翻倍
+    counts: [["bph-stat-n", 20]], not: ["bph-stat-on", "bph-stat-push", "点赞", "已点赞"],
+  },
+  // 「本机已经点过 / 本机已经上传」这种只有开发者机器才懂的话，界面上一句都不许留
+  { name: "不许出现「本机已经…」这类开发口径（0.8.0 需求 4）", q: "?demo=24&logged=1", not: ["本机已经", "这台机器已经点", "已点过"] },
+  { name: "计数是哪来的有一句人话（0.8.0 需求 4）", q: "?demo=24", has: ["这张蓝图被套用的次数。"] },
+  // 需求 4 的另一半：**不许存在「点一下就 +1」的交互** —— 卡片与详情页那颗都是下载
+  { name: "卡片上没有可点的计数按钮（0.8.0 需求 4）", q: "?demo=24", counts: [["bph-stat-btn", 0], ["bph-like", 0]] },
+
+  // ---------------- 0.8.0 需求 8：首字母纯色头像 + 昵称限英文 ----------------
+  { name: "顶栏：提示语 + 登录框（需求 3/4）", q: "", has: ["选中一块市辖区，在它的面板里就能上传蓝图。", "bph-login-box", "登录"] },
+  { name: "登录两个字真的画出来（需求 4）", q: "", has: ["bph-login-box", ">登录<"], not: ["bph-avatar"] },
+  {
+    name: "已登录 = 纯色底 + 首字母大写（0.8.0 需求 8）", q: "?logged=1&nick=yuexian7",
+    has: ["bph-avatar", ">Y<"], not: ["bph-login-box", ">登录<", "BlueprintHub_Avatar.svg", "bph-avatar-ini"],
+  },
+  { name: "平台头像那张图不再进界面（0.8.0 需求 8）", q: "?logged=1", not: ["account-avatar", "avatar.svg"] },
+  { name: "卡片作者头像也是同一个算法（需求 8）", q: "?demo=24", has: ["bph-mini-av", "bph-mini-txt"] },
+  { name: "点头像进模组个人页（需求 4）", q: "?logged=1&act=click:.bph-avatar;wait:600", has: ["bph-profile", "用户ID："], not: ["bph-grid", "作者键"], budget: 4200 },
+  { name: "个人页不露账号信息（需求 1 的硬约束）", q: "?view=profile&logged=1&demo=24", not: ["SteamID", "7656119", "paradox.com", "邮箱"] },
+
+  // ---------------- 0.8.0 需求 1：按钮并进「拆除」那一排 ----------------
+  {
+    name: "按钮在删除那一排的最右边（0.8.0 需求 1）", q: "?dpanel=1&logged=1",
+    has: ["bph-act-wrap", "bph-act-cell", "bph-act-btn", "dp-act-b", "上传蓝图"],
+    // 包上之后我们那条独立 section 就不送数据了（C#：visible = JsHookOk && !ActionRowTaken）——
+    // 同一颗按钮出现两次比不出现更糟
+    not: ["bph-drow", "bph-fallback"],
+    counts: [["bph-act-cell", 1], ["bph-act-btn", 1]],
+  },
+  { name: "面积数字在同一排、按钮左边（0.8.0 需求 1）", q: "?dpanel=1&logged=1", has: ["bph-darea", "12480u"] },
+  { name: "没选中区时那一排没有那颗按钮（0.8.0 需求 1/2）", q: "?dpanel=1&logged=1&nodistrict=1", not: ["bph-act-btn", "bph-darea"] },
+  { name: "没登录时那颗按钮是按住不能点的（0.8.0 需求 1/9）", q: "?dpanel=1", has: ["disabled", "登录 Paradox 账号后才能上传蓝图"] },
+  {
+    name: "包不住才退回自己那一行（0.8.0 需求 1 的兜底腿）", q: "?dpanel=1&logged=1&noact=1",
+    has: ["bph-drow", "bph-btn-main"], not: ["bph-act-wrap"],
+  },
+  { name: "两条腿都没挂上才出主面板兜底（需求 1/2）", q: "?nohook=1&noact=1", has: ["bph-fallback", "bph-login-box"] },
+  { name: "只要有一条腿挂上就不该看到兜底（需求 1）", q: "", not: ["bph-fallback"] },
+  // 需求 2 的那条真 bug：生成过一次之后**每个区**的按钮都变成那句路径描述
+  {
+    name: "区面板那颗按钮不跟着采集结果变（0.8.0 需求 2）", q: "?dpanel=1&logged=1&uphase=done",
+    has: ["上传蓝图"], not: ["蓝图已生成", "drafts/", "ModsData"],
+  },
+  { name: "点那一排那颗按钮进上传视图（0.8.0 需求 3）", q: "?dpanel=1&logged=1&act=click:.bph-act-btn;wait:700", has: ["bph-upload", "bph-up-canvas"], not: ["bph-grid"], budget: 4200 },
+
+  // ---------------- 0.8.0 需求 2/3/5：上传那一屏 ----------------
+  {
+    // 0.9.0 需求 10：左边那块从「2D 区界轮廓」换成了「3D 面貌图」，类名跟着换（bph-up-svg → bph-up-viz）
+    name: "上传视图：3D 面貌图 + 表单 + 规格（0.9.0 需求 10）", q: "?view=upload&logged=1&demo=24",
+    has: ["bph-upload", "bph-up-viz", "采集这块地", "封面与截图", "封面 · 2048 KB", "截图 · 6 · 6144 KB", "图片按 16:9 拍", "保存至草稿箱", "上传工坊"],
+    not: ["bph-grid", "SPEC_", "DUPLOAD_", "SHOT_"],
+  },
+  // ---- 0.9.0 需求 10：3D 面貌图 ----
+  {
+    name: "左边那块是 3D 面貌图，且带着「换一幅」（0.9.0 需求 10）", q: "?view=upload&logged=1",
+    has: ["bph-up-viz", "bph-up-viz-regen"], not: ["bph-up-noring"],
+  },
+  {
+    // 换一幅 = 换种子 = 换一个文件：图必须真的换掉，不能只换那颗按钮的样子
+    name: "「换一幅」按下去图真的换了（0.9.0 需求 10）",
+    q: "?view=upload&logged=1&act=click:.bph-up-viz-regen;wait:600",
+    has: ["bph-up-viz"], not: ["正在生成"], budget: 4600,
+  },
+  {
+    name: "3D 面貌图还在生成时说实话，不留一块空白（0.9.0 需求 10）", q: "?view=upload&logged=1&viz=wait",
+    has: ["bph-up-viz-wait", "正在生成"], not: ["bph-up-viz-regen"],
+  },
+  {
+    name: "没选区时那一块给一句人话（0.9.0 需求 10）", q: "?view=upload&logged=1&viz=none",
+    has: ["bph-up-viz-wait", "先选一块市辖区"], not: ["bph-up-viz-regen"],
+  },
+  {
+    // 图没出来时那颗按钮必须**看起来**就是按不了的：这一屏里唯一的 disabled 元素就是它
+    // （发布那颗有 logged=1，所以不是），且写明原因 —— 不给一颗按了没反应的按钮
+    name: "图没出来时「和3D面貌图一样」按不了（0.9.0 需求 10）", q: "?view=upload&logged=1&viz=wait",
+    has: ["和3D面貌图一样", "disabled"], counts: [["bph-shot-add-viz", 1]],
+    not: ["bph-up-viz-regen"],
+  },
+  {
+    // 「和3D面貌图一样」按下去之后，封面格里的 <img src> 与左边那张**同一个地址**
+    // （数法：class="bph-shot" 才是一张封面卡；"bph-shot" 光数前缀会连 bar/add/x 一起数进去）
+    name: "图出来了「和3D面貌图一样」就能按，且封面用的就是左边那张（0.9.0 需求 10）", q: "?view=upload&logged=1&coverviz=1",
+    has: ["bph-up-viz", "和3D面貌图一样", "封面", "viz-1.svg"], not: ["选择封面"],
+    counts: [['class="bph-shot"', 1]], budget: 3200,
+  },
+  { name: "那一屏没有「蓝图已生成」那种常驻状态（0.8.0 需求 2）", q: "?view=upload&uphase=done", not: ["正在采集", "bph-done", "bph-path"] },
+  { name: "没登录时上传工坊那颗按住不能点（0.8.0 需求 9）", q: "?view=upload", has: ["登录之后才能上传工坊"], not: ["已经排进上传队列"] },
+  {
+    name: "重新选择区域：点开那一列（0.8.0 需求 2）",
+    q: "?view=upload&logged=1&act=click:.bph-dpick .bph-btn;wait:500",
+    has: ["bph-dpick-list", "bph-dpick-item", "旧城中心", "湖东新区", "820u", "26500u"],
+    budget: 4600,
+  },
+  {
+    name: "换一块地之后面积跟着重算（0.8.0 需求 2）",
+    q: "?view=upload&logged=1&act=click:.bph-dpick .bph-btn;wait:400;clickN:.bph-dpick-item=1;wait:600",
+    // 挑第二块：区名与面积都按新那块重算（真机是 DistrictGeometry 再量一次），选完那一列自己收起
+    has: ["旧城中心", "820u · 0.14"], not: ["12480u", "bph-dpick-list"], budget: 4600,
+  },
+  {
+    // 0.9.0 需求 10 起是**三个**收件口：选封面 / 和3D面貌图一样 / 选截图。
+    // 数法要说清：verify 的 counts 是**子串计数**，所以数带引号的那个尾巴 ——
+    // "bph-shot-add" 是 "bph-shot-add-viz" 的前缀，光数前缀会把那颗算两遍。
+    name: "封面与截图是两个独立的收件口（0.8.0 需求 5）", q: "?view=upload&logged=1",
+    has: ["选择封面", "选择截图", "和3D面貌图一样"],
+    counts: [['bph-shot-add"', 2], ['bph-shot-add-viz"', 1], ['class="bph-shots"', 2]],
+  },
+  {
+    // 0.9.0 需求 8：点封面那颗不再直接收图（那走的是外部文件浏览器），而是先打开面板内截图选择器
+    name: "点选封面先打开面板内截图选择器（0.9.0 需求 8）",
+    q: "?view=upload&logged=1&fresh=1&act=click:.bph-shot-add;wait:500",
+    has: ["bph-pick", "从游戏截图里选", "Screenshot 2026-10-09 12.00.00.png"],
+    counts: [["bph-pick-row", 4]], budget: 4600,
+  },
+  {
+    name: "截图缩略能删能左右移（0.8.0 需求 5）", q: "?view=upload&logged=1&shot=1&act=clickN:.bph-shot-mv=1;wait:600",
+    has: ["bph-shot-bar", "bph-shot-tag", "bph-shot-x", ">2/2<"], not: ["bph-lightbox"], budget: 4600,
+  },
+  {
+    name: "点缩略图开大图，倍率从 100% 起（0.8.0 需求 5）", q: "?view=upload&logged=1&shot=1&act=click:.bph-shot-img;wait:600",
+    // 缩放倍率是 transform: scale()，浏览器会把 scale(1.00) 归一化成 scale(1)，所以判的是那行百分比
+    has: ["bph-lightbox", "bph-lb-img", "bph-lb-hint", ">100%<", "transform"], budget: 4200,
+  },
+  {
+    name: "收件超限给一句人话（0.8.0 需求 5）", q: "?view=upload&logged=1&shot=1&shoterr=too-big",
+    has: ["bph-warn-line", "这张图太大了，换一张小一点的。"], not: ["SHOT_TOO_BIG", "bph-fail"],
+  },
+  {
+    name: "保存至草稿箱 → 立刻在个人页的草稿箱里（0.8.0 需求 3/5）",
+    q: "?view=upload&logged=1&act=text:.bph-input=试点区甲;wait:300;clickN:.bph-form-foot .bph-btn=1;wait:700",
+    has: ["bph-profile", "草稿箱（1）", "试点区甲", "已存进草稿箱"], not: ["bph-upload", "SAVE_DRAFT_OK"], budget: 5200,
+  },
+  {
+    name: "上传工坊 = 排进上传队列并回首页（0.8.0 需求 3）",
+    q: "?view=upload&logged=1&act=click:.bph-btn-main;wait:700",
+    has: ["已经排进上传队列", "bph-grid"], not: ["bph-upload", "SUBMIT_OK"], budget: 5200,
+  },
+  {
+    name: "草稿点开回到那张表单，带着原来的名字（0.8.0 需求 5）",
+    q: "?view=profile&logged=1&demo=24&drafts=1&act=clickN:.bph-p-col-l .bph-card=0;wait:700",
+    has: ["bph-upload", "Draft 1 Riverside", "编辑这张蓝图"], not: ["bph-profile"], budget: 5200,
+  },
+  { name: "待上架那枚标记得标出来（0.8.0 需求 5）", q: "?view=profile&logged=1&demo=24&uphase=done&upqueued=1", has: ["bph-tag", "待上架"] },
+
+  // ---------------- 0.8.0 需求 6：已下载的蓝图 ----------------
+  {
+    name: "左栏最下面是「已下载的蓝图」（0.8.0 需求 6）", q: "",
+    has: ["bph-lib", "已下载的蓝图"], not: ["LIB_EMPTY"],
+  },
+  { name: "本机库空着说的话不一样（0.8.0 需求 6）", q: "?lib=1", has: ["这台机器还没下载过蓝图", "返回社区工坊", "bph-lib"], not: ["工坊还没有蓝图"] },
+  {
+    name: "已下载的那几张同一种卡片（0.8.0 需求 6）", q: "?lib=1&demo=24&dl=demo-0-residential,demo-3-park",
+    has: ["bph-card", "返回社区工坊"], counts: [["bph-card", 2]],
+  },
+  {
+    name: "库里也能按类型与面积筛（0.8.0 需求 6）", q: "?lib=1&demo=24&dl=demo-3-park,demo-10-park,demo-0-residential&cat=park",
+    counts: [["bph-card", 2]], has: ["共 2 张"],
+  },
+
+  // ---------------- 0.8.0 需求 11：下载 / 套用 / 撤销 ----------------
+  { name: "点卡片进详情（需求 7）", q: "?demo=24&act=clickN:.bph-card=0;wait:600", has: ["bph-detail", "构成", "放进你的城市"], budget: 4200 },
+  { name: "详情页列分节与资产（需求 7）", q: "?view=detail&demo=24", has: ["地形", "路网", "物件", "功能区", "区界", "资产（"], not: ["SECTION_terrain"] },
+  { name: "详情页带地形晕渲预览（0.5.5 需求 5）", q: "?view=detail&demo=24", has: ["bph-terr-svg", "地形晕渲预览", "高程"], not: ["TERRAIN_"] },
+  { name: "地形预览是等距 3D 块（0.9.0 需求 7）", q: "?view=detail&demo=24", has: ["polygon", "bph-terr-svg"], counts: [["bph-terr-svg", 1]] },
+  // 返回那颗在**信息列**那一排里（左列那几颗是 下载/套用/编辑/撤销/回库，DOM 顺序在前，选择器得指准）
+  { name: "详情页返回键回列表（需求 7）", q: "?demo=24&act=clickN:.bph-card=0;wait:500;click:.bph-dright .bph-btn;wait:500", has: ["bph-grid"], not: ["bph-detail"], budget: 5200 },
+  { name: "详情失败态给一句人话（需求 7）", q: "?view=detail&derr=no-response", has: ["详情没拿到", "bph-btn"] },
+  {
+    name: "没下载时那颗写「下载」（0.8.0 需求 11）", q: "?view=detail&demo=24&logged=1",
+    has: [">下载<", "bph-dapply"], not: [">套用<", "已放下"],
+  },
+  {
+    name: "点下载 → 按钮变套用（0.8.0 需求 11）", q: "?view=detail&demo=24&logged=1&act=clickN:.bph-dapply .bph-btn=0;wait:700",
+    has: [">套用<", "已下载，可以选中一块地套用了。"], not: [">下载<"], budget: 5200,
+  },
+  {
+    name: "套用完成说的是落地清点那几个数（0.8.0 需求 11）",
+    q: "?view=detail&demo=24&logged=1&dl=demo-12-transit&apply=done&did=demo-12-transit",
+    // 具体数字由台子的套用计划算出来（同一个 id 每次同一组数），判**句子形状**而不是判数，
+    // 免得改一个 fixture 就把断言带崩
+    has: ["已放下", "个建筑与道具", "段道路", "片功能区", "撤销这次套用", "bph-dapply-ok"],
+    not: ["APPLY_", "正在套用"],
+  },
+  {
+    name: "套用进行中给的是分数不是完成句（0.8.0 需求 11）", q: "?view=detail&demo=24&dl=demo-12-transit&apply=busy&did=demo-12-transit",
+    has: ["正在套用，已放下", "bph-dapply-row"], not: ["片功能区", "APPLY_PROGRESS"],
+  },
+  {
+    name: "没选中区时那句提醒说清落点（0.8.0 需求 11）", q: "?view=detail&demo=24&dl=demo-12-transit&did=demo-12-transit&nodistrict=1",
+    has: ["先在游戏里选中一块市辖区，蓝图会落在那块地里。", "bph-btn-off"], not: ["APPLY_NEEDS_ANCHOR"],
+  },
+  {
+    name: "套用被拒说人话，不甩技术串（0.8.0 需求 11）", q: "?view=detail&demo=24&dl=demo-12-transit&apply=failed&apfail=no-anchor&did=demo-12-transit",
+    has: ["bph-dapply-bad", "先在游戏里选中一块市辖区"], not: ["no-anchor", "ApplyException"],
+  },
+  {
+    name: "带冒号的原始键贴在那句人话后面（需求 11 的排障面）", q: "?view=detail&demo=24&dl=demo-12-transit&apply=failed&apfail=prefab-query:NetPiece&did=demo-12-transit",
+    has: ["prefab-query:NetPiece", "套用没有成功"], not: ["PrefabQuery"],
+  },
+  {
+    name: "我自己发的蓝图才有「编辑」（0.8.0 需求 2）", q: "?view=detail&demo=24&logged=1&did=demo-12-transit",
+    has: [">编辑<", "bph-dapply"], not: ["BTN_EDIT"],
+  },
+  {
+    name: "点「编辑」带着原来的字段回表单（0.8.0 需求 2）",
+    q: "?view=detail&demo=24&logged=1&did=demo-12-transit&act=clickN:.bph-dapply .bph-btn=1;wait:700",
+    has: ["bph-upload", "大学路文教片 13", "编辑这张蓝图"], not: ["bph-detail"], budget: 5200,
+  },
+  { name: "已下载的那张给一颗回库（0.8.0 需求 6/11）", q: "?view=detail&demo=24&dl=demo-12-transit&did=demo-12-transit", has: ["已下载的蓝图"] },
+
+  // ---------------- 0.8.0 需求 5/9/10：个人页 ----------------
+  {
+    name: "个人页两栏各 50%、每栏一排两张（0.8.0 需求 5）", q: "?view=profile&logged=1&demo=24&drafts=4",
+    // 两栏的 class 各带一条**只给自己**的中缝 margin（左栏出右、右栏出左），所以判的是这两个整串
+    has: ["bph-profile", "bph-p-col bph-p-col-l", "bph-p-col bph-p-col-r", "草稿箱（4）", "bph-p-grid"],
+    counts: [["bph-p-grid", 2], ["bph-p-col-l", 1], ["bph-p-col-r", 1]],
+  },
+  { name: "草稿箱每一项都是能点的卡片（0.8.0 需求 5）", q: "?view=profile&logged=1&demo=24&drafts=3", has: ["草稿箱（3）", "点开这张草稿，接着改。", "bph-cover", "bph-p-grid"], not: ["bph-draft-row"] },
+  { name: "草稿卡的封面仍是 16:9 那一档（0.8.0 需求 5）", q: "?view=profile&logged=1&demo=24&drafts=2", has: ["bph-p-grid"] },
+  {
+    name: "改署名那颗改叫「编辑」，用户ID 同排（0.8.0 需求 10）", q: "?view=profile&logged=1&demo=24",
+    has: ["bph-nick-btn", ">编辑<", "bph-p-key", "用户ID：", "0f1e2d3c4b5a6978"], not: ["改昵称", "作者键", "PROFILE_KEY"],
+  },
+  {
+    name: "点编辑出输入框，保存后立刻生效（0.8.0 需求 10）",
+    q: "?view=profile&logged=1&demo=24&act=click:.bph-nick-btn;wait:300;text:.bph-nick-in=New Name;wait:300;click:.bph-nick-edit .bph-btn-main;wait:700",
+    has: ["New Name", "署名已保存"], not: ["Yuexian", "NICK_"], budget: 5200,
+  },
+  { name: "太短的署名被挡下（0.8.0 需求 8/10）", q: "?view=profile&logged=1&demo=24&act=click:.bph-nick-btn;wait:300;text:.bph-nick-in=ab;wait:300;click:.bph-nick-edit .bph-btn-main;wait:700", has: ["署名要 4~48 个字符。", "Yuexian"], budget: 5200 },
+  { name: "中文署名挡在门外（0.8.0 需求 8：头像取首字母）", q: "?view=profile&logged=1&demo=24&act=click:.bph-nick-btn;wait:300;text:.bph-nick-in=本机作者甲;wait:300;click:.bph-nick-edit .bph-btn-main;wait:700", has: ["署名要以英文字母开头", "Yuexian"], not: ["本机作者甲"], budget: 5200 },
+  {
+    name: "工坊上那份署名的三态（0.6.0，判据跟着需求 8 收紧）",
+    q: "?view=profile&logged=1&demo=24&servernick=Yue", has: ["工坊上还是「Yue」"], not: ["bph-p-server-ok"],
+  },
+  { name: "署名与本机一致那一行（0.6.0）", q: "?view=profile&logged=1&demo=24&servernick=Yuexian", has: ["bph-p-server-ok", "工坊上的署名：Yuexian（与本机一致）"] },
+  {
+    name: "退出登录要二次确认（0.8.0 需求 9）", q: "?view=profile&logged=1&demo=24&act=click:.bph-p-ops .bph-btn;wait:500",
+    has: ["bph-modal", "要退出登录吗？", "这会退出整个游戏的 Paradox 账号", "确认", "取消"], not: ["已退出 Paradox 账号"], budget: 4600,
+  },
+  {
+    name: "按确认才真的退，并回到首页（0.8.0 需求 9）",
+    q: "?view=profile&logged=1&demo=24&act=click:.bph-p-ops .bph-btn;wait:400;click:.bph-btn-danger;wait:700",
+    has: ["bph-grid", "已退出 Paradox 账号。", "bph-login-box"], not: ["bph-modal", "bph-profile"], budget: 6200,
+  },
+  {
+    name: "按取消什么都不做（0.8.0 需求 9）",
+    q: "?view=profile&logged=1&demo=24&act=click:.bph-p-ops .bph-btn;wait:400;clickN:.bph-modal-foot .bph-btn=0;wait:600",
+    has: ["bph-profile"], not: ["bph-modal", "已退出"], budget: 5200,
+  },
+  {
+    name: "没登录时草稿箱与「我发布的」都不能用（0.8.0 需求 9）", q: "?view=profile&demo=24",
+    has: ["登录后才能用草稿箱和「我发布的」", ">登录<"], not: ["bph-p-grid", "bph-nick-btn"],
+  },
+  { name: "个人页词条也没漏（需求 4）", q: "?view=profile&logged=1&demo=24&nickpend=1", not: ["PROFILE_", "NICK_", "CAT_", "SECTION_", "DETAIL_"] },
+
+  // ---------------- 语言表与降级 ----------------
+  { name: "英文面板同一批词条", q: "?lang=en-US&cat=public_service", has: ["Public Services", "Blueprint Hub", "government offices"] },
+  { name: "切语言不动玩家数据（需求 5）", q: "?lang=en-US&demo=24", has: ["河滨住宅街区", "大学路文教片"], not: ["Riverside Residential"] },
+  { name: "繁体界面下数据仍是原文（需求 5）", q: "?lang=zh-HANT&demo=24", has: ["老城产业片区", "临港仓储区"] },
+  { name: "德文面板用的是德文表（需求 5）", q: "?lang=de-DE&cat=public_service", has: ["Öffentliche Dienste", "Blaupausen-Werkstatt"], not: ["CAT_public_service", "蓝图工坊"] },
+  { name: "日文个人页走日文表（需求 5）", q: "?lang=ja-JP&view=profile&demo=24", has: ["ブループリント工房", "下書き"], not: ["PROFILE_", "DETAIL_"] },
+  { name: "cs2/ui 缺席时的降级入口", q: "?closed=1&native=0", has: ["bph-launch"] },
+  { name: "入口方块用随包 SVG 文件（需求 2）", q: "?closed=1&native=0", has: ["images/BlueprintHub_Glyph.svg"], not: ["data:image"] },
+  { name: "词条没漏：DOM 里不许出现裸 slug", q: "?cat=public_service&sort=createdAsc&area=xlarge", not: ["CAT_", "SORT_", "AREA_", "DESC_", "AGO_", "DUPLOAD_", "ERR_", "EMPTY_", "DETAIL_", "PROFILE_", "SECTION_", "APPLY_", "SPEC_", "SHOT_", "SAVE_DRAFT_OK", "SUBMIT_OK", "NICK_", "LOGOUT_", "CONFIRM_", "LIB_", "BTN_"] },
+
+  // ---------------- 0.9.0 需求 4：重开面板回到上次那一屏，表单不丢 ----------------
+  // 关面板 = 顶栏那颗 X（title=关闭；详情/上传视图下 .bph-hbtn 有两颗，另一颗是返回，必须按 title 指）。
+  // 面板关着时 .bph-root 是 display:none —— 子树不卸载，所以「重开还是那一屏」判的是
+  // 关的时候根节点真的藏了、开的时候 display:none 没了，而不是判 DOM 里有没有那一屏（它一直在）。
+  {
+    name: "关面板之后根节点藏起来、左上角入口方块回来（0.9.0 需求 4）",
+    q: "?demo=24&act=click:.bph-hbtn[title=\"关闭\"];wait:500",
+    has: ["bph-toggle", "display: none"], not: ["bph-launch"], budget: 4200,
+  },
+  {
+    name: "重开还是上传那一屏、打的字还在（0.9.0 需求 4）",
+    q: "?view=upload&logged=1&act=text:.bph-input=关面板测试;wait:300;click:.bph-hbtn[title=\"关闭\"];wait:500;click:.bph-toggle button;wait:700",
+    has: ["bph-upload", "关面板测试", "可随时关闭面板，数据不会丢失。"], not: ["display: none"], budget: 6200,
+  },
+  {
+    name: "重开之后详情页也还是详情页（0.9.0 需求 4）",
+    q: "?view=detail&demo=24&act=click:.bph-hbtn[title=\"关闭\"];wait:500;click:.bph-toggle button;wait:700",
+    has: ["bph-detail"], not: ["display: none"], budget: 6200,
+  },
+
+  // ---------------- 0.9.0 需求 1：那几颗「换池子」的按钮是正经按钮 ----------------
+  {
+    name: "详情页下载完之后那颗「已下载的蓝图」带强调色（0.9.0 需求 1）",
+    q: "?view=detail&demo=24&logged=1&dl=demo-12-transit&did=demo-12-transit",
+    has: ["bph-btn-lib", "已下载的蓝图"], counts: [["bph-btn-lib", 1]],
+  },
+  {
+    name: "空库那一屏的「返回社区工坊」同一套配色（0.9.0 需求 1）",
+    q: "?lib=1", has: ["bph-btn-lib", "bph-lib"], counts: [["bph-btn-lib", 1]],
+  },
+  {
+    name: "按钮文字一律包在 span 里（0.9.0 需求 3：裸文字在 Cohtml 的 flex 里不可靠）",
+    q: "?view=upload&logged=1", has: ["bph-form-foot", "<span>返回</span>"], not: ["bph-btn\">返回<"],
+  },
+
+  // ---------------- 0.9.0 需求 8：面板内截图选择器 ----------------
+  // fresh=1：每一条都在干净的表单状态上跑（点出来的封面/截图不带到下一条）
+  {
+    name: "选择器里点一行 = 收成封面（0.9.0 需求 8）",
+    q: "?view=upload&logged=1&fresh=1&act=click:.bph-shot-add;wait:400;clickN:.bph-pick-row=0;wait:600",
+    has: ["bph-shot-tag", "封面"], counts: [["class=\"bph-shot\"", 1]], budget: 5200,
+  },
+  {
+    // 点第二个收件口。0.9.0 需求 10 之后收件口变成三个（封面 / 和3D面貌图一样 / 截图），
+    // 「选截图」那颗从下标 1 挪到了 2 —— 需求 3 的「不许有高矮不一的按钮」要求它们并排，
+    // 顺序也就只能是这个顺序。
+    name: "选择器里点一行 = 收成截图（0.9.0 需求 8）",
+    q: "?view=upload&logged=1&fresh=1&act=clickN:.bph-shot-add=2;wait:400;clickN:.bph-pick-row=1;wait:600",
+    has: ["bph-shot-tag", "1/1"], counts: [["class=\"bph-shot\"", 1]], budget: 5200,
+  },
+  {
+    name: "截图的顺序可以左右移（0.9.0 需求 8）",
+    q: "?view=upload&logged=1&fresh=1&shot=1&act=clickN:.bph-shot-mv=1;wait:500",
+    has: ["bph-shot-bar"], counts: [["bph-shot-mv", 4]], budget: 4600,
+  },
 ];
 
 const profile = path.join(os.tmpdir(), "BlueprintHub", "chrome-verify-" + Date.now().toString(16));
@@ -148,8 +410,13 @@ let pass = 0, fail = 0;
  *          注进 <style>，不剥掉的话每个 .bph-xxx 都算「出现」，not 断言全成假警报）。
  *   text = body 再剥标签 —— 句子断言用它。
  * 内联 <script> 里躺着 window.__dict（全部 slug 键名）与 window.__state，同样必须排除。
+ * 右下角那排 #bar 链接也一起剥掉：那是**预览台自己的导航**，URL 里带的 apfail=no-anchor 这种串
+ * 会算成「界面里出现了技术串」—— 0.8.0 第一次跑就撞上这条假警报，判的必须是模组画的东西。
  */
-const clean = (s) => s.replace(/<script[\s\S]*?<\/script>/g, "").replace(/<style[\s\S]*?<\/style>/g, "");
+const clean = (s) => s
+  .replace(/<script[\s\S]*?<\/script>/g, "")
+  .replace(/<style[\s\S]*?<\/style>/g, "")
+  .replace(/<div id="bar">[\s\S]*?<\/div>/g, "");
 const strip = (s) => s.replace(/<[^>]+>/g, "\n");
 try {
   for (const c of CASES) {

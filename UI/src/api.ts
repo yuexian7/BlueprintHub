@@ -57,10 +57,8 @@ export interface ItemCard {
   author: string;       // 空串 = 匿名（前端用 ANONYMOUS 词条）
   authorId: string;
   cover: string;
-  likes: number;
-  downloads: number;
-  liked: boolean;
-  used: boolean;
+  /** 0.8.0 需求 4：卡片上只剩这一个数 = 套用次数（工坊那份 + 本机套过的次数）。点赞整条撤了。 */
+  applies: number;
   areaM2: number;
   u: string;            // 面积（单位 u = 一个 8m×8m 单元格）—— 0.4.0 起界面只讲 u
   tiles: string;        // 区块数（已按语言无关形态算好）
@@ -75,7 +73,6 @@ export interface ItemCard {
 
 export interface AccountState {
   loggedIn: boolean;
-  avatar: string;       // coui:// 地址；空 = 还没拿到（未登录或平台没给）
   author: string;       // 本机署名（不是 Paradox 账号名，见 UploadService.AuthorName 的注释）
   authorId: string;     // 本机作者键（16 位十六进制）；个人页用它挑出「我发的」
 }
@@ -110,21 +107,96 @@ export interface DetailState {
     note: "" | "big" | "missing" | string;
     kb: number;
   };
+  /** 需求 2：这张蓝图是我发的 → 详情页给「编辑」，点它回到表单 */
+  mine?: boolean;
+  /** 需求 6/11：本机库里有它才给「套用」，否则先「下载」 */
+  downloaded?: boolean;
+  apply?: ApplyState;
 }
 
-/** 0.5.5 需求 4：上传视图（图 2/3 + 信息 1/3）。区界轮廓是 0..1000 的 "x,y;x,y" 串 */
+/**
+ * 需求 11：套用这一屏的状态。C# 是唯一真值源（相位、进度、跳过数都在 ApplyService 里），
+ * 前端只渲染，不自己攒第二份 —— 两边各存一份就会分叉（0.3.x 的透明度就是这么对不上的）。
+ */
+export interface ApplyState {
+  phase: "idle" | "busy" | "done" | "failed" | string;
+  bpId: string;
+  /** 失败原因：是英文键（not-downloaded / no-anchor / …），不是句子 */
+  detail: string;
+  planTotal: number;
+  queued: number;
+  skipped: number;
+  canUndo: boolean;
+  undoCount: number;
+  /** 落点：这块地叫什么 */
+  anchor: string;
+  objects?: number;
+  edges?: number;
+  zones?: number;
+  terrain?: number;
+  unresolved?: number;
+  steps?: number;
+  /** "terrain" / "areas" / "terrain,areas"：这两节本版不投，界面上要能解释（不假装成功） */
+  skippedSections?: string;
+}
+
+/**
+ * 0.8.0 需求 2/3/5：上传那一屏 = 一张**表单**，不再跟着采集管线的全局状态走。
+ * 蓝图与市辖区彻底解耦（需求 2）：这里只有一个「这块地要采谁」的下拉，
+ * 生成完之后不留下任何「这个区 = 这张蓝图」的关联，区面板那颗按钮永远只写「上传蓝图」。
+ */
+export interface Shot { url: string; bytes: number }
+/** 0.9.0 需求 8：面板内截图选择器的一行（只有名字/大小/多久以前；完整路径不跨 JS 边界） */
+export interface PickRow { i: number; name: string; kb: string; days: number }
+
+export interface DistrictOption { i: number; name: string; areaU: number; picked: boolean }
+
+/**
+ * 0.9.0 需求 10：左边那块「3D 面貌图」。
+ *
+ * 只有一个 url —— 界面显示的与「和3D面貌图一样」那颗按钮收成封面的，是**同一份文件**
+ * （C# 侧 Workshop/DistrictViz 把同一张 SVG 同时喂这两头，一个字节都不转）。
+ *
+ * state 是英文键不是句子：`none` 没选区 / `wait` 正在采 / `ready` / `failed`。
+ * seed 挂在 <img> 上当 cache-buster —— 同名文件换了内容，浏览器不会自动重取。
+ */
+export interface VizState {
+  url: string;
+  state: "" | "none" | "wait" | "ready" | "failed" | string;
+  seed: number;
+}
+
 export interface UploadViewState {
+  /** true = 从个人页那张草稿卡进来的「编辑」：表单里已经带着上一次填的名字/类型/描述 */
+  editing: boolean;
+  bpId: string;
+  name: string;
+  cat: string;
+  desc: string;
+  created: string;
   districtName: string;
-  ring: string;
   areaU: number;
   tiles: string;
-  phase: string;
-  detail: string;
-  draftPath: string;
-  bpId: string;
-  missing: string;
-  bytes: string;
+  ring: string;
+  /** 0.9.0 需求 10：左边那块 3D 面貌图（没这一版之前那里画的是 2D 区界轮廓） */
+  viz?: VizState;
+  /** 「重新选择区域」那一列：C# 只在玩家点开时才扫一次存档 */
+  districts: DistrictOption[];
+  cover: string;
+  shots: Shot[];
+  shotMax: number;
+  coverMaxKb: number;
+  shotMaxKb: number;
+  /** "" | "too-big" | "full" | "io" —— 数字与英文键发出来，句子由前端按 slug 取词 */
+  shotErr: string;
+  /** 0.9.0 需求 8：面板内截图选择器（列 persistentDataPath/Screenshots，后台线程扫） */
+  pickErr: string;      // "" | "missing" | "io"（"scan" 由 pickScan 表达）
+  pickScan: boolean;
+  pickTotal: number;    // 目录里合格文件总数（可能超过展示上限）
+  picks: PickRow[];
   loggedIn: string;
+  bytes: string;
+  missing: string;
 }
 
 /** 个人页：本机草稿箱 + 我在工坊发过的蓝图。 */
@@ -136,6 +208,11 @@ export interface DraftRow {
   bytes: number;
   createdAt: string;
   missing: number;
+  /** 0.8.0 需求 5：草稿箱要做成和工坊列表同一种卡片，所以封面/面积也要发出去 */
+  cover: string;
+  areaU: number;
+  /** 按过「上传工坊」= 这份已经排进投递队列（作者的 ingest 认这个文件） */
+  queued: string;
 }
 
 export interface ProfileState {
@@ -152,17 +229,8 @@ export interface ProfileState {
   serverKnown?: boolean;
   /** 本机还有没随投递发布的昵称改动 */
   nickPending?: boolean;
-}
-
-export interface UploadState {
-  phase: "idle" | "busy" | "done" | "failed" | string;
-  detail: string;       // 失败时的键：not-district / no-polygon / too-big:… / empty / capture:…
-  path: string;         // 草稿目录绝对路径
-  bpId: string;
-  name: string;
-  cover: string;        // coui:// 预览
-  missing: number;      // 没采到的项数
-  bytes: number;
+  /** 需求 9：没登录时草稿箱与「我发布的」都不给用（浏览与下载照旧） */
+  signedIn?: boolean;
 }
 
 export interface UiState {
@@ -184,8 +252,13 @@ export interface UiState {
   catSlug?: string;             // 当前选中类型的词条键
   catDescSlug?: string;         // 当前选中类型的定义词条键（「全部」时为空）
   account?: AccountState;
-  hooks?: { districtSection: boolean };
-  upload?: UploadState;
+  hooks?: { districtSection: boolean; actionRow: boolean };
+  /** 需求 6：列表的数据源可以是工坊，也可以是本机已下载 */
+  lib?: boolean;
+  /** 需求 1/2：当前选中的是不是市辖区、它叫什么、多大（那颗按钮与面积数字都画在删除那一排里） */
+  district?: { selected: boolean; name: string; areaU: number };
+  /** 需求 9：二次确认那一层（现在只有登出用） */
+  confirm?: { id: string; titleSlug: string; bodySlug: string };
   /** 0.5.0：面板有三个视图（需求 4 的个人页、需求 7 的详情页），由 C# 决定当前是哪个，前端不留副本 */
   view?: "list" | "detail" | "profile" | "upload" | string;
   detail?: DetailState;
@@ -213,10 +286,10 @@ export interface UiState {
 export const EMPTY_STATE: UiState = {
   seq: 0,
   visible: false,
-  opacity: 0.8,
+  opacity: 1,
   lang: "en-US",
   dev: false,
-  modVersion: "0.5.0",
+  modVersion: "",               // 空串 = 还没拿到 C# 推来的第一份状态；顶栏那颗版本号此时不渲染（宁可什么都不显示，也不闪一个假版本号）
   titleSlug: "PANEL_TITLE",
   hotkey: "",
   status: "loading",
@@ -233,21 +306,33 @@ export const EMPTY_STATE: UiState = {
   catDescSlug: "",
   cellM: "8",
   tileU: "6070.4",
-  account: { loggedIn: false, avatar: "", author: "", authorId: "" },
-  hooks: { districtSection: true },
-  upload: { phase: "idle", detail: "", path: "", bpId: "", name: "", cover: "", missing: 0, bytes: 0 },
+  account: { loggedIn: false, author: "", authorId: "" },
+  hooks: { districtSection: true, actionRow: false },
+  lib: false,
+  district: { selected: false, name: "", areaU: 0 },
   view: "list",
   detail: { open: false, loading: false, error: "" },
-  profile: { open: false, drafts: [], mine: [], draftsBytes: 0, draftKeep: 12 },
+  profile: { open: false, drafts: [], mine: [], draftsBytes: 0, draftKeep: 12, signedIn: false },
+  uploadview: {
+    editing: false, bpId: "", name: "", cat: "", desc: "", created: "",
+    districtName: "", areaU: 0, tiles: "", ring: "",
+    viz: { url: "", state: "none", seed: 0 },
+    districts: [],
+    cover: "", shots: [], shotMax: 6, coverMaxKb: 2048, shotMaxKb: 6144,
+    pickErr: "", pickScan: false, pickTotal: 0, picks: [],
+    shotErr: "", loggedIn: "0", bytes: "0", missing: "0",
+  },
   menu: {
     search: "",
     area: "all",
     areaSlug: "AREA_all",
+    // 0.8.0 需求 7：三档变四档（2000u / 6000u / 24000u，最后一档叫「超大」）。生效值由 C# 从 CatalogKit 发。
     areas: [
       { id: "all", slug: "AREA_all", label: "all" },
       { id: "small", slug: "AREA_small", label: "small" },
       { id: "medium", slug: "AREA_medium", label: "medium" },
       { id: "large", slug: "AREA_large", label: "large" },
+      { id: "xlarge", slug: "AREA_xlarge", label: "xlarge" },
     ],
     sort: "weekly",
     sortSlug: "SORT_weekly",

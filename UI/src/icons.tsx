@@ -17,23 +17,28 @@ export const C = {
   line: "rgba(255,255,255,0.08)",
   accent: "#4bc3f1",
   action: "#ffa42d",
-  like: "#ff6b81",
-  voted: "#8bdb46",
+  // 0.8.0 需求 4：点赞整条撤了，like(#ff6b81) / voted(#8bdb46) 两个键跟着心形图标一起删 ——
+  // 键留着就会有人以为还有一个「已点赞」的状态要画。正向绿在 CSS 里以 --positiveColor 出现。
   download: "#4bc3f1",
   danger: "#e95f4a",
   text: "#F0FBFF",
-  dim: "#9fb0c0",
+  dim: "#b6c6d6",
 };
 
-/** 7 类社区各自的色标（左侧栏选中态与封面角标都用它，玩家靠颜色认类别）。 */
+/**
+ * 7 类社区各自的色标（左侧栏选中态与封面角标都用它，玩家靠颜色认类别）。
+ * 键集必须与 C# 的 CatalogKit.CategoryIds 逐字符一致（residential / commercial / industrial /
+ * park / education / transit / public_service）—— 以前这里写的是 public 与 mixed，
+ * 于是交通枢纽与公共服务两类一直悄悄落回默认蓝，七种颜色其实只有五种。
+ */
 export const CATEGORY_COLOR: Record<string, string> = {
   residential: "#6ea8fe",
   commercial: "#ffa42d",
   industrial: "#9b8cff",
   park: "#8bdb46",
   education: "#4bc3f1",
-  public: "#ff8f5e",
-  mixed: "#c0cb78",
+  transit: "#ff8f5e",
+  public_service: "#c0cb78",
 };
 
 type P = { size?: number; color?: string; style?: React.CSSProperties };
@@ -74,17 +79,25 @@ export const IconOutbox = ({ size = 16, color = C.dim, style }: P) =>
 export const IconSearch = ({ size = 15, color = C.dim, style }: P) =>
   wrap(size, color, style, <><circle cx="10.5" cy="10.5" r="5.5" /><path d="M15 15l4 4" /></>);
 
-export const IconHeart = ({ size = 14, color = C.like, style, filled }: P & { filled?: boolean }) =>
-  <svg width={size} height={size} viewBox="0 0 24 24" style={style} xmlns="http://www.w3.org/2000/svg">
-    <path d="M12 20s-7.2-4.6-7.2-9.4A4.1 4.1 0 0 1 12 7.6a4.1 4.1 0 0 1 7.2 3c0 4.8-7.2 9.4-7.2 9.4Z"
-          fill={filled ? color : "none"} stroke={color} strokeWidth={1.7} strokeLinejoin="round" />
-  </svg>;
+// 0.8.0 需求 4：点赞这条交互整条撤了（客户端没有写通道，那个数永远是 0，摆着一颗心就是在骗人）。
+// 心形图标与 like/voted 两个色值一起删掉 —— 留着它们，下一个版本就会有人以为计数还在。
 
 export const IconDownload = ({ size = 14, color = C.download, style }: P) =>
   wrap(size, color, style, <><path d="M12 4v10" /><path d="M7.5 10 12 14.5 16.5 10" /><path d="M5 19h14" /></>);
 
 /** 顶栏那颗上传按钮：方框 + 向上箭头（与原版「上传资产」同族语义）。 */
 export const IconUpload = ({ size = 18, color = C.text, style }: P) =>  wrap(size, color, style, <><path d="M12 19.5V9" /><path d="M7.5 13.5 12 9l4.5 4.5" /><path d="M4.5 5.5h15" /></>);
+
+/**
+ * 0.9.0 需求 10：3D 面貌图角上那颗「换一幅」。
+ * 画成一条首尾相接的弧 + 一个箭头尖（标准的重画记号），两段都是圆头，
+ * 与本文件其余图标同一套描边语言 —— 不塞字符实体（U+21BB 在 Cohtml 取的那套字体里未必有）。
+ */
+export const IconRefresh = ({ size = 14, color = C.text, style }: P) =>
+  wrap(size, color, style, <>
+    <path d="M19 12a7 7 0 1 1-2.05-4.95" />
+    <path d="M19 4.5V9h-4.5" />
+  </>);
 
 /** 改昵称（0.6.0）：一支方角铅笔，直线段画成，与入口图案同一套笔画语言 */
 export const IconPencil = ({ size = 13, color = C.dim, style }: P) =>
@@ -119,7 +132,7 @@ export const IconWarning = ({ size = 18, color = C.action, style }: P) =>
 export const LAUNCHER_GLYPH_SRC = "coui://ui-mods/images/BlueprintHub_Glyph.svg";
 
 /**
- * 默认头像（0.5.5 需求 1）：平台没给头像、拉取失败、或 <img> 加载失败时，所有玩家看到同一张。
- * 与入口图案同一条宿主口径（coui://ui-mods/images/…），随包发布，不碰任何账号信息。
+ * 0.8.0 需求 8：默认头像不再是随包的一张 svg，而是**前端画出来的**纯色块 + 用户名首字母大写
+ * （`.bph-avatar` / `.bph-avatar-ini`，见 index.tsx 的 AccountButton）。
+ * 平台头像整条不取：读了也不用，就不碰任何账号图片接口，`BlueprintHub_Avatar.svg` 因此退出随包清单。
  */
-export const DEFAULT_AVATAR_SRC = "coui://ui-mods/images/BlueprintHub_Avatar.svg";

@@ -62,6 +62,9 @@ namespace BlueprintHub.Workshop
             public long Bytes;
             public string CreatedAt = string.Empty;
             public int Missing;
+            public long AreaU;
+            public bool Queued;           // 草稿目录里有 pending-publish.json = 玩家按过「上传工坊」
+            public string CoverUrl = string.Empty;    // coui:// 地址；没封面就空串，前端画占位图案
         }
 
         public static List<Row> Rows { get { lock (s_Gate) return s_Rows; } }
@@ -146,12 +149,21 @@ namespace BlueprintHub.Workshop
                     string err;
                     if (Json.TryParse(text, out v, out err) && v.IsObject)
                     {
-                        // 读的是公共数据面，照「不信任文件内容」的口径再过一遍判据（与工坊 builder 同三条）：
-                        // 键名对不上、长度出格、带桥层分隔符的，一律当「没有这份档」，不上屏
+                        // 读的是公共数据面，照「不信任文件内容」的口径再过一遍判据（与工坊 builder 同四条）：
+                        // 键名对不上、长度出格、带桥层分隔符、**不是英文起头的 ASCII 名**（0.8.0 需求 8 ——
+                        // 头像取的是这个名字的首字母，脏名上屏等于把所有玩家的头像画坏），一律当「没有这份档」
                         string pk = v.Str("authorKey");
                         string nn = v.Str("name");
                         bool bad = pk != key || nn.Length < 4 || nn.Length > 48;
                         if (!bad) foreach (char ch in nn) if (ch < ' ' || ch == '|' || ch == '"' || ch == '\\') { bad = true; break; }
+                        if (!bad) { char c0 = nn[0]; if (c0 < 'a' || c0 > 'z') if (c0 < 'A' || c0 > 'Z') bad = true; }
+                        if (!bad) for (int i = 1; i < nn.Length && !bad; i++)
+                        {
+                            char ch = nn[i];
+                            bool okc = (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9')
+                                || ch == ' ' || ch == '.' || ch == '_' || ch == '-';
+                            if (!okc) bad = true;
+                        }
                         if (!bad) { name = nn; known = true; }
                         else BlueprintHubMod.log.Warn("server nickname file rejected (key/length/chars)");
                     }
@@ -182,9 +194,60 @@ namespace BlueprintHub.Workshop
                 r.Missing = v.Arr("missing").A().Count;
                 r.Path = dir;
                 r.Bytes = DirBytes(dir);
+                JsonValue bo = v.Obj("bounds");
+                r.AreaU = CatalogKit.U((long)Math.Round(bo.Num("areaM2")));
+                r.Queued = File.Exists(Path.Combine(dir, "pending-publish.json"));
+                r.CoverUrl = StageCover(dir, r.BpId, v.Str("cover"));
                 return r;
             }
             catch (Exception ex) { BlueprintHubMod.log.Warn("draft " + dir + ": " + ex.GetType().Name); return null; }
+        }
+
+        /// <summary>
+        /// 草稿箱里那张封面：草稿目录不是 coui 主机，面板看不了，所以把**meta.json 里写的那一张**
+        /// （<c>cover</c> = preview/cover.svg 或玩家照片 preview/shot-0.png）复制一份进
+        /// 已经挂成主机的临时目录（<c>LocalLibrary.TempDir</c>）。
+        /// 文件名按蓝图 ID + 原扩展名定死，内容一样就不重写 —— 每次扫盘最多复制 N 张小图，
+        /// 而临时目录本来就在装载时清空、退出时删（需求 9）。
+        /// 0.8.0 需求 5：以前只认 cover.svg，玩家自己选了封面照的草稿在草稿箱里画的是占位图案 ——
+        /// 而 meta.json 的 cover 键本来就是「哪张是封面」的唯一真值源，所以照它取，不再猜扩展名。
+        /// </summary>
+        private static string StageCover(string dir, string bpId, string coverRel)
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(coverRel) || coverRel.IndexOf("..") >= 0) return string.Empty;
+                string rel = coverRel.Replace('/', System.IO.Path.DirectorySeparatorChar);
+                string src = Path.Combine(dir, rel);
+                if (!File.Exists(src)) return string.Empty;
+                string ext = Path.GetExtension(src);
+                if (string.IsNullOrEmpty(ext)) return string.Empty;
+                string want = "bp-" + bpId + "-cover" + ext.ToLowerInvariant();
+                string dst = Path.Combine(LocalLibrary.TempDir, want);
+                FileInfo si = new FileInfo(src);
+                bool fresh = File.Exists(dst) && new FileInfo(dst).Length == si.Length;
+                if (!fresh)
+                {
+                    LocalLibrary.EnsureDirs();
+                    if (!CopyInto(src, dst)) return string.Empty;
+                }
+                return "coui://" + LocalLibrary.CoverHost + "/" + want;
+            }
+            catch (Exception) { return string.Empty; }
+        }
+
+        /// <summary>封面可能是 png/jpg（二进制）也可能是 svg（文本），所以统一按字节流拷，不做文本读写。</summary>
+        private static bool CopyInto(string src, string dst)
+        {
+            try
+            {
+                string dir = Path.GetDirectoryName(dst);
+                if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir)) Directory.CreateDirectory(dir);
+                if (File.Exists(dst)) { try { File.Delete(dst); } catch (Exception) { } }
+                File.Copy(src, dst, true);
+                return true;
+            }
+            catch (Exception) { return false; }
         }
 
         /// <summary>目录实际字节（含 blob 与预览）：玩家关心的是「这个文件夹有多大」，不是 meta 里算好的分节总和。</summary>

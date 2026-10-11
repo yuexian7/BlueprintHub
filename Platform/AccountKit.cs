@@ -13,33 +13,28 @@ namespace BlueprintHub.Platform
     /// 三条纪律，都是之前定死的：
     ///  · **不碰凭据**：登录一律交给游戏自己的登录流程（`PlatformManager.SignIn(SignInOptions.WithUI, …)`），
     ///    本模组不采集、不传输、不保存任何账号密码或 token（v0.1.0 需求 1 的那处偏离，理由：收密码等于自建钓鱼面）。
-    ///  · **头像走官方通道**：`PlatformManager.GetAvatar(AvatarSize)` 拿回 PNG 字节，写进已经挂成
-    ///    coui 主机的临时目录（`coui://blueprinthubcovers/…`），不发任何外部请求、不新建主机；
-    ///    文件名固定、退出与登出时删除 —— 临时文件不留垃圾（作者 0.4.0 明确点名的要求）。
+    ///  · **不用账号头像**（0.8.0 需求 8）：按钮上画的是**玩家自己署名的首字母**，
+    ///    所以这里连 `GetAvatar` 都不再调 —— 少一条网络路径，也让界面上出现的每个像素都来自玩家自己写的东西。
+    ///    老版本存下来的那张 PNG 由 <see cref="DeleteAvatar"/> 在登出与卸载时清掉，不留隐私尾巴。
     ///  · **任何异常都只进日志**：账号面不可用最多让按钮退回显示「登录」，不许把面板带崩。
     ///
     /// FACT（取证见 research/api-PlatformManager.txt）：
-    ///  · `PlatformManager.instance.isUserSignedIn`（:190）、`GetAvatar(AvatarSize)`（:1153）、
-    ///    `SignIn(SignInOptions, Action&lt;Task&gt;)`（:1181）、`OpenPlayerProfile(ulong)`（:1158）
-    ///  · `AvatarSize { Auto, Small, Medium, Large, ExtraLarge }`、`SignInOptions { None, Silent, AllowGuests, WithUI }`
-    ///    （ilspycmd Colossal.PSI.Common.dll）
+    ///  · `PlatformManager.instance.isUserSignedIn`（:190）、`userName`（:192）、
+    ///    `SignIn(SignInOptions, Action&lt;Task&gt;)`（:1181）、**`SignOut()`（:785，0.8.0 需求 9 的登出走这条）**
+    ///  · `SignInOptions { None, Silent, AllowGuests, WithUI }`（ilspycmd Colossal.PSI.Common.dll）
     /// </summary>
     public static class AccountKit
     {
-        /// <summary>头像在临时目录里的固定文件名（同时也是清理目标）。</summary>
+        /// <summary>
+        /// 0.7.0 及以前把平台头像拉下来写进临时目录给按钮用；0.8.0 需求 8 换成「纯色底 + 署名首字母」之后
+        /// 这条路整个撤掉了。留下的只是**文件名与删除动作**：老版本装过的机器上那张 PNG 得在卸载时被清掉，
+        /// 不然模组没了、模组抓下来的账号图片还留在玩家临时目录里（那是隐私上的尾巴，也是需求 9 明令不许有的）。
+        /// </summary>
         public const string AvatarFile = "account-avatar.png";
-
-        /// <summary>头像字节上限：官方给的是小图，超过这个数说明拿错了东西，直接丢弃。</summary>
-        const long MAX_AVATAR_BYTES = 2L * 1024L * 1024L;
 
         public static bool LoggedIn { get; private set; }
 
-        /// <summary>coui 地址；未登录或还没拿到头像时是空串（前端据此显示「登录」圆角框）。</summary>
-        public static string AvatarUrl { get; private set; }
-
         static float s_NextCheck = -1f;
-        static bool s_Fetching;
-        static int s_FailCount;
 
         /// <summary>
         /// 由桥层 getter 每帧带一次，内部限流到 2 秒一次：登录状态是外部事件，读它要花钱（跨程序集属性），
@@ -75,12 +70,9 @@ namespace BlueprintHub.Platform
             {
                 LoggedIn = on;
                 BlueprintHubMod.log.Info("账号状态：" + (on ? "已登录" : "未登录"));
-                if (!on) { AvatarUrl = string.Empty; DeleteAvatar(); }
-                s_FailCount = 0;
+                if (!on) DeleteAvatar();           // 登出：把上一版可能留下的那张 PNG 删掉
                 Systems.UI.BlueprintHubUISystem.BumpIfAny();
             }
-
-            if (on && string.IsNullOrEmpty(AvatarUrl) && !s_Fetching && s_FailCount < 3) FetchAvatar();
         }
 
         /// <summary>
@@ -99,9 +91,19 @@ namespace BlueprintHub.Platform
                 if (PlatformManager.instance == null) return;
                 if (LoggedIn) return;
                 var t = PlatformManager.instance.SignIn(SignInOptions.WithUI, null);
+                // 需求 9：点登录之后要**自动**把登录数据读回来。
+                // 限流本来是 2 秒一跳（getter 每帧跑，不能每帧去读跨程序集属性），
+                // 这里把窗口清零 + 挂一个完成回调，两条路都会自己把状态带回来，不需要玩家再点第二次。
+                s_NextCheck = -1f;
                 if (t != null) Observe(t);
             }
             catch (Exception ex) { BlueprintHubMod.log.Warn("SignIn: " + ex.GetType().Name + " " + ex.Message); }
+        }
+
+        /// <summary>限流窗口清零：登录/登出这类外部事件之后，下一帧就重新读平台状态。</summary>
+        public static void ForceCheck()
+        {
+            s_NextCheck = -1f;
         }
 
         static void Observe(Task<SignInFlags> task)
@@ -109,55 +111,21 @@ namespace BlueprintHub.Platform
             task.ContinueWith(t =>
             {
                 if (t.IsFaulted) BlueprintHubMod.log.Warn("SignIn 任务异常");
-            }, TaskContinuationOptions.OnlyOnFaulted);
-        }
-
-        // ---------------- 头像 ----------------
-
-        static void FetchAvatar()
-        {
-            s_Fetching = true;
-            try
-            {
-                var task = PlatformManager.instance.GetAvatar(AvatarSize.Medium);
-                if (task == null) { s_Fetching = false; return; }
-                SynchronizationContext ctx = SynchronizationContext.Current;
-                task.ContinueWith(t =>
-                {
-                    if (t.IsFaulted || t.IsCanceled) { s_Fetching = false; s_FailCount++; return; }
-                    if (ctx != null) ctx.Post(_ => Apply(t.Result), null);
-                    else Apply(t.Result);
-                });
-            }
-            catch (Exception ex)
-            {
-                s_Fetching = false; s_FailCount++;
-                BlueprintHubMod.log.Warn("GetAvatar: " + ex.GetType().Name);
-            }
-        }
-
-        static void Apply((int width, int height, byte[] data) avatar)
-        {
-            try
-            {
-                byte[] data = avatar.data;
-                if (data == null || data.LongLength == 0L || data.LongLength > MAX_AVATAR_BYTES)
-                {
-                    s_FailCount++;
-                    return;
-                }
-                LocalLibrary.EnsureDirs();
-                string file = Path.Combine(LocalLibrary.TempDir, AvatarFile);
-                if (!LocalLibrary.WriteBytes(file, data)) { s_FailCount++; return; }
-                AvatarUrl = "coui://" + LocalLibrary.CoverHost + "/" + AvatarFile;
-                BlueprintHubMod.log.Info("头像已就绪 " + avatar.width + "×" + avatar.height);
+                // 平台侧登录完成的这一刻是登录态最可能变化的时刻：把限流清零，让下一次 Tick 立刻读
+                s_NextCheck = -1f;
                 Systems.UI.BlueprintHubUISystem.BumpIfAny();
-            }
-            catch (Exception ex) { s_FailCount++; BlueprintHubMod.log.Warn("Apply avatar: " + ex.GetType().Name); }
-            finally { s_Fetching = false; }
+            });
         }
 
-        /// <summary>关面板不删（下次开还要用）；登出、模组卸载、游戏退出时删。</summary>
+        // ---------------- 老版本那张头像的清理 ----------------
+        //
+        // 0.8.0 需求 8 把头像换成「纯色底 + 署名首字母」，这一层不再向平台要任何图片：
+        //  · 少一条 GetAvatar 的网络/回调路径（性能与卸载安全两条红线都轻一点）；
+        //  · 界面上出现的是玩家自己起的名字的首字母，不是他的账号头像 —— 与「玩家账号不对外展示」这条更一致。
+        // 但**删除动作必须留着**：0.5.5~0.7.0 装过的机器上，%TEMP%\BlueprintHub 里可能还躺着一张
+        // account-avatar.png。模组卸载后那是一张没人认领的账号图片，属于必须扫掉的尾巴（需求 9）。
+
+        /// <summary>模组卸载 / 游戏退出 / 登出时调一次：删掉老版本可能留下的那张账号头像。</summary>
         public static void DeleteAvatar()
         {
             try
@@ -166,7 +134,6 @@ namespace BlueprintHub.Platform
                 if (File.Exists(file)) File.Delete(file);
             }
             catch (Exception ex) { BlueprintHubMod.log.Warn("delete avatar: " + ex.GetType().Name); }
-            AvatarUrl = string.Empty;
         }
     }
 }

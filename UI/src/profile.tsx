@@ -1,18 +1,20 @@
 import React from "react";
-import { cmd, type UiState } from "./api";
-import { IconOutbox, IconUpload, IconWarning, IconPencil, IconClose } from "./icons";
-import { CAT_COLOR } from "./api";
+import { avatarColor, CAT_COLOR, cmd, type DraftRow, type UiState } from "./api";
+import { C, IconClose, IconDownload, IconOutbox, IconPencil, IconUpload, IconWarning } from "./icons";
 import { Translate } from "./l10n";
+import { Card, CoverPlaceholder } from "./browse";
 
 /**
- * 本模组的个人页（需求 4：识别到已登录，点账号按钮就该到这里，而不是平台的资料页）。
+ * 个人页（需求 4：识别到已登录，点账号按钮就该到这里，而不是平台的资料页）。
  *
- * 三块内容：
- *  · 署名（昵称）+ 用户ID：昵称可改（0.6.0），本机立刻生效，之后每张蓝图的 authorName 就是它；
- *    「上服务器」走作者搬运那条路（ingest-draft 发布成 profiles/<用户ID>.json），客户端零凭据 ——
- *    所以这里把「工坊上的署名」读回来对照显示，玩家看得见同步到哪一步了。
- *  · 草稿箱 = 模组生成过、还没投递的蓝图（UploadService 写进 ModsData 的那些目录）
- *  · 我发布的 = 工坊目录里作者键等于本机作者键的那些条目
+ * 0.8.0 的三条改动：
+ *  · 需求 5：草稿箱与「我发布的」**各占一半**，两边都排成**一排两张**的卡片 ——
+ *    和首页那套是同一个形状、同一个组件（browse.Card），玩家学一次就会用。
+ *    每一项都能点：草稿点进上传视图接着改，已发布的点进详情页。
+ *    以前草稿箱是一行行文字表格，看着像日志而不像「我的东西」。
+ *  · 需求 9：这一屏有「退出登录」，而且是**二次确认**之后才退（退的是整个游戏的平台账号，不假装只退模组）。
+ *  · 需求 10：「改昵称」那颗按钮改叫「编辑」；用户ID 与它的值同排显示（不再一行标签一行值）。
+ *
  * 玩家账号本身不在这里显示：只出现「署名 + 16 位用户ID」，不出现 Paradox 账号名 / 邮箱 / SteamID。
  */
 
@@ -22,21 +24,73 @@ const fmtBytes = (n: number): string => {
   return (n / 1048576).toFixed(2) + " MB";
 };
 
-const DraftRow = ({ bpId, name, category, path, bytes, missing, createdAt, t }:
-  { bpId: string; name: string; category: string; path: string; bytes: number; missing: number; createdAt: string; t: Translate }) => (
-  <div className="bph-draft">
-    <div className="bph-draft-l">
-      {/* 玩家自己填的名字：原样显示，不进词条、不经翻译（需求 5） */}
-      <span className="bph-draft-n">{name}</span>
-      <span className="bph-draft-m">{category ? t("CAT_" + category) : category} · {fmtBytes(bytes)} · {createdAt}</span>
-      <span className="bph-draft-p" title={path}>{path}</span>
+/**
+ * 一张草稿卡片：借用首页那张卡的**同一套 class**（bph-card / bph-cover / bph-foot），
+ * 差别只有两处 —— 右下角那个数换成本地文件的字节数（草稿没有跨玩家的数可讲），
+ * 以及点开的目标是上传视图而不是详情页。
+ * 「待上架」那枚标记说的是本机真存在的一个文件（pending-publish.json），
+ * 也就是「按过上传工坊、等作者搬运」，不等于「已经上架」—— 话不能说满（需求 4 的口径）。
+ */
+const DraftCard = ({ d, t }: { d: DraftRow; t: Translate }) => {
+  const color = CAT_COLOR[(d.category || "").trim()] || C.accent;
+  const missing = d.missing > 0;
+  return (
+    <div className="bph-card" onClick={() => cmd("upform", d.bpId)} title={t("DRAFT_OPEN_TIP")}>
+      <div className="bph-cover">
+        {d.cover ? <img src={d.cover} alt="" /> : <CoverPlaceholder cats={d.category || ""} id={d.bpId} />}
+        <span className="bph-catbar" style={{ background: color }} />
+        <div className="bph-strip">
+          <span className="bph-area">{t("CARD_AREA_U", { u: String(d.areaU || 0) })}</span>
+          {missing
+            ? <div className="bph-stat" title={t("DUPLOAD_PARTIAL", { n: String(d.missing) })}>
+              <IconWarning size={13} color={C.action} />
+              <span className="bph-stat-n">{String(d.missing)}</span>
+            </div>
+            : null}
+          {d.queued === "1" ? <span className="bph-tag"><span>{t("DRAFT_QUEUED")}</span></span> : null}
+        </div>
+      </div>
+      <div className="bph-foot">
+        <span className="bph-name" title={d.name}>{d.name}</span>
+        <span className="bph-by"><span>{d.category ? t("CAT_" + d.category) : t("CAT_all")}</span></span>
+        <span className="bph-when">{fmtBytes(d.bytes)}</span>
+      </div>
     </div>
-    <div className="bph-draft-r">
-      {missing > 0 ? <span className="bph-draft-warn"><IconWarning size={12} /><span>{t("DUPLOAD_PARTIAL", { n: String(missing) })}</span></span> : null}
-      <span className="bph-chip bph-chip-flat">{bpId.substr(0, 10)}</span>
+  );
+};
+
+const NickRow = ({ t, nick, editing, draft, setDraft, setEditing, save }: {
+  t: Translate; nick: string; editing: boolean; draft: string;
+  setDraft: (v: string) => void; setEditing: (v: boolean) => void; save: () => void;
+}) => {
+  if (editing) {
+    return (
+      <div className="bph-nick-edit">
+        <input
+          className="bph-input bph-nick-in" type="text" value={draft} maxLength={48}
+          placeholder={t("NICK_PLACEHOLDER")} title={t("NICK_RULE")}
+          onInput={(e: any) => setDraft(String(e?.target?.value ?? ""))}
+          onChange={(e: any) => setDraft(String(e?.target?.value ?? ""))}
+          onKeyDown={(e: any) => { if (e && e.key === "Enter") save(); }}
+        />
+        <button type="button" className="bph-btn bph-btn-main" onClick={save}><span>{t("NICK_SAVE")}</span></button>
+        <button type="button" className="bph-btn" onClick={() => { setDraft(nick); setEditing(false); }}>
+          <IconClose size={12} /><span>{t("NICK_CANCEL")}</span>
+        </button>
+      </div>
+    );
+  }
+  return (
+    <div className="bph-p-namerow">
+      <div className="bph-p-name">{nick || t("ANONYMOUS")}</div>
+      {/* 需求 10：这颗从「改昵称」改叫「编辑」—— 它就在这块名字旁边，不必再说一遍改什么 */}
+      <button type="button" className="bph-btn bph-nick-btn" title={t("NICK_EDIT_TIP")}
+        onClick={() => setEditing(true)}>
+        <IconPencil size={12} /><span>{t("NICK_EDIT")}</span>
+      </button>
     </div>
-  </div>
-);
+  );
+};
 
 export const ProfileBody = ({ st, t }: { st: UiState; t: Translate }) => {
   const p = st.profile;
@@ -44,72 +98,70 @@ export const ProfileBody = ({ st, t }: { st: UiState; t: Translate }) => {
   const drafts = (p && p.drafts) || [];
   const mine = (p && p.mine) || [];
   const nick = (p && p.nick) || (acc?.author || "");
+  // 需求 9：登出之后这两栏都不能用。判据取 C# 那份（signedIn），不是前端自己记的旧登录态
+  const signed = p?.signedIn !== false && !!(acc && acc.loggedIn);
   const [editing, setEditing] = React.useState(false);
   const [draft, setDraft] = React.useState(nick);
   React.useEffect(() => { if (!editing) setDraft(nick); }, [nick, editing]);
   const save = () => { cmd("nick", draft); setEditing(false); };
   const server = (p && p.serverName) || "";
   const pending = !!(p && p.nickPending);
+
   return (
     <div className="bph-profile">
       <div className="bph-p-head">
-        <div className="bph-p-ava"><span>{(nick || acc?.authorId || "?").substr(0, 1).toUpperCase()}</span></div>
+        {/* 需求 8：头像 = 纯色底 + 署名首字母大写。平台头像不再取，所有玩家的头像由同一个算法画出来 */}
+        <div className="bph-p-ava" style={{ background: avatarColor(nick || acc?.authorId || "") }}>
+          <span>{(nick || acc?.authorId || "?").substr(0, 1).toUpperCase()}</span>
+        </div>
         <div className="bph-p-id">
-          {editing ? (
-            <div className="bph-nick-edit">
-              <input className="bph-input bph-nick-in" type="text" value={draft} maxLength={48}
-                onInput={(e: any) => setDraft(String(e?.target?.value ?? ""))}
-                onChange={(e: any) => setDraft(String(e?.target?.value ?? ""))} />
-              <button type="button" className="bph-btn bph-btn-main" onClick={save}><span>{t("NICK_SAVE")}</span></button>
-              <button type="button" className="bph-btn" onClick={() => { setDraft(nick); setEditing(false); }}>
-                <IconClose size={12} /><span>{t("NICK_CANCEL")}</span>
-              </button>
-            </div>
-          ) : (
-            <div className="bph-p-namerow">
-              <div className="bph-p-name">{nick || t("ANONYMOUS")}</div>
-              <button type="button" className="bph-btn bph-nick-btn" title={t("NICK_EDIT")}
-                onClick={() => setEditing(true)}>
-                <IconPencil size={12} /><span>{t("NICK_EDIT")}</span>
-              </button>
-            </div>
-          )}
+          {signed
+            ? <NickRow t={t} nick={nick} editing={editing} draft={draft} setDraft={setDraft} setEditing={setEditing} save={save} />
+            : <div className="bph-p-name">{nick || t("ANONYMOUS")}</div>}
+          {/* 需求 10：用户ID 的标签与值同一排（标签在左、值紧跟），不再各占一行 */}
           <div className="bph-p-key">{t("PROFILE_KEY")}<span className="bph-p-mono">{acc?.authorId || "—"}</span></div>
-          {/* 0.6.0：工坊上那份署名读回来对照 —— 玩家看得见「上服务器」走到哪一步 */}
-          {server && server === nick
-            ? <div className="bph-p-server bph-p-server-ok"><span>{t("NICK_SERVER_OK", { name: server })}</span></div>
-            : server
-              ? <div className="bph-p-server"><span>{t("NICK_SERVER_WAIT", { name: server })}</span></div>
-              : pending
-                ? <div className="bph-p-server"><span>{t("NICK_SERVER_WAIT_NONE")}</span></div>
-                : <div className="bph-p-server bph-p-dim"><span>{t("NICK_SERVER_NONE")}</span></div>}
-          <div className="bph-p-sign">{acc?.loggedIn ? t("PROFILE_SIGNED_IN") : t("PROFILE_NOT_SIGNED_IN")}</div>
+          {!signed
+            ? <div className="bph-p-server bph-p-dim"><span>{t("PROFILE_NOT_SIGNED_IN")}</span></div>
+            : server && server === nick
+              ? <div className="bph-p-server bph-p-server-ok"><span>{t("NICK_SERVER_OK", { name: server })}</span></div>
+              : server
+                ? <div className="bph-p-server"><span>{t("NICK_SERVER_WAIT", { name: server })}</span></div>
+                : pending
+                  ? <div className="bph-p-server"><span>{t("NICK_SERVER_WAIT_NONE")}</span></div>
+                  : <div className="bph-p-server bph-p-dim"><span>{t("NICK_SERVER_NONE")}</span></div>}
+        </div>
+        <div className="bph-p-ops">
+          {signed
+            ? <button type="button" className="bph-btn bph-btn-ghost" title={t("LOGOUT_TIP")} onClick={() => cmd("logout")}>
+              <span>{t("BTN_LOGOUT")}</span>
+            </button>
+            : <button type="button" className="bph-btn bph-btn-main" title={t("ACCOUNT_LOGIN_TIP")} onClick={() => cmd("account")}>
+              <span>{t("ACCOUNT_LOGIN")}</span>
+            </button>}
         </div>
       </div>
 
+      {/* 需求 5：两栏各 50%。flex:1 1 0（等分基准）+ 中缝各出一半（col-l 出右 9、col-r 出左 9），
+          这样两栏的**内宽**也相等 —— 只给一栏加 margin-right 的话，右边那栏会窄 18rem，卡片列数都可能不一致。 */}
       <div className="bph-p-cols">
-        <div className="bph-p-col">
+        <div className="bph-p-col bph-p-col-l">
           <div className="bph-sec-h"><IconOutbox size={14} /><span>{t("PROFILE_DRAFTS", { n: String(drafts.length) })}</span></div>
-          {/* 保留几张由 C# 说（UploadService.KEEP_DRAFTS）；这里以前拿 st.maxItems = 目录封顶 400，是一句假话 */}
           <div className="bph-p-note">{t("PROFILE_DRAFT_NOTE", { max: String(p?.draftKeep || 12) })}</div>
-          {drafts.length === 0
-            ? <div className="bph-p-empty">{t("PROFILE_DRAFTS_EMPTY")}</div>
-            : drafts.map((d) => (
-              <DraftRow key={d.bpId} bpId={d.bpId} name={d.name} category={d.category} path={d.path}
-                bytes={d.bytes} missing={d.missing} createdAt={d.createdAt} t={t} />))}
+          {!signed
+            ? <div className="bph-p-empty">{t("PROFILE_NEED_LOGIN")}</div>
+            : drafts.length === 0
+              ? <div className="bph-p-empty">{t("PROFILE_DRAFTS_EMPTY")}</div>
+              : <div className="bph-p-grid">{drafts.map((d) => <DraftCard key={d.bpId} d={d} t={t} />)}</div>}
         </div>
 
-        <div className="bph-p-col">
+        <div className="bph-p-col bph-p-col-r">
           <div className="bph-sec-h"><IconUpload size={14} /><span>{t("PROFILE_MINE", { n: String(mine.length) })}</span></div>
           <div className="bph-p-note">{t("PROFILE_MINE_NOTE")}</div>
-          {mine.length === 0
-            ? <div className="bph-p-empty">{t("PROFILE_MINE_EMPTY")}</div>
-            : mine.map((it) => (
-              <div key={it.id} className="bph-mine" onClick={() => cmd("detail", it.id)}>
-                <span className="bph-mine-dot" style={{ background: CAT_COLOR[(it.cats || "").split(",")[0]] || "#4bc3f1" }} />
-                <span className="bph-mine-n">{it.name}</span>
-                <span className="bph-mine-s">{it.downloads} · {it.likes}</span>
-              </div>))}
+          {!signed
+            ? <div className="bph-p-empty">{t("PROFILE_NEED_LOGIN")}</div>
+            : mine.length === 0
+              ? <div className="bph-p-empty">{t("PROFILE_MINE_EMPTY")}</div>
+              : <div className="bph-p-grid">{mine.map((it) => <Card key={it.id} it={it} t={t} lang={st.lang} />)}</div>}
         </div>
       </div>
     </div>

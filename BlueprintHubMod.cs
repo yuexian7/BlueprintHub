@@ -6,6 +6,7 @@ using Game.Input;
 using Game.Modding;
 using Game.SceneFlow;
 using BlueprintHub.Systems.UI;
+using BlueprintHub.Systems.Apply;
 using Unity.Entities;
 using UnityEngine;
 using UnityEngine.InputSystem;      // InputActionPhase 在这里（ProxyAction / ProxyBinding 在 Game.Input）
@@ -20,7 +21,7 @@ namespace BlueprintHub
     public class BlueprintHubMod : IMod
     {
         /// <summary>与 Properties/PublishConfiguration.xml 的 &lt;ModVersion&gt; 一致，由 scripts/verify.mjs 钉死。</summary>
-        public const string kVersion = "0.7.0";
+        public const string kVersion = "0.9.0";
 
         public const string MOD_NAME = nameof(BlueprintHub);
 
@@ -44,7 +45,12 @@ namespace BlueprintHub
         private bool m_QuitHooked;
         private bool m_OptionsRegistered;
         private bool m_HasUi;
+        private bool m_HasApply;
         private static string s_BoundPath;
+
+        /// <summary>套用投喂器在不在位。ApplyService 用它决定要不要接这次请求 ——
+        /// 系统没注册上（载入时世界没就绪）时队列不会有帧去投，那一次点击就永远停在「正在套用」。</summary>
+        public static bool HasApplyPump { get { BlueprintHubMod m = Instance; return m != null && m.m_HasApply; } }
 
         public void OnLoad(UpdateSystem updateSystem)
         {
@@ -124,6 +130,13 @@ namespace BlueprintHub
                     updateSystem.UpdateAt<BlueprintHubUISystem>(SystemUpdatePhase.UIUpdate);
                     World.DefaultGameObjectInjectionWorld.GetOrCreateSystemManaged<BlueprintHubUISystem>();
                     m_HasUi = true;
+
+                    // 套用（需求 11）的投喂器。为什么是 PreTool（逐条 FACT，见 Systems/Apply 的类注释）：
+                    // 生成系统在 Modification1/2、应用系统在 ApplyTool，而 PreTool 这两者都早 ——
+                    // 本帧建的定义本帧就被生成，下一帧开头拆掉，正好「只生成一次」，不需要猜它漂到哪一帧。
+                    updateSystem.UpdateAt<BlueprintHubApplySystem>(SystemUpdatePhase.PreTool);
+                    World.DefaultGameObjectInjectionWorld.GetOrCreateSystemManaged<BlueprintHubApplySystem>();
+                    m_HasApply = true;
                 }
                 else log.Warn("世界未就绪：UI 系统未注册，面板不会出现。");
             }
@@ -253,6 +266,11 @@ namespace BlueprintHub
             try { Workshop.DetailService.CancelAll(); } catch (Exception ex) { log.Warn("detail cancel: " + ex.GetType().Name); }
             try { Workshop.ProfileService.CancelAll(); } catch (Exception ex) { log.Warn("profile cancel: " + ex.GetType().Name); }
             try { Systems.UI.DistrictUploadSection.JsHookOk = false; } catch (Exception) { }
+            // 套用（需求 11）：卸载时最要紧的是**别再往世界里写东西**。投喂器停在当前这一步、
+            // 把自己建的定义实体拆干净，后台那份计划作废（世代号 ++，它下一帧自己看见）。不这么做的话，
+            // 模组 dll 没了而世界里还挂着带模组组件类型的定义实体 = 游戏每次存档都要抱怨一次。
+            try { BlueprintHubApplySystem.Shutdown(); } catch (Exception ex) { log.Warn("apply shutdown: " + ex.GetType().Name); }
+            try { Workshop.ApplyService.CancelAll(); } catch (Exception ex) { log.Warn("apply cancel: " + ex.GetType().Name); }
 
             // 词条源按官方成对接口摘掉（FACT：LocalizationManager.RemoveSource，见上面的字段注释）
             try
@@ -293,6 +311,7 @@ namespace BlueprintHub
             catch (Exception ex) { log.Warn("UnregisterInOptionsUI: " + ex.GetType().Name); }
             m_OptionsRegistered = false;
             m_HasUi = false;
+            m_HasApply = false;
             BlueprintHubSetting.Instance = null;
             Instance = null;
         }

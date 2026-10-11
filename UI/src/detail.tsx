@@ -1,20 +1,22 @@
 import React from "react";
 import { CAT_COLOR, cmd, coverPlan, CoverPlan, type DetailState, type ItemCard, type UiState } from "./api";
-import { IconArea, IconBox, IconDownload, IconHeart, IconSpinner, IconWarning } from "./icons";
+import { IconArea, IconBack, IconBox, IconDownload, IconSpinner, IconWarning } from "./icons";
 import { LArgs, Translate, prettyCount } from "./l10n";
 
 /**
  * 蓝图详情页（需求 7，0.5.5 重排版面：图 2/3 + 信息 1/3）。
  *
  * 两条纪律不变：
- *  · **这里不放任何"看起来能套"的暗示**。套用（M4）要往玩家世界里造实体，
- *    没在实机验过之前把它做成一个可点的按钮，等于拿别人的存档当试验田。
+ *  · **数字与状态一律来自 C#**（`detail.apply` 那一块是 ApplyService 的直接投影，前端不攒第二份）。
  *  · 玩家数据（名称 / 作者 / 描述 / 区名）一律原样渲染，**不进 t()** ——
  *    它们是别人打出来的字，不是界面文案，被机器翻译改一次就永久失真（需求 5）。
  *
- * 0.5.5 需求 5 加的一块：地形晕渲预览。游戏里道路 / 建筑 / 摆件的放置预览是各自工具自带的，
- * 地形没有可编程的预览钩子（TerrainToolSystem 的预览是跟鼠标的笔刷圈），所以预览自己带 ——
- * 把蓝图地形节里那张 cm 精度的高差网格解出来画成晕渲图，放在 2/3 的图区里。
+ * 0.8.0 这一屏的两处改动：
+ *  · 需求 4：**点赞整条撤了**，包括那颗心形按钮和「本机已点过」这种只有开发者机器才懂的状态句。
+ *    留下的那一个数是套用次数（工坊那份账 + 本机套过的次数），它不可点。
+ *  · 需求 11：「下载 / 套用」是真的能用的两颗 —— 套用要玩家先**选中一块市辖区**当落点，
+ *    所以那颗按钮旁边始终有一句说清落点从哪来；进度、跳过、撤销都按 C# 的实数说话。
+ *  · 需求 2：这张蓝图是我发的 → 给一颗「编辑」，点它带着原来的字段回上传视图（不再回区面板重走一遍）。
  */
 
 const fmtBytes = (n: number): string => {
@@ -93,21 +95,68 @@ const TerrainPreview = ({ d, t }: { d: DetailState; t: Translate }) => {
   const cells = tr.cells || 24;
   const bytes = b64Bytes(tr.b64);
   if (bytes.length < cells * cells) return null;
+  // 0.9.0 需求 7：地形预览从「平面灰度格」升级成**等距 3D 块**（本地渲染，不依赖任何外部地图服务）。
+  // 每个格子的高程 h（0..255）画成一根「柱子」：顶面菱形 + 左右两个可见侧面的等距投影。
+  // 块数封顶：24×24 全画是 1728 个多边形，Cohtml 的 SVG 能吃但没必要 —— 采样到 ≤16×16，
+  // 地图轮廓和山体走势都在，节点数只有全量版的四分之一（性能红线：只在这一屏存在，且只在详情页）。
+  const step = Math.max(1, Math.ceil(cells / 16));
+  const cols = Math.floor(cells / step);
+  const hw = 12;                       // 等距菱形半宽
+  const hh = 6;                        // 等距菱形半高
+  const heightScale = 46;              // 高程 → 视觉高度的缩放（占满预览框的中部，留顶）
+  const originX = cols * hw + 14;
+  const originY = 16;
   const rects: React.ReactElement[] = [];
-  for (let y = 0; y < cells; y++) {
-    for (let x = 0; x < cells; x++) {
-      const v = bytes[y * cells + x];
-      rects.push(<rect key={y * cells + x} x={x} y={y} width="1.02" height="1.02"
-        fill={"rgb(" + v + "," + v + "," + v + ")"} />);
+  const groundY = (ix: number, iy: number) => (ix + iy) * hh + originY;
+  // 高程 → 山体色：低处草绿 → 中段土黄 → 高处亮白（雪线），按 h 在两端之间线性插值
+  const heightColor = (h: number): [string, string] => {
+    const low: [number, number, number] = [52, 105, 74];
+    const mid: [number, number, number] = [166, 142, 90];
+    const high: [number, number, number] = [226, 230, 236];
+    let c: [number, number, number];
+    if (h < 0.5) {
+      const t = h / 0.5;
+      c = [
+        Math.round(low[0] + (mid[0] - low[0]) * t),
+        Math.round(low[1] + (mid[1] - low[1]) * t),
+        Math.round(low[2] + (mid[2] - low[2]) * t),
+      ];
+    } else {
+      const t = (h - 0.5) / 0.5;
+      c = [
+        Math.round(mid[0] + (high[0] - mid[0]) * t),
+        Math.round(mid[1] + (high[1] - mid[1]) * t),
+        Math.round(mid[2] + (high[2] - mid[2]) * t),
+      ];
+    }
+    return ["rgb(" + c[0] + "," + c[1] + "," + c[2] + ")", "rgb(" + Math.round(c[0] * 0.62) + "," + Math.round(c[1] * 0.62) + "," + Math.round(c[2] * 0.62) + ")"];
+  };
+  // 行主序遍历：等距投影里 (ix+iy) 大的格子靠前，让它们后画 —— 后画的盖先画的，山体前后关系才对
+  for (let iy = 0; iy < cols; iy++) {
+    for (let ix = 0; ix < cols; ix++) {
+      const v = bytes[(iy * step) * cells + (ix * step)] / 255;
+      const gy = groundY(ix, iy);
+      const topY = gy - v * heightScale;
+      const [col, dark] = heightColor(v);
+      const top = [ix * hw * 2 - iy * hw * 2 + originX - hw, topY - hh, ix * hw * 2 - iy * hw * 2 + originX, topY, ix * hw * 2 - iy * hw * 2 + originX + hw, topY + hh, ix * hw * 2 - iy * hw * 2 + originX, topY + hh * 2].join(",");
+      const left = [(ix * hw * 2 - iy * hw * 2 + originX) - hw, topY + hh, (ix * hw * 2 - iy * hw * 2 + originX), topY + hh * 2, (ix * hw * 2 - iy * hw * 2 + originX), gy + hh * 2, (ix * hw * 2 - iy * hw * 2 + originX) - hw, gy + hh].join(",");
+      const right = [(ix * hw * 2 - iy * hw * 2 + originX) + hw, topY + hh, (ix * hw * 2 - iy * hw * 2 + originX), topY + hh * 2, (ix * hw * 2 - iy * hw * 2 + originX), gy + hh * 2, (ix * hw * 2 - iy * hw * 2 + originX) + hw, gy + hh].join(",");
+      rects.push(
+        <g key={iy * cols + ix}>
+          <polygon points={left} fill={dark} />
+          <polygon points={right} fill={dark} />
+          <polygon points={top} fill={col} stroke={dark} strokeWidth="0.6" />
+        </g>
+      );
     }
   }
   return (
     <div className="bph-terr">
       <div className="bph-terr-h">{t("TERRAIN_TITLE")}</div>
       <div className="bph-terr-img">
-        <svg className="bph-terr-svg" viewBox={"0 0 " + cells + " " + cells}
+        <svg className="bph-terr-svg" viewBox={"0 0 " + (cols * hw * 2 + 28) + " " + (cols * hh * 2 + heightScale + 28)}
           preserveAspectRatio="none" xmlns="http://www.w3.org/2000/svg">
-          <rect width={cells} height={cells} fill="#0d151f" />
+          <rect width={(cols * hw * 2 + 28)} height={(cols * hh * 2 + heightScale + 28)} fill="#0d151f" />
           {rects}
         </svg>
       </div>
@@ -157,6 +206,36 @@ export const DetailBody = ({ st, t }: { st: UiState; t: Translate }) => {
   const modded = assets.filter((a) => a.modId || a.modName);
   const nick = it.author || t("ANONYMOUS");
   const args: LArgs = { u: it.u || "0", tiles: it.tiles || "0" };
+  const ap = d.apply;
+  // 需求 11：套用的落点 = 玩家此刻在游戏里选中的那块市辖区。这个真值只在 C# 有一份
+  //（district.selected），这里只读不判 —— 自己再判一次迟早和后端打架。
+  const onDistrict = !!(st.district && st.district.selected);
+  const busy = !!(ap && ap.phase === "busy");
+  // 英文键 → 词条（需求 6 的口径：桥里只走键，句子在这里取）。
+  // 键清单与 C# 那两处逐条对过：ApplyService.Set/Finish 与 BlueprintHubApplySystem.Fail ——
+  // 认不出的一律落 APPLY_FAIL，并在那一行后面把原始键贴出来（技术串不是文案，不进词条，但排障要看得到）。
+  const APPLY_KEYS: { [k: string]: string } = {
+    "not-downloaded": "APPLY_NOT_DOWNLOADED",
+    "no-anchor": "APPLY_NEEDS_ANCHOR",
+    "tool-busy": "APPLY_TOOL_BUSY",
+    "nothing-to-place": "APPLY_NO_ASSETS",
+    "assets-unresolved": "APPLY_NO_ASSETS",
+    "empty": "APPLY_NO_ASSETS",
+    "no-prefab-db": "APPLY_NO_PREFABS",
+    "rejected": "APPLY_REJECTED",
+    "nothing-to-undo": "APPLY_UNDO_NONE",
+    "bad-id": "APPLY_FAIL",
+    "unloaded": "APPLY_FAIL",
+    "no-system": "APPLY_FAIL",
+  };
+  const failKey = (k: string): string => {
+    if (!k) return "APPLY_FAIL";
+    if (k.indexOf("too-big") === 0) return "APPLY_TOO_BIG";
+    if (k.indexOf("decode") === 0) return "APPLY_BROKEN";
+    const head = k.split(":")[0];
+    return APPLY_KEYS[head] || "APPLY_FAIL";
+  };
+  const failTech = (k: string): string => (k && k.indexOf(":") > 0 ? k : "");
 
   return (
     <div className="bph-detail">
@@ -167,20 +246,72 @@ export const DetailBody = ({ st, t }: { st: UiState; t: Translate }) => {
         </div>
         <div className="bph-dstrip">
           <span className="bph-chip bph-chip-flat">{t("CARD_AREA", args)}</span>
-          <span className="bph-dstat"><IconHeart size={13} filled={it.liked} /><span className="bph-dstat-n">{prettyCount(it.likes, st.lang)}</span></span>
-          <span className="bph-dstat"><IconDownload size={13} /><span className="bph-dstat-n">{prettyCount(it.downloads, st.lang)}</span></span>
+          {/* 0.8.0 需求 4：这一屏也只剩一个数 = 套用次数。没有「点一下 +1」这种东西。 */}
+          <span className="bph-dstat" title={t("APPLIES_TIP")}>
+            <IconDownload size={13} /><span className="bph-dstat-n">{prettyCount(it.applies || 0, st.lang)}</span>
+          </span>
           <span className="bph-dstat"><IconArea size={13} /><span className="bph-dstat-n">{it.assets}</span></span>
         </div>
-        {/* 0.7.0 需求 4：那两个数字到底是什么，紧贴在它们下面一句，不让玩家靠猜 */}
-        <div className="bph-dstats"><span>{t("STATS_NOTE")}</span></div>
         <TerrainPreview d={d} t={t} />
-        {/* 需求 7：能不能套、缺什么，这里就说什么；不藏 */}
+        {/* 需求 11：能不能套、缺什么、正在套到第几条，这里就说什么；不藏也不假装成功 */}
         <div className="bph-dapply">
           <div className="bph-dapply-t">{t("APPLY_TITLE")}</div>
-          <div className="bph-dapply-s">{t("APPLY_NOTE")}</div>
           {modded.length
             ? <div className="bph-dapply-m"><IconWarning size={13} /><span>{t("APPLY_NEEDS_MOD", { n: String(modded.length) })}</span></div>
             : <div className="bph-dapply-m bph-dapply-ok"><span>{t("APPLY_VANILLA")}</span></div>}
+          {/* 这两句是「本版做到哪」的实话，不是错误：套用不动地形，也不改区界 */}
+          <div className="bph-dapply-s"><span>{t("APPLY_NO_COST")}</span></div>
+          {d.terrain && d.terrain.b64 ? <div className="bph-dapply-s"><span>{t("APPLY_SKIP_TERRAIN")}</span></div> : null}
+
+          {ap && ap.phase === "busy"
+            ? <div className="bph-dapply-row"><IconSpinner size={13} />
+              <span>{t("APPLY_PROGRESS", { q: String(ap.queued || 0), m: String(ap.planTotal || 0) })}</span></div>
+            : null}
+          {ap && ap.phase === "done"
+            ? <div className="bph-dapply-row bph-dapply-ok"><IconArea size={13} />
+              <span>{t("APPLY_DONE", {
+                o: String(ap.objects || 0), r: String(ap.edges || 0),
+                z: String(ap.zones || 0), n: String(ap.undoCount || 0),
+              })}</span></div>
+            : null}
+          {ap && ap.phase === "failed" && ap.detail
+            ? <div className="bph-dapply-row bph-dapply-bad"><IconWarning size={13} /><span>{t(failKey(ap.detail))}</span></div>
+            : null}
+          {/* 带冒号的那一种（prefab-query:NetPiece / apply:23）是**排障用的原始键**，不是文案：
+              句子已经按上面的词条说完了，这一行小字给玩家复制给我们查问题用。没有冒号的（no-anchor 之类）
+              本来就是词条的索引，贴出来只会变成一句半生不熟的英文。 */}
+          {ap && ap.phase === "failed" && failTech(ap.detail)
+            ? <div className="bph-state-tech">{failTech(ap.detail)}</div>
+            : null}
+          {ap && ap.skipped
+            ? <div className="bph-dapply-s"><span>{t("APPLY_SKIPPED", { n: String(ap.skipped) })}</span></div>
+            : null}
+
+          <div className="bph-btn-row">
+            {!d.downloaded
+              ? <div className="bph-btn bph-btn-main" onClick={() => cmd("dl", it.id)}>
+                <IconDownload size={13} /><span>{t("BTN_DOWNLOAD")}</span></div>
+              : <div className={"bph-btn bph-btn-main" + (busy || !onDistrict ? " bph-btn-off" : "")}
+                title={onDistrict ? t("APPLY_GO_TIP") : t("APPLY_NEEDS_ANCHOR")}
+                onClick={() => { if (!busy && onDistrict) cmd("apply", it.id); }}>
+                <IconArea size={13} /><span>{t("BTN_APPLY")}</span></div>}
+            {/* 需求 2：只有我自己发过的那几张有「编辑」—— 点它带着原来的名字/类型/简介回上传视图 */}
+            {d.mine
+              ? <div className="bph-btn" onClick={() => cmd("upform", it.id)}><span>{t("BTN_EDIT")}</span></div>
+              : null}
+            {d.apply && d.apply.canUndo
+              ? <div className="bph-btn bph-btn-warn" onClick={() => cmd("applyundo")}><span>{t("APPLY_UNDO")}</span></div>
+              : null}
+            <div className="bph-spacer" />
+            {/* 需求 1（0.9.0）：下载完之后这颗「已下载的蓝图」是玩家唯一的去处，
+                所以它不能和「编辑」长得一样 —— 用左栏那颗同一套强调色，一点就进本机库那一屏。 */}
+            {d.downloaded
+              ? <div className="bph-btn bph-btn-lib" onClick={() => cmd("lib")}>
+                <IconBox size={13} /><span>{t("BTN_LIBRARY")}</span></div>
+              : null}
+          </div>
+          {/* 落点那一句话只在**还没选中区**的时候说：选中之后它就是废话，而按钮已经不灰了 */}
+          {!onDistrict ? <div className="bph-dapply-s"><span>{t("APPLY_NEEDS_ANCHOR")}</span></div> : null}
         </div>
       </div>
 
@@ -228,8 +359,7 @@ export const DetailBody = ({ st, t }: { st: UiState; t: Translate }) => {
         </div>
 
         <div className="bph-btn-row">
-          <div className="bph-btn" onClick={() => cmd("back")}><IconBox size={14} /><span>{t("BTN_BACK")}</span></div>
-          <div className="bph-btn" onClick={() => cmd("like", it.id)}><span>{it.liked ? t("CARD_LIKED_TIP") : t("CARD_LIKE_TIP")}</span></div>
+          <div className="bph-btn" onClick={() => cmd("back")}><IconBack size={14} /><span>{t("BTN_BACK")}</span></div>
         </div>
       </div>
     </div>

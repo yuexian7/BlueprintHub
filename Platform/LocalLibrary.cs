@@ -34,6 +34,42 @@ namespace BlueprintHub.Platform
 
         public static string DraftsDir { get { return Path.Combine(Root, "drafts"); } }
 
+        /// <summary>
+        /// 0.8.0 需求 6：已下载蓝图的一份本机账本（state/library.json）。
+        /// 蓝图本体在 ContentDir/&lt;bpId&gt;/，这份只存「下载过哪些 + 下载那会儿目录里的那行卡片数据 + 时间」，
+        /// 所以断网/工坊挂了也照样能列出「已下载的蓝图」并再套一次。
+        /// </summary>
+        public static string LibraryFile { get { return Path.Combine(StateDir, "library.json"); } }
+
+        /// <summary>0.8.0 需求 4：本机套用次数（state/applies.json，蓝图 ID → 次数）。只在本机，不外发。</summary>
+        public static string AppliesFile { get { return Path.Combine(StateDir, "applies.json"); } }
+
+        /// <summary>每张已下载蓝图的一个目录：meta.json + 五个分节 + 封面。</summary>
+        public static string ContentOf(string bpId) { return Path.Combine(ContentDir, SafeSegment(bpId)); }
+
+        /// <summary>截图收件（0.8.0 需求 5）：从本机图片拷进来的副本，跟着草稿走，不进 Mods 目录。</summary>
+        public static string PreviewOf(string bpId) { return Path.Combine(ContentOf(bpId), "preview"); }
+
+        /// <summary>
+        /// 能安全进路径的一段：只留 [A-Za-z0-9._-]，并且**永远不接受 ".." 与分隔符**。
+        /// 玩家输入的标题/简介绝不走到这里（口径见 UploadService 的注释）；这里防的是公共数据面里的脏 ID。
+        /// </summary>
+        public static string SafeSegment(string s)
+        {
+            if (string.IsNullOrEmpty(s)) return "x";
+            StringBuilder sb = new StringBuilder(s.Length);
+            for (int i = 0; i < s.Length && sb.Length < 64; i++)
+            {
+                char c = s[i];
+                bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+                    || c == '-' || c == '_' || c == '.';
+                if (ok) sb.Append(c);
+            }
+            string r = sb.ToString();
+            if (r.Length == 0 || r.StartsWith(".", StringComparison.Ordinal)) return "x";
+            return r;
+        }
+
         public static void EnsureDirs()
         {
             TryMk(ContentDir); TryMk(BlobCacheDir); TryMk(StateDir); TryMk(DraftsDir); TryMk(TempDir);
@@ -45,16 +81,12 @@ namespace BlueprintHub.Platform
             catch (Exception ex) { BlueprintHubMod.log.Warn("mkdir " + dir + " failed: " + ex.GetType().Name); }
         }
 
-        /// <summary>退出 / 落盘入口：把内存态计数写盘（votes.json，原子替换见 WriteText）。</summary>
+        /// <summary>退出 / 落盘入口：把内存态计数写盘（applies.json，原子替换见 WriteText）。</summary>
         public static void Flush(string reason)
         {
             EnsureDirs();
-            try
-            {
-                Workshop.CatalogService cs = Workshop.CatalogService.Instance;
-                if (cs != null && cs.VoteBook != null) cs.VoteBook.SaveIfDirty();
-            }
-            catch (Exception ex) { BlueprintHubMod.log.Warn("Flush(" + reason + ") votes: " + ex.GetType().Name); }
+            try { Workshop.CatalogService.FlushLedgers(); }
+            catch (Exception ex) { BlueprintHubMod.log.Warn("Flush(" + reason + ") ledgers: " + ex.GetType().Name); }
         }
 
         public static string ReadText(string file)

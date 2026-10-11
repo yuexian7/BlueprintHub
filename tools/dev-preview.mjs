@@ -14,18 +14,28 @@
  *   ?demo=12 才生成 12 条合成条目，纯粹为了拍布局（这条路径不会进任何产物，也不会写进仓库）。
  *
  * 0.4.0 起这个台子还要替「市辖区面板」站位：
- *   registry.extend(...) 在预览台里是真的实现的（见下面 sectionMap / renderDistrict），
- *   所以 ?dpanel=1 能把 DistrictUploadSectionView 按游戏给它的那 10 个字符串属性画出来 ——
- *   上传按钮、表单、busy→done 的流转、失败态都能在开机之前拍到。采集本身不在这里测（没有 ECS）。
+ *   registry.extend(...) 与 registry.get(...) 在预览台里是真的实现的（见下面 sectionMap / renderDistrict），
+ *   所以 ?dpanel=1 能把区面板画出来 —— 包括 0.8.0 需求 1 那条主路：
+ *   预览台在 sectionMap 里备着游戏那一排（`Game.UI.InGame.ActionsSection`），前端把它包住之后
+ *   我们的按钮就出现在「拆除」旁边，同时发 actok|1，台子据此**不再渲染**我们那条独立 section
+ *   （与 C# 的 `visible = JsHookOk && !ActionRowTaken` 同一条判据）。
+ *   采集与套用都不在这里测（没有 ECS），这里测的是**版面、状态机与命令链**。
  *
  * 可选参数：BPH_PREVIEW_CATALOG=<dev-catalog 路径>  PORT=8765
- *   ?lang=zh-HANS|zh-HANT|en-US   ?cat=park  ?area=small  ?sort=createdDesc  ?page=2  ?q=xx  ?like=<id>
+ *   ?lang=zh-HANS|zh-HANT|en-US   ?cat=park  ?area=small  ?sort=createdDesc  ?page=2  ?q=xx
  *   ?status=loading|error|empty   ?native=0  ?neighbors=0 ?alpha=0.9 ?demo=15
  *   ?dpanel=1 拍市辖区面板    ?logged=1 已登录    ?nohook=1 钩子没挂上（拍主面板兜底入口）
- *   ?uphase=busy|done|failed 直落某一态   ?upfail=1 点上传后走失败   ?upmissing=1 完成态带缺采提示
+ *   ?noact=1 「删除那一排包不住」（拍兜底那条独立 section）
+ *   ?lib=1 本机已下载那一屏    ?dl=<bpId> 标记成已下载    ?applied=<bpId> 本机套过的次数
  *   ?view=list|detail|profile|upload 直落某一屏（需求 4/7）；?did=<bpId> 指定详情看哪张；?derr=no-response 拍详情失败态
- *   ?dist=<区名>  ?areaU=<u 数>
+ *   ?apply=idle|busy|done|failed|undo 详情页那一块的套用状态（需求 11）  ?nodistrict=1 当前没选中区
+ *   ?dist=<区名>  ?areaU=<u 数>  ?districts=<a,b,c> 上传视图里那几块可选的地
  *   ?nick=<本机署名>  ?servernick=<工坊上那份>（给了就算已发布）  ?nickpend=1 待搬运档还在 —— 0.6.0 昵称四态
+ *   ?uphase=busy|done|failed 采集某一态    ?upmissing=1 带缺采提示    ?upname=<草稿名> ?upqueued=1 已排投递
+ *   ?shot=1 上传视图已经收进封面 + 两张截图    ?shoterr=too-big|full|io 拍收件失败那一行
+ *   ?confirm=logout 直接摊开二次确认那一层（需求 9）
+ *   ?viz=none|wait|fail|ready 左边那块 3D 面貌图的四态（0.9.0 需求 10）
+ *   ?vizseed=N 换一幅（对应那颗「换一幅」）   ?coverviz=1 封面已经用上 3D 面貌图
  *   ?act=click:<css>;clickN:<css>=<n>;text:<css>=<值>;wait:<ms> —— 页面自己把动作跑一遍，配 tools/shot.mjs 拍「点下去之后」
  */
 import fs from "node:fs";
@@ -53,15 +63,34 @@ const TILE_M2 = TILE_EDGE_M * TILE_EDGE_M;          // 388508.31
 const U_EDGE_M = 8;
 const U_M2 = U_EDGE_M * U_EDGE_M;                    // 64
 // 0.4.0：「全部」+ 7 类（作者点名：产业区不叫工业区、文教区不只等于教育、公共区一分为二、去掉混合区）
-const CAT_IDS = ["residential", "commercial", "industrial", "park", "education", "transit", "public_service"];
-const SORT_IDS = ["weekly", "uploadTime", "createdDesc", "createdAsc", "areaDesc", "areaAsc", "nameAsc", "nameDesc"];
-const AREA_IDS = ["all", "small", "medium", "large"];
+// 0.8.0 需求 7：面积三档变四档。**这三张清单与四档判据都从 Bpc/CatalogKit.cs 现读**（见 readIf 之后那段），
+// 台子要是硬编码，C# 改了档位预览台就永远拍不出新那一档 —— 0.7.0 之前 check-copy 也犯过同样的错。
 // 0.5.0 需求 6：一排 4 张 × 5 排 = 20。这是**兜底值**，真生效的是 index.json 的 pageSize（见 buildState）：
 // 预览台要是硬编码 20，就永远测不出「线上索引还是 15」这种分页错位。
 const PAGE_SIZE_DEFAULT = 20;
-const areaClassOf = (m2) => { const u = Math.round(m2 / U_M2); return u < 1000 ? "small" : u <= 4000 ? "medium" : "large"; };
 
 const readIf = (p) => { try { return fs.readFileSync(p, "utf8"); } catch { return null; } };
+
+// ---------------- 与 C# 同源的那几张清单 ----------------
+const KIT = readIf(path.join(ROOT, "Bpc/CatalogKit.cs")) || "";
+/** `public static readonly string[] X = { "a", "b" };` → ["a","b"]（跨行也能抓：字符类本来就吃换行） */
+const idsOf = (name) => ((KIT.match(new RegExp(name + "\\s*=\\s*\\{([^}]*)\\}", "m")) || [, ""])[1].match(/"([^"]+)"/g) || [])
+  .map((s) => s.slice(1, -1));
+const numOf = (name, dft) => { const m = KIT.match(new RegExp(name + "\\s*=\\s*(\\d+)L?")); return m ? Number(m[1]) : dft; };
+const CAT_IDS = idsOf("CategoryIds");
+const SORT_IDS = idsOf("SortIds");
+const AREA_IDS = idsOf("AreaIds");
+const AREA_SMALL_MAX_U = numOf("SMALL_MAX_U", 2000);
+const AREA_MEDIUM_MAX_U = numOf("MEDIUM_MAX_U", 6000);
+const AREA_LARGE_MAX_U = numOf("LARGE_MAX_U", 24000);
+if (!CAT_IDS.length || !SORT_IDS.length || AREA_IDS.length < 2) {
+  console.error("✗ 从 Bpc/CatalogKit.cs 读不出 CategoryIds / SortIds / AreaIds —— 预览台会拿着旧清单拍新界面");
+  process.exit(2);
+}
+/** 与 CatalogKit.AreaClass 同判据（工坊 build-catalog 的 areaClassOf 也是这一条）：u<2000 / ≤6000 / ≤24000 / 超大 */
+const areaClassOfU = (u) => (u < AREA_SMALL_MAX_U ? "small" : u <= AREA_MEDIUM_MAX_U ? "medium"
+  : u <= AREA_LARGE_MAX_U ? "large" : "xlarge");
+const areaClassOf = (m2) => areaClassOfU(Math.round(m2 / U_M2));
 
 /** 顶栏那个版本号必须是真的：直接从 BlueprintHubMod.cs 读 kVersion，免得预览台拍出一张撒谎的图。 */
 function modVersion() {
@@ -142,18 +171,22 @@ async function loadLive() {
 }
 
 /** 合成条目：只给 ?demo=N 用（拍布局），字段与 catalog 的 item 同形。 */
+const hex8 = (n) => (n >>> 0).toString(16).padStart(8, "0");
+/** 作者键的形状 = IdentityKit 那 16 位十六进制；每三张里有一张是「我」发的，个人页才拍得出「我发布的」。 */
+const demoAuthor = (i) => (i % 3 === 0 ? "0f1e2d3c4b5a6978" : hex8(i * 2654435761) + hex8(i * 40503 + 7));
 function demoItems(n) {
   const NAMES_ZH = ["河滨住宅街区", "站前商业圈", "老城产业片区", "临港仓储区", "大学路文教片", "中心公园生活圈", "枢纽立交镇", "山景别墅湾"];
   const out = [];
   for (let i = 0; i < n; i++) {
     const cat = CAT_IDS[i % CAT_IDS.length];
-    // 面积铺满三档（<1000u / 1000~4000u / >4000u），否则「面积筛选 + 面积排序」在预览台里拍不出差异
+    // 面积铺满**四档**（<2000 / ≤6000 / ≤24000 / 超大），否则需求 7 那一档在预览台里根本拍不到
     const u = [40, 320, 900, 1800, 3200, 6100, 14000, 42000][i % 8];
     out.push({
-      id: `demo-${i}-${cat}`, author: `7656119800000${1000 + i}`, authorName: i % 4 === 0 ? "" : "测试作者" + i,
+      id: `demo-${i}-${cat}`, author: demoAuthor(i), authorName: i % 4 === 0 ? "" : "Tester " + i,
       name: NAMES_ZH[i % NAMES_ZH.length] + " " + (i + 1), categories: [cat],
       areaClass: areaClassOf(u * U_M2), areaM2: u * U_M2,
-      likes: i * 7 % 53, downloads: i * 11 % 97, hotTotal: i * 31, hotWeekly: (i * 17) % 41,
+      // 0.8.0 需求 4：catalog 里那个数就叫 downloads（= 套用次数），点赞字段整条没有了
+      downloads: i * 11 % 97, hotTotal: i * 31, hotWeekly: (i * 17) % 41,
       createdAt: new Date(Date.now() - (i * 47 + 3) * 864e5).toISOString(),
       updatedAt: new Date(Date.now() - (i * 11 + 1) * 36e5).toISOString(),
       cover: "", assetCount: 20 + i * 3, desc: "预览台合成数据，只为拍布局。",
@@ -187,12 +220,14 @@ function agoParts(iso) {
 
 // 列表项 → 卡片字段：C# 的 WriteItem 是这个形状的唯一出处，详情/个人页里复用它（同一个函数 = 同一份口径）
 function cardOf(it, src) {
-  const liked = session.votes.has("L" + it.id), used = session.votes.has("D" + it.id);
   const ago = agoParts(it.updatedAt);
+  // 0.8.0 需求 4：卡片只有一个数 = 套用次数（工坊那份账 + 这台机器自己套过的次数），
+  // 与 WriteItem 里 `it.Downloads + svc.LocalApplies(it.Id)` 同一条加法。liked/used 那套本机去重标记整条撤了。
+  const applies = (it.downloads || 0) + (session.applies.get(it.id) || 0);
   return {
     id: it.id, name: it.name, author: it.authorName || "", authorId: it.author,
     cover: src.from === "demo" ? "" : (it.cover ? "files/" + it.cover : ""),
-    likes: it.likes + (liked ? 1 : 0), downloads: it.downloads + (used ? 1 : 0), liked, used,
+    applies,
     areaM2: it.areaM2, tiles: tilesValue(it.areaM2), u: uValue(it.areaM2),
     areaClass: it.areaClass || areaClassOf(it.areaM2),
     areaClassSlug: "AREA_" + (it.areaClass || areaClassOf(it.areaM2)),
@@ -204,21 +239,78 @@ function cardOf(it, src) {
 // ---------------- 假 C# 侧：一条 GetState + 一条 Cmd ----------------
 const session = {
   category: "", search: "", area: "all", sort: "weekly", page: 1,
-  forceStatus: "", votes: new Set(), toast: null, demo: 0, lang: "zh-HANS", opacity: 1, closed: false,
-  // 账号 / 挂钩 / 上传：这三块 0.4.0 才有，预览台把它们做成可 URL 驱动的，方便逐态截图
-  loggedIn: false, avatar: "", hook: true,
-  // 0.5.0 需求 4/7：面板有三屏。视图与那两屏的数据都由台子持有（= C# 的位置），前端不留副本。
-  view: "list",                       // list | detail | profile
+  forceStatus: "", toast: null, demo: 0, lang: "zh-HANS", opacity: 1, closed: false,
+  // 账号 / 挂钩：预览台不碰平台，只把登录态做成 URL 可驱动的（需求 8：这一层已经**没有头像**了）
+  loggedIn: false, hook: true,
+  // 0.8.0 需求 1：那颗按钮并进「删除」那一排了没有。台子里默认「并上了」，
+  // 因为要拍的正是玩家点名的那个位置；?noact=1 才退回自己那一行（C# 靠 actok 决定送不送数据）。
+  actionRow: true,
+  // 需求 6：左栏最下面那颗 —— 列表数据源是工坊还是本机已下载
+  lib: false,
+  view: "list",                       // list | detail | profile | upload
   authorId: "0f1e2d3c4b5a6978",       // 16 位作者键：个人页用它挑「我发布的」，与真机同一形状
-  // 0.6.0：昵称四件套。nick = 本机 state/author.json 里那一个；serverName/serverKnown = 从
-  // 工坊 profiles/<authorKey>.json 读回来的（读不到 = serverKnown false）；nickPending = 待搬运档在不在。
-  nick: "本机作者", serverName: "", serverKnown: false, nickPending: false,
+  // 0.6.0：昵称三态。0.8.0 需求 8 之后署名**必须是英文起头的 ASCII**（头像取首字母），
+  // 所以这里的默认值也跟着改成 ASCII —— 台子留着中文署名的话，拍出来的头像就不符合真机判据了。
+  nick: "Yuexian", serverName: "", serverKnown: false, nickPending: false,
+  // 需求 9：二次确认那一层（现在只有登出用）。句子在 C# 那侧只有 slug，这里同一口径。
+  confirm: { id: "", titleSlug: "", bodySlug: "" },
+  // 需求 4/6/11：本机那两个账本 —— 这台机器套过几次（进 applies）、下载过哪些（进库）
+  applies: new Map(), downloaded: new Set(),
   detail: { open: false, loading: false, error: "", bpId: "" },
   upload: { phase: "idle", detail: "", path: "", bpId: "", name: "", cover: "", missing: 0, bytes: 0, seq: 0 },
-  district: { name: "滨江新区", areaU: "12480" },
+  // 需求 11：详情页那一块的套用状态（字段 = ApplyService.WriteBlock 发出去的那一份）
+  apply: { phase: "idle", bpId: "", detail: "", planTotal: 0, queued: 0, skipped: 0, canUndo: false, undoCount: 0, anchor: "" },
+  // 需求 1/2：当前选中的是不是市辖区、叫什么、多大（那颗按钮与面积数字都画在删除那一排里）
+  district: { selected: true, name: "滨江新区", areaU: 12480 },
+  // 需求 2：「重新选择区域」那一列（真机由 DistrictGeometry.Rescan 出，四档面积各给一块好拍筛选）
+  districts: [
+    { i: 0, name: "滨江新区", areaU: 12480 },
+    { i: 1, name: "旧城中心", areaU: 820 },
+    { i: 2, name: "湖东新区", areaU: 26500 },
+    { i: 3, name: "港区", areaU: 5200 },
+  ],
+  picked: 0,
+  // 上传视图那张表单（需求 3：值归 C# 存，前端不留第二份）+ 收件进来的图（需求 5）
+  form: { editing: false, bpId: "", name: "", cat: "", desc: "", created: "" },
+  cover: "", shots: [], shotErr: "",
+  // 0.9.0 需求 8：面板内截图选择器（列 persistentDataPath/Screenshots 的假数据）
+  picks: [], pickErr: "", pickScan: false,
+  // 0.9.0 需求 10：左边那块 3D 面貌图。vizState 用 ?viz=none|wait|fail 逼出另外三态，
+  // vizSeed 换一次 = 「换一幅」换一张图（真机上由 C# 的 DistrictViz 换种子）。
+  vizState: "ready", vizSeed: 1,
+  // 个人页草稿箱：?drafts=N 造 N 张合成草稿（两栏各 50% 的版面要能拍到「一排两张」）；
+  // savedDrafts 是这台「假机器」按过保存至草稿箱之后真攒下来的那几张
+  draftCount: 0, savedDrafts: [],
 };
 let source = null;   // { index, items, from }
 let sourceAt = 0;
+
+/** UploadService 那三个图片上限与草稿箱保留数：**从 C# 现读**，免得界面把旧数字当规格说出来。 */
+const UP = (() => {
+  const src = readIf(path.join(ROOT, "Workshop/UploadService.cs")) || "";
+  // 值写成 `2L * 1024L * 1024L` 这种算式，所以先按字符白名单整段取出来再算：
+  // 匹配只允许 数字 / L / 乘号 / 空白 —— 别的字符（哪怕有人把常量写成 1<<20）都会退回默认值而不是被执行。
+  const num = (name, dft) => {
+    const m = src.match(new RegExp(name + "\\s*=\\s*([0-9Ll*\\s]+);"));
+    if (!m) return dft;
+    const expr = m[1].replace(/[Ll\s]/g, "");
+    if (!/^[0-9*]+$/.test(expr)) return dft;
+    const v = Number(Function('"use strict";return (' + expr + ")")());
+    return Number.isFinite(v) && v > 0 ? v : dft;
+  };
+  return {
+    coverMaxKb: Math.round(num("MAX_COVER_BYTES", 2 * 1048576) / 1024),
+    shotMaxKb: Math.round(num("MAX_THUMB_BYTES", 6 * 1048576) / 1024),
+    shotMax: num("MAX_THUMBS", 6),
+    draftKeep: num("KEEP_DRAFTS", 12),
+  };
+})();
+const RING_POLYS = [
+  [[60, 120], [420, 90], [700, 210], [880, 420], [760, 780], [430, 900], [150, 760], [40, 420]],
+  [[120, 80], [520, 60], [760, 300], [700, 640], [380, 860], [100, 640], [60, 320]],
+  [[40, 300], [300, 60], [640, 60], [900, 300], [900, 640], [640, 900], [300, 900], [40, 640]],
+  [[200, 120], [600, 140], [820, 420], [620, 820], [240, 800], [100, 460]],
+];
 
 async function getSource(demo) {
   if (demo > 0) return { index: { pageSize: PAGE_SIZE_DEFAULT, total: demo }, items: demoItems(demo), from: "demo" };
@@ -229,14 +321,17 @@ async function getSource(demo) {
 }
 
 async function buildState() {
-  advanceUpload();                     // 上传模拟跟着「出一次状态」走一格（见 advanceUpload 的注释）
+  advanceApply();                      // 套用的 busy→done 按「出一次状态走一格」推进（见 advanceApply 的注释）
   const src = await getSource(session.demo);
-  const closed = !!session.closed;
-  let pool = [...src.items];
+  // 需求 6：同一个左栏、同一套筛选，数据源可以是工坊目录，也可以是**本机已下载**。
+  // 与 C# 一样：两条列表过同一条筛排算式，不会出现「工坊页能筛、本机页筛不动」。
+  const libOn = !!session.lib;
+  let pool = libOn ? src.items.filter((x) => session.downloaded.has(x.id)) : [...src.items];
+  const libTotal = pool.length;
   if (session.category) pool = pool.filter((x) => (x.categories || []).includes(session.category));
   if (session.area !== "all") pool = pool.filter((x) => x.areaClass === session.area);
   const q = session.search.trim().toLowerCase();
-  if (q) {
+  if (q && !libOn) {
     const score = (x) => {
       const n = (x.name || "").toLowerCase();
       if (n === q) return 1000; if (n.startsWith(q)) return 600; if (n.includes(q)) return 400;
@@ -268,6 +363,8 @@ async function buildState() {
   const slice = pool.slice((page - 1) * pageSize, page * pageSize).map((it) => cardOf(it, src));
 
   let status = session.forceStatus || (total === 0 ? (src.index && src.index.total === 0 ? "empty" : "noresult") : "ready");
+  // 需求 6：本机库是空的 ≠ 工坊是空的 —— C# 给的状态字面量是 "library"，说的话与引导的下一步都不一样
+  if (libOn && !session.forceStatus && libTotal === 0) status = "library";
   if (status === "error") session.forceStatus = "";   // 一次性的：点重试就恢复
   return {
     seq: Date.now(), visible: !session.closed, opacity: session.opacity, lang: session.lang,
@@ -280,13 +377,18 @@ async function buildState() {
     truncated: false, maxItems: 20 * pageSize,
     // 需求 6 那句换算提示的两个数：C# 由常量现算（cellM=8、tileU≈6070.4），这里同一口径
     cellM: String(U_EDGE_M), tileU: tileUValue(),
-    // 需求 4：顶栏那颗按钮 = 个人资料；未登录显示「登录」，登录后显示头像
-    account: { loggedIn: session.loggedIn, avatar: session.avatar, author: session.loggedIn ? session.nick : "", authorId: session.authorId },
-    // 需求 2：市辖区面板那条钩子挂没挂上（没挂上时主面板要出兜底入口）
-    hooks: { districtSection: session.hook },
-    // seq/ticks/auto/pinned 只属于预览台自己的推进逻辑，C# 的 upload 块没有这几项 ——
-    // 不发出去，免得桥层契约被台子带歪（前端读到多余字段是察觉不到问题的，直到实机对不上）
-    upload: (({ seq, ticks, auto, pinned, ...rest }) => rest)(session.upload),
+    // 需求 6：这一屏的数据源（前端据此把左栏最下面那颗写成「返回社区工坊」还是「已下载的蓝图」）
+    lib: libOn,
+    // 顶栏那颗按钮 = 个人资料（需求 8：**这一层没有 avatar 这个字段了**，头像是署名首字母画出来的）
+    account: { loggedIn: session.loggedIn, author: session.nick, authorId: session.authorId },
+    // 需求 1/2：两条腿各自回执。没挂上时主面板出兜底入口；并进删除那一排时我们那条 section 不送数据
+    hooks: { districtSection: session.hook, actionRow: session.actionRow },
+    // 需求 1：按钮画在删除那一排里 = 只在选中的是市辖区时出现，判据只有 C# 这一份
+    district: { selected: session.district.selected, name: session.district.name, areaU: session.district.areaU },
+    // 需求 9：二次确认那一层（id 空 = 没有确认框开着）
+    confirm: session.confirm.id ? { ...session.confirm } : undefined,
+    // 桥层到这里为止：0.8.0 之后**没有** upload 这个字段了（采集状态不再常驻在按钮上），
+    // 表单那一屏的数据全在 uploadview 里，只在站着那一屏才发出去（需求 8：列表页每帧的 JSON 不该被撑胖）
     toast: session.toast || undefined,
     // 需求 8：左栏最上面是「全部」（不显示定义），其下 7 类各带 DESC_* 词条键
     categories: [
@@ -315,24 +417,66 @@ async function buildState() {
     view: session.view,
     detail: session.view === "detail" ? detailPayload(src) : undefined,
     profile: session.view === "profile" ? profilePayload(src) : undefined,
-    uploadview: session.view === "upload" ? uploadViewPayload() : undefined,
+    uploadview: session.view === "upload" ? uploadViewPayload(src) : undefined,
   };
 }
 
-/** 上传视图（0.5.5 需求 4）：区界轮廓是 0..1000 的 "x,y;x,y"，这里给一条确定的假区界。 */
-function uploadViewPayload() {
-  const ring = [];
-  const poly = [[60, 120], [420, 90], [700, 210], [880, 420], [760, 780], [430, 900], [150, 760], [40, 420]];
-  for (const [x, y] of poly) ring.push(x + "," + y);
+/** 当前挑中的那块地（需求 2：表单里换一块地，面积与轮廓都跟着重算）。 */
+function pickedDistrict() {
+  const d = session.districts;
+  const i = Math.max(0, Math.min(session.picked, d.length - 1));
+  return d[i] || { i: 0, name: session.district.name, areaU: session.district.areaU };
+}
+/** 区界轮廓：0..1000 的 "x,y;x,y"。每块地一条确定的多边形，换区要看得出轮廓真的跟着变了。 */
+function ringOf(index) {
+  const poly = RING_POLYS[Math.abs(index) % RING_POLYS.length];
+  return poly.map(([x, y]) => x + "," + y).join(";");
+}
+
+/**
+ * 上传视图（0.8.0 需求 2/3/5 重做）：字段 = C# WriteUpload 的那一份，一个不多一个不少。
+ * 采集状态不再出现在这一屏的常驻文字里（需求 2）；图片是封面 + 截图两条独立的路（需求 5）。
+ */
+/**
+ * 左边那块「3D 面貌图」的状态（0.9.0 需求 10）。
+ *
+ * 台子里没有模组在跑，采不到真的区，所以按名字哈希造一张**形状对得上**的等距图 ——
+ * 要看的是「图铺满那块 845×520 的框、区界描边在、换一幅真的换了一张」，
+ * 渲染算法本身由 tests/t3 钉（那边能离线跑真的 Bpc/VizSvg）。
+ */
+function vizPayload() {
+  const st = session.vizState || "ready";
+  if (st === "none" || st === "wait" || st === "fail") return { url: "", state: st, seed: session.vizSeed };
+  return { url: `coui://blueprinthubcovers/viz-${session.vizSeed}.svg`, state: "ready", seed: session.vizSeed };
+}
+
+function uploadViewPayload(src) {
+  const d = pickedDistrict();
+  const f = session.form;
+  // 「编辑」工坊上那一张（详情页那颗）：字段从目录里那条抄回来 —— 与 C# PrepareEdit 同一条路
+  if (f.pending) {
+    const it = src.items.find((x) => x.id === f.pending);
+    if (it) {
+      f.name = it.name; f.cat = (it.categories || [])[0] || CAT_IDS[0];
+      f.desc = it.desc || ""; f.created = String(it.createdAt || "").slice(0, 10); f.editing = true;
+    }
+    f.pending = "";
+  }
   return {
-    districtName: session.district.name,
-    ring: ring.join(";"),
-    areaU: session.district.areaU,
-    tiles: (Math.round((session.district.areaU / 6070.44) * 100) / 100).toFixed(2),
-    phase: session.upload.phase, detail: session.upload.detail,
-    draftPath: session.upload.path, bpId: session.upload.bpId,
-    missing: String(session.upload.missing || 0), bytes: String(session.upload.bytes || 0),
+    editing: !!f.editing, bpId: f.bpId || "", name: f.name || "", cat: f.cat || "",
+    desc: f.desc || "", created: f.created || "",
+    districtName: d.name, areaU: d.areaU,
+    tiles: d.areaU > 0 ? tilesValue(d.areaU * U_M2) : "",
+    ring: ringOf(session.picked),
+    viz: vizPayload(),
+    districts: session.districts.map((o, i) => ({ i, name: o.name, areaU: o.areaU, picked: i === session.picked })),
+    cover: session.cover, shots: session.shots.map((s) => ({ url: s.url, bytes: s.bytes })),
+    shotMax: UP.shotMax, coverMaxKb: UP.coverMaxKb, shotMaxKb: UP.shotMaxKb,
+    shotErr: session.shotErr,
+    pickErr: session.pickErr, pickScan: session.pickScan, pickTotal: session.pickTotal || 0,
+    picks: session.picks.map((p) => ({ i: p.i, name: p.name, kb: p.kb, days: p.days })),
     loggedIn: session.loggedIn ? "1" : "0",
+    bytes: String(session.upload.bytes || 0), missing: String(session.upload.missing || 0),
   };
 }
 
@@ -397,26 +541,92 @@ function detailPayload(src) {
     widthM: 640 + seed(320), depthM: 512 + seed(260),
     counts: { segments: 812 + seed(400), nodes: 233 + seed(90), buildings: 96 + seed(60), props: 140 + seed(70), trees: 511 + seed(300), zones: 74 + seed(40) },
     sections, assets, totalBytes: sections.reduce((a, x) => a + x.bytes, 0),
+    // 需求 2/6/11：这一屏要知道三件事 —— 是不是我发的（才给「编辑」）、本机库有没有它（下载 vs 套用）、套用到哪了
+    mine: it.author === session.authorId,
+    downloaded: session.downloaded.has(it.id),
+    apply: applyPayload(it.id),
   };
 }
 
-/** 个人页：草稿箱（本机目录）+ 我发布的（作者键等于本机键的那些）。 */
+/**
+ * 套用那一块（需求 11）：字段与 ApplyService.WriteBlock 一份不多一份不少。
+ * 预览台没有 ECS，所以进度是假的；但**相位机**是真的（idle→busy→done/failed、撤销、跳过数），
+ * 界面那几行的出现顺序要在开机之前先排一遍。
+ */
+function applyPayload(bpId) {
+  const a = session.apply;
+  const p = pickedDistrict();
+  const out = {
+    phase: a.bpId === bpId || !a.bpId ? a.phase : "idle",
+    bpId: a.bpId || "", detail: a.detail || "", planTotal: a.planTotal || 0, queued: a.queued || 0,
+    skipped: a.skipped || 0, canUndo: !!a.canUndo, undoCount: a.undoCount || 0, anchor: p.name,
+  };
+  if (out.phase === "done" || out.phase === "busy") {
+    out.objects = a.objects || 0; out.edges = a.edges || 0; out.zones = a.zones || 0;
+    out.terrain = a.terrain || 0; out.unresolved = a.unresolved || 0; out.steps = a.steps || 0;
+    out.skippedSections = a.skippedSections || "";
+  }
+  return out;
+}
+
+/** 一次确定值的套用计划（同一个 bpId 每次拍出同一组数，截图才可比对）。 */
+function fakePlan(bpId) {
+  const h = parseInt(String(bpId).replace(/[^0-9a-f]/gi, "").slice(-4) || "0", 16) || 97;
+  const n = (mod, add) => add + (Math.abs(h) % mod);
+  return {
+    planTotal: n(180, 420), objects: n(90, 120), edges: n(120, 260), zones: n(40, 60),
+    terrain: n(600, 900), unresolved: n(9, 0), steps: n(60, 200),
+    skipped: n(7, 0), skippedSections: "terrain,areas",
+  };
+}
+
+/**
+ * 个人页：草稿箱（本机目录）+ 我发布的（作者键等于本机键的那些）。
+ * 0.8.0 需求 5：草稿那一栏要和工坊列表同一种卡片，所以每行都得凑齐封面/面积/是否已排投递。
+ */
 function profilePayload(src) {
   const mine = src.items.filter((x) => x.author === session.authorId).slice(0, 40).map((x) => cardOf(x, src));
-  const u = session.upload;
-  const drafts = [];
-  if (u.phase === "done" && u.bpId) {
-    drafts.push({
-      bpId: u.bpId, name: u.name || "未命名蓝图", category: "residential", path: u.path,
-      bytes: u.bytes, createdAt: new Date().toISOString().slice(0, 10), missing: u.missing,
-    });
-  }
+  const drafts = draftRows();
   return {
-    open: true, drafts, mine, draftsBytes: drafts.reduce((a, x) => a + x.bytes, 0), draftKeep: 12,
+    open: true, drafts, mine, draftsBytes: drafts.reduce((a, x) => a + x.bytes, 0), draftKeep: UP.draftKeep,
+    // 需求 9：没登录时这两栏都不能用（浏览/下载/套用照旧），判据由 C# 发下来
+    signedIn: session.loggedIn,
     // 0.6.0：昵称 + 工坊上那份署名的对照（真机由 ProfileService 从 profiles/<用户ID>.json 读回来）
     nick: session.nick, serverName: session.serverKnown ? session.serverName : "",
     serverKnown: session.serverKnown, nickPending: session.nickPending,
   };
+}
+
+/**
+ * 草稿箱那几行：按过「保存至草稿箱」的那几张排在最前（需求 3：存完立刻在个人页看得见），
+ * 然后是 ?uphase=done 那张「刚采完」的 fixture，最后 ?drafts=N 补 N 张合成草稿 ——
+ * 只为把「一排两张、两栏各 50%」的版面拍到饱和。
+ */
+function draftRows() {
+  const out = [...session.savedDrafts];
+  const u = session.upload;
+  if (u.phase === "done" && u.bpId && !out.some((d) => d.bpId === u.bpId)) {
+    out.push({
+      bpId: u.bpId, name: u.name || "Unnamed", category: session.form.cat || CAT_IDS[0], path: u.path,
+      bytes: u.bytes, createdAt: new Date().toISOString().slice(0, 10), missing: u.missing,
+      cover: u.cover, areaU: pickedDistrict().areaU, queued: session.upQueued ? "1" : "0",
+    });
+  }
+  for (let i = 0; i < session.draftCount; i++) {
+    const bpId = fakeBpIdSeed(i + 1);
+    const du = [12480, 820, 26500, 5200, 900, 31000][i % 6];
+    out.push({
+      bpId, name: "Draft " + (i + 1) + " " + ["Riverside", "Old Town", "Harbour", "Campus", "Junction", "Park"][i % 6],
+      category: CAT_IDS[i % CAT_IDS.length],
+      path: "%USERPROFILE%/AppData/LocalLow/Colossal Order/Cities Skylines II/ModsData/BlueprintHub/drafts/" + bpId,
+      bytes: 3 * 1048576 + i * 512 * 1024, createdAt: new Date(Date.now() - (i * 3 + 1) * 864e5).toISOString().slice(0, 10),
+      missing: i % 4 === 1 ? 2 : 0,
+      // 每三张留一张没有封面图：占位图案那一格也要在草稿箱里拍到（与工坊列表同一个组件）
+      cover: i % 3 === 2 ? "" : shotUrl("cover", i),
+      areaU: du, queued: i % 5 === 0 ? "1" : "0",
+    });
+  }
+  return out;
 }
 
 async function onCmd(raw) {
@@ -429,14 +639,14 @@ async function onCmd(raw) {
   else if (kind === "sort") { session.sort = arg; session.page = 1; }
   else if (kind === "page") session.page = Number(arg) || 1;
   else if (kind === "retry") session.forceStatus = "";
-  else if (kind === "like" || kind === "dl") {
-    const k = kind === "like" ? "L" : "D";
-    if (session.votes.has(k + arg)) session.toast = { id: ++toastId, slug: "VOTE_DUP", kind: "warn" };
-    else {
-      session.votes.add(k + arg);
-      session.toast = { id: ++toastId, slug: kind === "like" ? "VOTE_LIKE_DONE" : "VOTE_USE_DONE", kind: "ok" };
-    }
+  // 0.8.0 需求 4：界面上不存在「点一下 +1」这种东西了（客户端写不了公共数据面）。
+  // 卡片与详情页那颗 = **下载**（搬进本机库），与 C# 的 `case "dl"` 同一条。
+  else if (kind === "dl") {
+    session.downloaded.add(arg);                     // 已经在库里也不报错：C# 那边给的是同一句 DL_DONE
+    session.toast = { id: ++toastId, slug: "DL_DONE", kind: "ok" };
   }
+  // 需求 6：左栏最下面那颗 = 换数据源（工坊 ↔ 本机已下载），不是换一个筛选
+  else if (kind === "lib") { session.lib = !session.lib; session.page = 1; }
   // 0.5.0 需求 7：点卡片 = 进详情页。真实现里 C# 会去拉 blueprints/<作者>/<bpId>/meta.json；
   // 预览台用「一次状态刷新 = 一格」的口径模拟在飞状态（?detailbusy=1 时先显示加载态，好截图）。
   else if (kind === "detail") {
@@ -446,35 +656,278 @@ async function onCmd(raw) {
     else session.detail.loading = false;
   }
   // 需求 4：已登录时点右上角那颗 = 进**模组自己的**个人页（真实现不再打平台账号页）
-  else if (kind === "profile") { session.view = "profile"; session.profile.open = true; }
-  else if (kind === "back") { session.view = "list"; session.detail = { open: false, loading: false, error: "", bpId: "" }; }
-  // 0.5.5 需求 4：市辖区面板那颗按钮把人带进上传视图（真实现里 C# 还会先验有没有选中区）
-  else if (kind === "upform") { session.view = "upload"; }
-  // 需求 4：顶栏那颗按钮 = 个人资料。预览台不能真登录（也不该真登录），点一下就把登录态翻面 ——
-  // 目的是「未登录显示登录 / 已登录显示头像」两态都能拍到，不是冒充平台流程。
-  else if (kind === "account") { session.loggedIn = true; session.avatar = session.avatar || "/files/avatar.svg"; }
-  else if (kind === "logout") { session.loggedIn = false; session.avatar = ""; }
-  // 0.6.0：改昵称。判据与 C# 的 UploadService.SanitizeNick + SaveAuthorName 逐字一致
-  // （去掉控制字符与 | " 反斜杠，两端 trim，4..48 字；空格与 < ' 保留 —— 与蓝图名同一口径），
-  // 保存成功后本机立刻生效，并留一份「待搬运」标记 —— 工坊上那份要等作者跑 ingest-draft 才会更新。
+  else if (kind === "profile") { session.view = "profile"; }
+  else if (kind === "back") { session.view = "list"; session.confirm = EMPTY_CONFIRM; session.detail = { open: false, loading: false, error: "", bpId: "" }; }
+  // 需求 2/3：那颗按钮把人带进上传视图；带 bpId = 「编辑」那一张（草稿或我自己发的蓝图）
+  else if (kind === "upform") openUpload(arg);
+  // 需求 8/9：顶栏那颗按钮。预览台不能真登录（也不该真登录），点一下只把登录态翻面 ——
+  // 目的是「未登录显示登录 / 已登录显示首字母头像」两态都能拍到，不是冒充平台流程。
+  else if (kind === "account") { session.loggedIn = true; }
+  // 需求 9：登出**必须**先摊开二次确认（退的是整个游戏的平台账号），按下「确认」才真退
+  else if (kind === "logout") { session.confirm = { id: "logout", titleSlug: "LOGOUT_TITLE", bodySlug: "LOGOUT_BODY" }; }
+  else if (kind === "confirmno") { session.confirm = EMPTY_CONFIRM; }
+  else if (kind === "confirm") {
+    if (arg === session.confirm.id) {
+      session.confirm = EMPTY_CONFIRM;
+      session.loggedIn = false;
+      session.view = "list";                          // 需求 9：退出之后回到首页
+      session.toast = { id: ++toastId, slug: "LOGOUT_DONE", kind: "ok" };
+    } else session.confirm = EMPTY_CONFIRM;           // 对不上号（过期的一次确认）：什么都不做
+  }
+  // 0.6.0：改昵称。判据与 C# 的 UploadService.SanitizeNick + CheckNick 逐条一致：
+  // 去掉控制字符与 | " 反斜杠 → 两端 trim → 4..48 字 → **首字符必须是英文字母、其余只用 ASCII 白名单**
+  // （需求 8：头像取首字母，非拉丁文字取不出来，界面上会变成一个空白块）。
   else if (kind === "nick") {
-    const name = String(arg).replace(/[\u0000-\u001f|"\\]/g, "").trim();
-    if (name.length < 4 || name.length > 48) session.toast = { id: ++toastId, slug: "NICK_BAD", kind: "warn" };
+    const raw = String(arg);
+    const trimmed = raw.trim();
+    let name = raw.replace(/[\u0000-\u001f|"\\]/g, "").replace(/[^A-Za-z0-9 ._-]/g, "").trim();
+    if (name.length < 4 || name.length > 48) {
+      // 与 C# SaveAuthorName 同一条改判：字数够了却被洗光 = 原因在「只能用英文」，不在长度
+      if (trimmed.length >= 4 && name.length < trimmed.length) session.toast = { id: ++toastId, slug: "NICK_BAD_CHAR", kind: "warn" };
+      else session.toast = { id: ++toastId, slug: "NICK_BAD_LEN", kind: "warn" };
+    } else if (!/^[A-Za-z][A-Za-z0-9 ._-]*$/.test(name)) session.toast = { id: ++toastId, slug: "NICK_BAD_CHAR", kind: "warn" };
     else {
       session.nick = name; session.nickPending = true; session.serverKnown = false; session.serverName = "";
       session.toast = { id: ++toastId, slug: "NICK_SAVED", kind: "ok" };
     }
   }
+  else if (kind === "nickcancel") { /* C# 那边是 UploadService.Reset()：撤销待发布的那份改动，台子里没有暂存层 */ }
 
-  // 需求 2：市辖区面板的上传按钮。这里没有 ECS，采集用定时模拟：busy → done（?upfail=1 则 failed），
-  // 为的是把「表单收起 → 进度 → 草稿路径」这条 UI 流转拍全（真采集只能在游戏里验）。
-  else if (kind === "upload") runUpload(arg);
-  else if (kind === "uploadreset") session.upload = { ...IDLE_UPLOAD, seq: session.upload.seq + 1 };
+  // 需求 2：「重新选择区域」那一列。真机在这里扫一次存档（Rescan），台子里那份清单本来就是现成的，
+  // 所以这条命令只当作「点开下拉」的回执；换块地靠 pick，面积与轮廓立刻按挑中的那块重算。
+  else if (kind === "districts") { /* 见上：台子不模拟扫描耗时 */ }
+  else if (kind === "pick") {
+    const n = Number(arg);
+    if (Number.isFinite(n)) {
+      session.picked = Math.max(0, Math.min(session.districts.length - 1, n));
+      const d = pickedDistrict();
+      session.district = { selected: true, name: d.name, areaU: d.areaU };
+    }
+  }
+
+  // 需求 5：收件进来的图。真机走游戏自己的文件浏览器（这里弹不出系统对话框），
+  // 台子就按同一个契约补一张确定名的图：封面一条路、截图另一条路、能删能调顺序。
+  else if (kind === "shotcover") { session.cover = shotUrl("cover", 0); session.shotErr = ""; session.toast = { id: ++toastId, slug: "SHOT_OK", kind: "ok" }; }
+  // 0.9.0 需求 10：「换一幅」= 换种子；「和3D面貌图一样」= 封面直接用左边那张那个地址
+  else if (kind === "vizregen") { session.vizSeed = (session.vizSeed % 4) + 1; session.vizState = "ready"; }
+  else if (kind === "coverviz") {
+    const v = vizPayload();
+    if (v.state === "ready" && v.url) { session.cover = v.url; session.shotErr = ""; session.toast = { id: ++toastId, slug: "SHOT_OK", kind: "ok" }; }
+    else session.shotErr = "io";
+  }
+  else if (kind === "shotthumb") {
+    if (session.shots.length >= UP.shotMax) {
+      session.shotErr = "full";
+      session.toast = { id: ++toastId, slug: "SHOT_FULL", kind: "warn" };
+    } else {
+      session.shots.push({ url: shotUrl("shot", session.shots.length), bytes: 180000 + session.shots.length * 42000 });
+      session.shotErr = "";
+      session.toast = { id: ++toastId, slug: "SHOT_OK", kind: "ok" };
+    }
+  }
+  else if (kind === "shotdel") {
+    const n = Number(arg);
+    if (n < 0) session.cover = "";
+    else if (n < session.shots.length) session.shots.splice(n, 1);
+  }
+  else if (kind === "shotmove") {
+    const [a, b] = String(arg).split(":").map(Number);
+    if (Number.isFinite(a) && Number.isFinite(b) && a >= 0 && b >= 0 && a < session.shots.length && b < session.shots.length) {
+      const t = session.shots[a]; session.shots[a] = session.shots[b]; session.shots[b] = t;
+    }
+  }
+  // 0.9.0 需求 8：面板内截图选择器。shots = 打开选择器时扫一次目录（假数据，同步给出即可）；
+  // shotpick = 点了一行，arg = 「序号|1封面 0截图」→ 复用 shotthumb/shotcover 的收件路。
+  else if (kind === "shots") {
+    if (!session.picks.length) {
+      session.pickScan = false; session.pickErr = "";
+      session.picks = [
+        { i: 0, name: "Screenshot 2026-10-09 12.00.00.png", kb: "1872 KB", days: 0 },
+        { i: 1, name: "Screenshot 2026-10-08 21.33.12.png", kb: "2048 KB", days: 1 },
+        { i: 2, name: "Screenshot 2026-10-07 09.15.44.png", kb: "1520 KB", days: 2 },
+        { i: 3, name: "Screenshot 2026-10-05 18.02.01.png", kb: "2310 KB", days: 4 },
+      ];
+      session.pickTotal = 4;
+    }
+  }
+  else if (kind === "shotpick") {
+    const [i, cov] = String(arg).split(":").map((x) => Number(x));
+    const row = session.picks[i];
+    if (row) {
+      if (cov === 1) { session.cover = shotUrl("cover", i); session.shotErr = ""; }
+      else {
+        if (session.shots.length >= UP.shotMax) { session.shotErr = "full"; }
+        else { session.shots.push({ url: shotUrl("shot", i), bytes: 180000 + i * 42000 }); session.shotErr = ""; }
+      }
+      session.toast = { id: ++toastId, slug: "SHOT_OK", kind: "ok" };
+    }
+  }
+
+  // 需求 11：套用 / 撤销。这里没有 ECS，投喂是假的，但**相位机**按 ApplyService 的次序走：
+  // idle → busy（进度一格一格）→ done（带撤销数）；没选中区 = 直接被 no-anchor 挡下。
+  else if (kind === "apply") runApply(arg);
+  else if (kind === "applyundo") {
+    if (!session.apply.canUndo) session.toast = { id: ++toastId, slug: "APPLY_UNDO_NONE", kind: "warn" };
+    else { session.apply.canUndo = false; session.apply.phase = "idle"; session.apply.undoCount = 0; }
+  }
+  // 需求 3/5：那张表单的三条出口 —— form（只把值存回后端）/ draft（保存至草稿箱）/ publish（上传工坊）
+  else if (kind === "submit") submitForm(arg);
+
   else if (kind === "hookok") session.hook = arg !== "0";
-  else if (kind === "close") console.log("  （预览台不关面板，方便一直看）");
+  // 需求 1：那颗按钮并进「删除」那一排了没有。C# 收到 1 就不再送我们那条独立 section（免得出现两颗）
+  else if (kind === "actok") session.actionRow = arg === "1";
+  // 0.9.0 需求 4：关 / 开面板在预览台里也要真的生效 —— 以前这两条是 no-op，
+  // 于是「重开还是不是那一屏、表单里打的字还在不在」根本没法用 verify-ui 钉住。
+  // session.closed → buildState 的 visible:!closed，与 C# 的 SetVisible 同一条语义。
+  else if (kind === "close") { session.closed = true; console.log("  （预览台：面板已关，左上角入口方块回来了）"); }
+  else if (kind === "open") { session.closed = false; console.log("  （预览台：面板已开）"); }
+  else if (kind === "toggle") { session.closed = !session.closed; console.log("  （预览台：面板切换 → " + (session.closed ? "关" : "开") + "）"); }
+  else if (kind) console.warn("  ⚠ 预览台不认识的命令：" + kind + " —— C# 的 OnCmd 里有没有这一条？");
   return stateJSON();
 }
 let toastId = 0;
+const EMPTY_CONFIRM = { id: "", titleSlug: "", bodySlug: "" };
+
+/** 收件那张图在预览台里的地址：宿主名与 LocalLibrary.CoverHost 一致，服务端对每个名字给一张确定的图。 */
+const shotUrl = (kind, i) => `coui://blueprinthubcovers/dev-${kind}-${i}.svg`;
+
+/**
+ * 打开上传视图（= C# 的 OpenUpload）。
+ * arg 空 = 新建一张（类型跟着左栏当前那一类走）；arg = 蓝图 ID = 「编辑」那一张，字段回填。
+ * 需求 2：这里**不**再要求「先选中一个区」—— 表单里那块「重新选择区域」就是不用回区面板也能挑地方的入口。
+ */
+function openUpload(bpId) {
+  session.view = "upload";
+  session.shotErr = "";
+  const d = draftById(bpId);
+  if (d) {
+    // 草稿箱那张点进来的「编辑」：带着原来的名字/类型/简介回表单（需求 5）
+    session.form = { editing: true, bpId: d.bpId, name: d.name, cat: d.category, desc: d.desc || "", created: d.createdAt, pending: "" };
+    // 截图**不**回填（与 C# 同一口径：草稿里的图片文件与本机临时目录不同源，宁可让玩家重选）
+    session.cover = ""; session.shots = [];
+    return;
+  }
+  session.form = {
+    editing: !!bpId, bpId: bpId || "", name: session.district.name,
+    cat: session.category || CAT_IDS[0], desc: "", created: "",
+    pending: bpId || "",        // 工坊上那一张：字段由 uploadViewPayload 从目录里那条抄回来（= C# PrepareEdit）
+  };
+  session.cover = ""; session.shots = [];
+}
+/** 台子里的「草稿」只活在内存里：个人页那张卡点的「编辑」要能带着原来的字段回表单（需求 5）。 */
+function draftById(bpId) {
+  if (!bpId) return null;
+  // 查的是**画出来的那一份**（按过保存的 + ?drafts=N 合成的），不是只查 savedDrafts ——
+  // 只查后者的话，拍版面时那些卡点点不动，看起来像前端的 bug
+  return draftRows().find((d) => d.bpId === bpId) || null;
+}
+
+/**
+ * 那张表单的三条出口（= C# 的 SubmitForm）。判据与那边一一对应：
+ *  · `form` 只把值存回后端（换类型、输入框失焦都走这条），不产出草稿；
+ *  · 没登录**只挡「上传工坊」**，保存草稿照样能存（需求 9）；
+ *  · 存完草稿把人带到个人页（需求 3：看得见摸得着的下一步），投递进队列之后回首页。
+ */
+function submitForm(raw) {
+  const seg = String(raw || "").split("|");
+  const mode = seg[0] || "";
+  const name = String(seg[1] || "").replace(/\|/g, "").trim();
+  const cat = seg[2] || session.form.cat || CAT_IDS[0];
+  const desc = seg.slice(3).join("|");
+  if (mode === "form") { session.form = { ...session.form, name, cat, desc }; return; }
+  if (mode === "publish" && !session.loggedIn) {
+    session.toast = { id: ++toastId, slug: "NEED_LOGIN_UPLOAD", kind: "warn" };
+    return;
+  }
+  if (mode !== "draft" && mode !== "publish") { session.toast = { id: ++toastId, slug: "DUPLOAD_FAIL", kind: "warn" }; return; }
+  const d = pickedDistrict();
+  const bpId = session.form.editing && session.form.bpId ? session.form.bpId : fakeBpId();
+  session.savedDrafts = session.savedDrafts.filter((x) => x.bpId !== bpId);
+  session.savedDrafts.unshift({
+    bpId, name: name || d.name, category: cat, desc,
+    path: "%USERPROFILE%/AppData/LocalLow/Colossal Order/Cities Skylines II/ModsData/BlueprintHub/drafts/" + bpId,
+    bytes: 6 * 1048576 + 154321, createdAt: new Date().toISOString().slice(0, 10),
+    missing: session.upMissing ? 3 : 0, cover: shotUrl("cover", 0), areaU: d.areaU,
+    queued: mode === "publish" ? "1" : "0",
+  });
+  session.upload = { ...IDLE_UPLOAD, phase: "done", bpId, name, bytes: 6 * 1048576 + 154321, missing: session.upMissing ? 3 : 0 };
+  session.cover = ""; session.shots = []; session.shotErr = "";
+  session.form = { editing: false, bpId: "", name: "", cat: "", desc: "", created: "" };
+  session.toast = { id: ++toastId, slug: mode === "publish" ? "SUBMIT_OK" : "SAVE_DRAFT_OK", kind: "ok" };
+  session.view = mode === "publish" ? "list" : "profile";
+}
+
+/**
+ * 套用（需求 11）的假投喂：相位机与 C# 同序 ——
+ * 没选中区 → 直接 failed/no-anchor；没下载 → failed/not-downloaded；否则 busy（进度推进）→ done。
+ * 成功后**本机计数 +1**（需求 4 那条加法里属于这台机器的那一半），这才叫「套过一次」。
+ */
+function runApply(bpId) {
+  if (!bpId) return;
+  if (!session.district.selected) {
+    session.apply = { ...IDLE_APPLY, phase: "failed", bpId, detail: "no-anchor" };
+    return;
+  }
+  if (!session.downloaded.has(bpId)) {
+    session.apply = { ...IDLE_APPLY, phase: "failed", bpId, detail: "not-downloaded" };
+    return;
+  }
+  const plan = fakePlan(bpId);
+  session.apply = {
+    ...IDLE_APPLY, ...plan, phase: "busy", bpId, ticks: 0, queued: 0,
+    anchor: pickedDistrict().name,
+  };
+}
+
+/**
+ * 采集与套用都不在这里真跑，所以推进方式跟真机一样按「出一次状态 = 走一格」：
+ * 不用 setTimeout —— headless 的 --virtual-time-budget 会把客户端时钟压掉，服务端定时器和客户端轮询
+ * 不在同一个时钟上，busy→done 那一跳永远拍不到。?apply= 钉住的态不参与推进（pinned）。
+ */
+function advanceApply() {
+  const a = session.apply;
+  if (a.phase !== "busy" || a.pinned) return;
+  a.ticks = (a.ticks || 0) + 1;
+  if (a.ticks < 2) { a.queued = Math.round((a.planTotal || 0) / 2); return; }
+  a.phase = "done";
+  a.queued = a.planTotal;
+  a.canUndo = true;
+  a.undoCount = (a.objects || 0) + (a.edges || 0);
+  // 需求 4：只有**真套用成功**这一次才给本机计数加一（C# 是 ApplyService → CatalogService.RecordApply）
+  session.applies.set(a.bpId, (session.applies.get(a.bpId) || 0) + 1);
+}
+
+/** ?apply=busy|done|failed|undo：把套用那一块钉成某一态（字段仍是 ApplyService 那一份形状）。 */
+function seedApply(phase, bpId, failKey) {
+  const id = bpId || "";
+  if (!phase || phase === "idle") { session.apply = { ...IDLE_APPLY }; return; }
+  if (phase === "failed") {
+    session.apply = { ...IDLE_APPLY, phase: "failed", bpId: id, detail: failKey || "no-anchor" };
+    return;
+  }
+  const plan = fakePlan(id || "seed");
+  if (phase === "busy") {
+    session.apply = {
+      ...IDLE_APPLY, ...plan, pinned: true, phase: "busy", bpId: id,
+      queued: Math.round(plan.planTotal / 2), anchor: pickedDistrict().name,
+    };
+    return;
+  }
+  // done / undo：done 给全套计数；undo 是「套过但撤销按钮还亮着」之后又被点掉的那一态
+  const done = {
+    ...IDLE_APPLY, ...plan, pinned: true, phase: "done", bpId: id, queued: plan.planTotal,
+    skipped: plan.skipped, canUndo: phase !== "undo", undoCount: phase === "undo" ? 0 : plan.objects + plan.edges,
+    anchor: pickedDistrict().name,
+  };
+  session.apply = done;
+  // 钉成 done 就等于「这台机器套过它」：计数**写绝对值**而不是 +1 ——
+  // 同一个 URL 反复刷新（shot.mjs 就是这么拍的）必须拍出同一张图，累加会让卡片上的数字每次都不一样。
+  if (phase !== "undo") session.applies.set(id, 1);
+}
+
+/** 逗号分隔的一串（?dl=a,b&applied=a:2） */
+const csv = (s) => String(s || "").split(",").map((x) => x.trim()).filter(Boolean);
+
 
 /**
  * 与 C# 的 getter 同一件事：值没变就还回**同一个字符串**（那边靠 ReferenceStringComparer 省掉比对）。
@@ -490,55 +943,31 @@ async function stateJSON() {
   return lastState.json;
 }
 
-const IDLE_UPLOAD = { phase: "idle", detail: "", path: "", bpId: "", name: "", cover: "", missing: 0, bytes: 0, seq: 0, ticks: 0, auto: false, pinned: false };
+// 桥层已经**没有** upload 这个字段了（0.8.0 需求 2：采集状态不再是贴在按钮上的常驻文字）。
+// 这里留一份只为 ?uphase=done 造「刚生成完的那张草稿」，以及给上传视图那两个数字（bytes/missing）供数。
+const IDLE_UPLOAD = { phase: "idle", detail: "", path: "", bpId: "", name: "", cover: "", missing: 0, bytes: 0 };
+// 套用那一块：字段 = ApplyService.WriteBlock 发出去的那一份（ticks 是台子自己推进用的，不发出去）
+const IDLE_APPLY = { phase: "idle", bpId: "", detail: "", planTotal: 0, queued: 0, skipped: 0, canUndo: false, undoCount: 0, anchor: "" };
 
 // bpId 形状与 Bpc/BlueprintId.cs 一致：b + 36 位 GUID + '-' + 16 位作者键（预览台造假也照这个形状造）
 const hex = (n) => Array.from({ length: n }, () => "0123456789abcdef"[Math.floor(Math.random() * 16)]).join("");
 const fakeBpId = () => "b" + [8, 4, 4, 4, 12].map((n) => hex(n)).join("-") + "-" + hex(16);
+/** 确定版的假 bpId：同一个 seed 永远同一个串 —— 截图要能逐张对比，随机 id 每次拍出的都不是同一张卡 */
+const hexSeed = (n, seed) => Array.from({ length: n }, (_, i) => "0123456789abcdef"[(seed * 31 + i * 17 + 7) % 16]).join("");
+const fakeBpIdSeed = (seed) => "b" + [8, 4, 4, 4, 12].map((n, j) => hexSeed(n, seed * 5 + j + 1)).join("-") + "-" + hexSeed(16, seed + 3);
 
-/** ?uphase=busy|done|failed —— 直接**钉**在某一态（pinned：不会被下面的推进逻辑改动），专供截图与断言。 */
+/** ?uphase=busy|done|failed —— 直接**钉**在某一态，专供截图与断言。 */
 function seedUpload(phase) {
-  if (!phase || phase === "idle") return { ...IDLE_UPLOAD, seq: 0 };
-  const bpId = fakeBpId();
-  const base = { ...IDLE_UPLOAD, phase, seq: 0, pinned: true, name: session.district.name, bpId };
+  if (!phase || phase === "idle") return { ...IDLE_UPLOAD };
+  const bpId = fakeBpIdSeed(7);
+  const base = { ...IDLE_UPLOAD, phase, name: session.district.name, bpId };
   if (phase === "busy") return base;
   if (phase === "failed") return { ...base, bpId: "", phase: "failed", detail: "too-big:objects:4213:4000" };
   return {
     ...base, missing: session.upMissing ? 3 : 0, bytes: 6 * 1048576 + 154321,
     path: "%USERPROFILE%/AppData/LocalLow/Colossal Order/Cities Skylines II/ModsData/BlueprintHub/drafts/" + bpId,
-    cover: "coui://blueprinthubcovers/draft-" + bpId + ".svg",   // 宿主名与 LocalLibrary.CoverHost 一致
+    cover: shotUrl("cover", 0),
   };
-}
-
-/**
- * 需求 2 的采集是假的（这里没有 ECS），但**推进方式**要跟真机一致：
- * 不用 setTimeout —— headless 的 --virtual-time-budget 会把客户端时钟压掉，服务端定时器和客户端轮询
- * 不在同一个时钟上，busy→done 那一跳永远拍不到。改成「每次出状态走一格」：
- * 客户端轮询到第 2 次 = 采集完成，真时钟与虚拟时钟下都成立。?uphase= 钉住的态不参与推进。
- */
-function advanceUpload() {
-  const u = session.upload;
-  if (!u.auto || u.pinned || u.phase !== "busy") return;
-  u.ticks = (u.ticks || 0) + 1;
-  if (u.ticks < 2) return;
-  const { name, seq } = u;
-  if (session.upFail) {
-    session.upload = { ...IDLE_UPLOAD, auto: true, seq, phase: "failed", detail: "too-big:objects:4213:4000", name };
-    return;
-  }
-  const bpId = fakeBpId();
-  session.upload = {
-    ...IDLE_UPLOAD, auto: true, seq, phase: "done", name, bpId, missing: session.upMissing ? 3 : 0,
-    bytes: 6 * 1048576 + 154321,
-    path: "%USERPROFILE%/AppData/LocalLow/Colossal Order/Cities Skylines II/ModsData/BlueprintHub/drafts/" + bpId,
-    cover: "coui://blueprinthubcovers/draft-" + bpId + ".svg",
-  };
-}
-
-function runUpload(arg) {
-  const seg = String(arg || "").split("|");
-  const name = (seg[0] || "").trim() || session.district.name;
-  session.upload = { ...IDLE_UPLOAD, auto: true, phase: "busy", name, seq: session.upload.seq + 1 };
 }
 
 /** ?act= 动作串：click:<css> / clickN:<css>=<序号> / text:<css>=<值> / wait:<毫秒>，分号隔开 */
@@ -633,13 +1062,18 @@ html{font-size:1px}body{margin:0;height:100vh;overflow:hidden;
 .nb{display:flex;justify-content:center;align-items:center;width:40rem;height:40rem;padding:6rem;font-size:13rem;
   font-weight:bold;color:#0d2230;background-color:#4bc3f1;border-top-left-radius:6rem;border-top-right-radius:6rem;
   border-bottom-left-radius:6rem;border-bottom-right-radius:6rem}
-/* 假「市辖区」选中信息面板（需求 2 的拍摄现场）：右下角那张卡，底部那一排就是 selectedInfoSectionComponents。
-   这一段样式只属于预览台，不进模组产物 —— 真游戏里这张卡的样式是游戏自己的。 */
+/* 假「市辖区」选中信息面板（需求 1/2 的拍摄现场）：右下角那张卡，底部那一排就是 selectedInfoSectionComponents。
+   这一段样式只属于预览台，不进模组产物 —— 真游戏里这张卡的样式是游戏自己的。
+   .dp-act* 是**假的原版那一排**（聚焦 / 跟随 / 拆除）：尺寸按官方 .button_ke4 那档 40rem 见方，
+   这样「我们的按钮有没有把整排高度顶歪」在这张卡上就能看出来（需求 3 点名的就是这一条）。 */
 #dpanel{position:absolute;right:24px;bottom:24px;width:360px;max-height:70vh;overflow:hidden;
   background:rgba(16,24,33,.94);border:1px solid #2b3a4a;border-radius:6rem;padding:12px 14px;font-size:13px;color:#dfe8f0;z-index:6}
 .dp-head{font-size:15px;font-weight:bold;color:#9ee2fc;margin-bottom:6px}
 .dp-orig{font-size:12px;color:#7c8b9a;line-height:1.5;border-bottom:1px solid #22303f;padding-bottom:8px;margin-bottom:8px}
 .dp-foot{display:flex;flex-direction:column}
+.dp-act{display:flex;flex-direction:row;align-items:center;justify-content:flex-end;}
+.dp-act-b{width:40rem;height:40rem;flex:0 0 40rem;display:flex;align-items:center;justify-content:center;
+  margin-left:6rem;border-radius:6rem;background-color:rgba(120,140,160,0.22);color:#dfe8f0;font-size:11rem}
 #bar{position:fixed;right:10px;bottom:8px;z-index:9;font:12px monospace;color:#8fa0b0}
 #bar a{color:#4bc3f1;cursor:pointer;margin-left:8px}
 </style>
@@ -689,15 +1123,26 @@ window.__cmd = async function (a) {
 <div id="game"></div>
 ${dpanel ? `<div id="dpanel">
   <div class="dp-head">市辖区：<span id="dp-name"></span></div>
-  <div class="dp-orig">原版条目：人口 / 面积 / 日常服务需求 …（预览台占位，用来证明 extend 是「合并」不是「替换」）</div>
   <div class="dp-foot" id="dp-sections"></div>
 </div>` : ""}
 <div id="bar">预览台 · 只在本机
 <a href="/?status=error">失败态</a><a href="/?status=empty">空态</a><a href="/?status=loading">加载态</a>
 <a href="/?cat=park">选中类</a><a href="/?page=2">翻页</a><a href="/?lang=en-US">EN</a><a href="/?lang=zh-HANT">繁</a>
-<a href="/?sort=createdDesc">按创建</a><a href="/?demo=15">合成布局</a>
-<a href="/?dpanel=1">区面板</a><a href="/?dpanel=1&logged=1">区面板+已登录</a><a href="/?dpanel=1&logged=1&uphase=done">草稿完成</a>
-<a href="/?view=detail&demo=24">详情页</a><a href="/?view=profile">个人页</a><a href="/?view=profile&logged=1">个人页+已登录</a><a href="/?view=profile&logged=1&servernick=%E6%9C%AC%E6%9C%BA%E4%BD%9C%E8%80%85">个人页+署名已发布</a><a href="/?view=profile&logged=1&nickpend=1">个人页+待搬运</a><a href="/?demo=24">24 张网格</a><a href="/?nohook=1">钩子没挂上</a><a href="/?native=0">降级按钮</a><a href="/?neighbors=0">去掉邻居</a><a href="/">恢复</a></div>
+<a href="/?demo=15">合成布局</a><a href="/?demo=24">24 张网格</a><a href="/?native=0">降级按钮</a>
+<a href="/?dpanel=1&logged=1">区面板（并进删除那一排）</a><a href="/?dpanel=1&logged=1&noact=1">区面板（自己那一行）</a>
+<a href="/?dpanel=1&logged=1&nohook=1">两条腿都没挂上</a><a href="/?dpanel=1&nodistrict=1">没选中区</a>
+<a href="/?view=detail&demo=24&logged=1&dl=demo-0-residential">详情页（已下载）</a>
+<a href="/?view=detail&demo=24&logged=1&dl=demo-0-residential&apply=busy">套用中</a>
+<a href="/?view=detail&demo=24&logged=1&dl=demo-0-residential&apply=done">套用完成</a>
+<a href="/?view=detail&demo=24&apply=failed&apfail=no-anchor">套用被拒（没选中区）</a>
+<a href="/?view=profile&logged=1&demo=24&drafts=4">个人页（两栏各半）</a>
+<a href="/?view=profile&demo=24">个人页（没登录）</a>
+<a href="/?view=profile&logged=1&confirm=logout">登出二次确认</a>
+<a href="/?view=upload&logged=1&shot=1">上传视图（已收图）</a>
+<a href="/?view=upload&logged=1&shot=1&shoterr=too-big">收件超限</a>
+<a href="/?view=upload&logged=1&vizseed=2">3D 面貌（换一幅）</a><a href="/?view=upload&logged=1&viz=wait">3D 面貌（生成中）</a><a href="/?view=upload&logged=1&viz=none">3D 面貌（没选区）</a><a href="/?view=upload&logged=1&coverviz=1">封面＝3D 面貌</a>
+<a href="/?lib=1&demo=24">已下载的蓝图（空）</a><a href="/?lib=1&demo=24&dl=demo-0-residential,demo-3-park">已下载的蓝图</a>
+<a href="/">恢复</a></div>
 <script type="module">
 import register from "/BlueprintHub.mjs";
 const roots = { Game: ReactDOM.createRoot(document.getElementById("game")) };
@@ -722,17 +1167,29 @@ const fixCoui = () => {
 };
 new MutationObserver(fixCoui).observe(document.documentElement, { subtree: true, childList: true, attributes: true, attributeFilter: ["src"] });
 
-// ---- 假 moduleRegistry：append 之外还要吃 extend，否则 index.tsx 的 attachDistrictSection 永远返回 false，
+// ---- 假 moduleRegistry：append 之外还要吃 get 与 extend，否则 index.tsx 的两条腿都挂不上，
 //      预览台就只能拍到兜底提示，拍不到市辖区面板里那颗真按钮。
-//      ?nohook=1 时反过来：故意不给 extend，让前端自己报 hookok|0 —— 与「游戏改了内部模块路径、我们挂不上」同形。
+//      ?nohook=1 时反过来：故意不给 get/extend，让前端自己报 hookok|0 —— 与「游戏改了内部模块路径、我们挂不上」同形。
 const SECTIONS_PATH = "game-ui/game/components/selected-info-panel/selected-info-sections/selected-info-sections.tsx";
-let sectionMap = {};
+const SECTIONS_EXPORT = "selectedInfoSectionComponents";
+const OWN_KEY = "BlueprintHub.Systems.UI.DistrictUploadSection";
+const ACTIONS_KEY = "Game.UI.InGame.ActionsSection";
+// 原版那张 map：先塞几个**游戏自己的** section，我们的键才是「加进来的一项」而不是替换。
+// ActionsSection 就是「聚焦 / 跟随 / 拆除」那一排（需求 1 要我们那颗出现在它最右边），
+// 这里给一个像素接近的假组件：三个 40rem 见方的图标块，包住之后一眼能看出高度有没有被顶歪。
+const FakeActions = () => React.createElement("div", { className: "dp-act" },
+  ["F", "S", "X"].map((k) => React.createElement("div", { key: k, className: "dp-act-b" }, k)));
+const FakeBasic = () => React.createElement("div", { className: "dp-orig" }, "原版条目：人口 / 面积 / 日常服务需求 …");
+// ?noact=1 拍的是「游戏那一排包不住」：判据不是我们少写一次 map，而是**那张 map 里根本没有这个键**
+// （游戏大版本改了内部键名就是这个样子）—— 前端 writeInto 取不到函数，才会退回自己那一行并报 actok|0。
+const CAN_WRAP_ACTIONS = ${session.actionRow ? "true" : "false"};
+let sectionMap = { "Game.UI.InGame.BasicInfoSection": FakeBasic };
+if (CAN_WRAP_ACTIONS) sectionMap[ACTIONS_KEY] = FakeActions;
 const registry = {
   append(slot, comp) { comps[slot] = comp; if (roots[slot]) roots[slot].render(React.createElement(comp)); },
-  // 0.5.5：前端先拿活 map 原地写键（游戏面板在模块初始化时就拿走了这张 map 的引用，返回副本等于没写）。
-  // 预览台把同一份 sectionMap 交出去，才能拍到「挂上了」这条路径。
-  // ?nohook=1 模拟「游戏改了内部模块路径，我们整条挂不上」：get 与 extend 一起不给，
-  // 前端才会报 hookok|0、主面板才出兜底入口 —— 与真机同形。
+  // 0.5.5 的教训：前端必须拿**活 map** 原地写键（游戏面板在模块初始化时就拿走了这张 map 的引用，
+  // 返回副本等于没写）。预览台把同一份 sectionMap 交出去，才拍得到「挂上了」这条路径。
+  // 0.8.0 需求 1 的主路（包住游戏的 ActionsSection）走的也是这张 map，所以这里必须给它键位。
   ${session.hook ? `registry: {
     get(p) {
       if (p !== SECTIONS_PATH) return null;
@@ -740,38 +1197,42 @@ const registry = {
     },
   },` : ""}
   ${session.hook ? `extend(p, name, fn) {
-    if (p !== SECTIONS_PATH || name !== "selectedInfoSectionComponents") throw new Error("预览台只 extend selectedInfoSectionComponents");
+    if (p !== SECTIONS_PATH || name !== SECTIONS_EXPORT) throw new Error("预览台只 extend selectedInfoSectionComponents");
     sectionMap = fn(sectionMap) || {};
     renderDistrict();
   },` : ""}
 };
-// section 属性 = DistrictUploadSection.OnWriteProperties 的那 10 个字符串字段（键 = C# 类全名）
+// section 属性 = DistrictUploadSection.OnWriteProperties 那四项（需求 2：这里不再有采集状态那六个字段）
 function districtProps() {
   let st = {};
   try { st = JSON.parse(window.__state) || {}; } catch (e) { /* 状态还没到 */ }
-  const u = st.upload || {};
-  const dn = ${JSON.stringify(session.district.name)};
-  const au = ${JSON.stringify(session.district.areaU)};
-  const name = u.name || dn;
+  const d = st.district || {};
   return {
     type: "district-upload",
-    districtName: name,
-    areaU: au,
-    phase: u.phase || "idle",
-    detail: u.detail || "",
-    draftPath: u.path || "",
-    bpId: u.bpId || "",
-    missing: String(u.missing || 0),
-    bytes: String(u.bytes || 0),
+    districtName: d.name || "",
+    areaU: String(d.areaU || ""),
     loggedIn: st.account && st.account.loggedIn ? "1" : "0",
   };
 }
+/**
+ * 渲染那张 map —— 按**游戏的做法**渲染：每个 section 一条，数据为 null 的那条不出现。
+ * 0.8.0 需求 1：我们那条独立 section 的 visible = JsHookOk && !ActionRowTaken，
+ * 所以台子里 hooks.actionRow 为真时它就是「游戏拿到了一条 null，跳过」，界面上只剩删除那一排里那颗。
+ * 少了这一层模拟，预览台会永远拍出两颗按钮，而真游戏里只有一颗 —— 那种差异只能靠实机发现，太贵。
+ */
 function renderDistrict() {
   if (!roots.District) return;
+  let st = {};
+  try { st = JSON.parse(window.__state) || {}; } catch (e) { /* 状态还没到 */ }
+  const hk = st.hooks || {};
   const p = districtProps();
   const nm = document.getElementById("dp-name");
   if (nm) nm.textContent = p.districtName;
-  const kids = Object.keys(sectionMap).map((k) => React.createElement(sectionMap[k], { key: k, ...p }));
+  const kids = Object.keys(sectionMap).filter((k) => {
+    if (k !== OWN_KEY) return true;
+    const rowTaken = hk.actionRow === true;
+    return !rowTaken && (hk.districtSection !== false);
+  }).map((k) => React.createElement(sectionMap[k], { key: k, ...p }));
   roots.District.render(React.createElement(React.Fragment, null, kids));
 }
 
@@ -799,7 +1260,96 @@ console.log("[preview] module registered, slots =", Object.keys(comps).join(",")
 
 const MIME = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".mjs": "text/javascript; charset=utf-8", ".svg": "image/svg+xml", ".css": "text/css", ".json": "application/json", ".png": "image/png" };
 const BG = `<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360"><rect width="640" height="360" fill="#16212e"/>${Array.from({ length: 14 }, (_, i) => `<g stroke="${i % 3 === 0 ? "#2b3a4a" : "#22303f"}" stroke-width="${i % 3 === 0 ? 7 : 3}"><line x1="0" y1="${i * 28}" x2="640" y2="${i * 28 + 30}"/></g>`).join("")}${Array.from({ length: 9 }, (_, i) => `<line x1="${i * 74}" y1="0" x2="${i * 74 + 20}" y2="360" stroke="#22303f" stroke-width="4"/>`).join("")}</svg>`;
-const AVATAR = `<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="64" height="64" rx="12" fill="#1e83aa"/><circle cx="32" cy="24" r="11" fill="#cfe6f5"/><path d="M10 58c4-14 12-20 22-20s18 6 22 20z" fill="#cfe6f5"/></svg>`;
+
+/**
+ * 左边那块「3D 面貌图」的替身（0.9.0 需求 10）。同形：845×520 的 viewBox、天空渐变底、
+ * 一块被区界裁过的地形棱柱群、几条路、几排楼。名字里的种子决定相机方位与楼高，
+ * 所以「换一幅」在台子里也能一眼看出换了一张。
+ * 渲染算法本身不在这里验 —— 那是 tests/t3 的活（那边跑的是真的 Bpc/VizSvg）。
+ */
+function vizSvg(name) {
+  let h = 2166136261;
+  for (let i = 0; i < name.length; i++) { h ^= name.charCodeAt(i); h = Math.imul(h, 16777619); }
+  const seed = Math.abs(h);
+  const az = (seed % 4) * 90 + 45;                 // 与 C# 的四个方位对齐
+  const ct = Math.cos(az * Math.PI / 180), st = Math.sin(az * Math.PI / 180);
+
+  // 先按旋转后的跨度把内容**装进画布**再画 —— 与 Bpc/VizSvg 同一套口径。
+  // 不这么做的话，某个方位角下区界会整条跑到画布外，看着像一根竖线（0.9.0 第一版就这毛病）。
+  const W = 845, H = 520, GRID = 70, COLS = 11, ROWS = 9;
+  const w = (COLS - 1) * GRID, d = (ROWS - 1) * GRID;
+  const spanU = w * Math.abs(ct) + d * Math.abs(st);
+  const spanV = w * Math.abs(st) + d * Math.abs(ct);
+  const sc = Math.min((W - 200) / spanU, (H - 180) / (spanV * 0.5)) * 0.92;
+  const cx0 = (COLS - 1) * GRID * 0.5, cz0 = (ROWS - 1) * GRID * 0.5;
+  const ox = W * 0.5, oy = H * 0.60;
+  const X = (x, z) => ox + ((x - cx0) * ct - (z - cz0) * st) * sc;
+  const Y = (x, z, hp) => oy + ((x - cx0) * st + (z - cz0) * ct) * sc * 0.5 - (hp || 0);
+  const rand = (n) => ((seed >> n) & 63) / 63;
+
+  let out = `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">`;
+  out += `<defs><linearGradient id="vsky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0a1018"/><stop offset="1" stop-color="#17232f"/></linearGradient></defs>`;
+  out += `<rect width="100%" height="100%" fill="url(#vsky)"/>`;
+  // 地形棱柱：高度按位置起伏，两侧压暗成「一坨地」的侧墙
+  const cells = [];
+  for (let j = 0; j < ROWS; j++) for (let i = 0; i < COLS; i++) {
+    const x = i * GRID, z = j * GRID;
+    const dx = (x - 380) / 300, dz = (z - 200) / 220;
+    const hh = 26 + Math.max(0, 74 * Math.exp(-(dx * dx + dz * dz)) + rand(i * 5 + j) * 14);
+    cells.push({ x, z, hh, v: (x - cx0) * st + (z - cz0) * ct });
+  }
+  cells.sort((a, b) => a.v - b.v);                    // 画家算法：远的先画
+  for (const c of cells) {
+    const { x, z, hh } = c;
+    const a = [X(x, z), Y(x, z, hh)], b = [X(x + GRID, z), Y(x + GRID, z, hh)];
+    const q = [X(x + GRID, z + GRID), Y(x + GRID, z + GRID, hh)], d2 = [X(x, z + GRID), Y(x, z + GRID, hh)];
+    const gb = [X(x + GRID, z), Y(x + GRID, z, 0)], gq = [X(x + GRID, z + GRID), Y(x + GRID, z + GRID, 0)];
+    const ga = [X(x, z), Y(x, z, 0)], gd = [X(x, z + GRID), Y(x, z + GRID, 0)];
+    const g = Math.round(52 + hh * 0.9);
+    const top = `rgb(${g},${Math.round(112 + hh * 0.55)},${Math.round(70 + hh * 0.35)})`;
+    const side = `rgb(${Math.round(g * 0.62)},${Math.round((112 + hh * 0.55) * 0.62)},${Math.round((70 + hh * 0.35) * 0.62)})`;
+    out += `<polygon points="${b[0]},${b[1]} ${q[0]},${q[1]} ${gq[0]},${gq[1]} ${gb[0]},${gb[1]}" fill="${side}"/>`;
+    out += `<polygon points="${q[0]},${q[1]} ${d2[0]},${d2[1]} ${gd[0]},${gd[1]} ${gq[0]},${gq[1]}" fill="${side}"/>`;
+    out += `<polygon points="${a[0]},${a[1]} ${b[0]},${b[1]} ${q[0]},${q[1]} ${d2[0]},${d2[1]}" fill="${top}" stroke="#000" stroke-opacity="0.22" stroke-width="0.8"/>`;
+  }
+  // 路：贴着地表（取格子高度）
+  const road = (x0, z0, x1, z1) => {
+    let p = `M${X(x0, z0).toFixed(1)} ${Y(x0, z0, 30 + rand(1) * 40).toFixed(1)}`;
+    for (let t = 1; t <= 6; t++) {
+      const tt = t / 6, x = x0 + (x1 - x0) * tt, z = z0 + (z1 - z0) * tt;
+      p += `L${X(x, z).toFixed(1)} ${Y(x, z, 30 + rand(t) * 40).toFixed(1)}`;
+    }
+    return `<path d="${p}" fill="none" stroke="#e6edf5" stroke-opacity="0.85" stroke-width="2.4" stroke-linecap="round"/>`;
+  };
+  out += road(0, 350, w, 315) + road(180, 0, 330, d);
+  // 楼：一栋一块（顶面 + 一个侧面），高度在 8~26px 之间
+  for (let k = 0; k < 80; k++) {
+    const x = 30 + rand(k) * (w - 90), z = 30 + ((k * 53) % (d - 60));
+    const hh = 8 + rand(k + 9) * 18, s = 13;
+    const a = [X(x, z), Y(x, z, hh)], b = [X(x + s, z), Y(x + s, z, hh)];
+    const q = [X(x + s, z + s), Y(x + s, z + s, hh)], d2 = [X(x, z + s), Y(x, z + s, hh)];
+    const gb = [X(x + s, z), Y(x + s, z, 0)], gq = [X(x + s, z + s), Y(x + s, z + s, 0)];
+    out += `<polygon points="${b[0]},${b[1]} ${q[0]},${q[1]} ${gq[0]},${gq[1]} ${gb[0]},${gb[1]}" fill="#a8875a"/>`;
+    out += `<polygon points="${a[0]},${a[1]} ${b[0]},${b[1]} ${q[0]},${q[1]} ${d2[0]},${d2[1]}" fill="#e8c98a" stroke="#000" stroke-opacity="0.2" stroke-width="0.5"/>`;
+  }
+  // 区界描边：跟着地表高度走
+  const ring = [[0, 0], [w, 0], [w, d], [0, d]];
+  const rpts = ring.map(([x, z]) => `${X(x, z).toFixed(1)},${Y(x, z, 8).toFixed(1)}`).join(" ");
+  out += `<polygon points="${rpts}" fill="none" stroke="#4bc3f1" stroke-width="2.5" stroke-opacity="0.9"/>`;
+  return out + `</svg>`;
+}
+/**
+ * 一张「封面/截图」（coui://blueprinthubcovers/… 的本地替身，见 /coui/ 那条路由）。
+ * 16:9、按名字定色，所以同一个 URL 每次拍出的是同一张图 —— 截图才可重复比对。
+ * 真机上这些文件由模组写进 %TEMP%，预览台不去碰那个目录。
+ */
+const coverSvg = (hue, variant) => `<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360">
+<rect width="640" height="360" fill="hsl(${hue},32%,16%)"/>
+<rect x="0" y="300" width="640" height="60" fill="hsl(${(hue + 40) % 360},30%,20%)"/>
+${Array.from({ length: 7 }, (_, i) => `<rect x="${28 + i * 86}" y="${180 + ((i + variant) % 3) * 26}" width="62" height="${160 - ((i + variant) % 3) * 26}" fill="hsl(${(hue + i * 17) % 360},44%,${38 + (i % 3) * 8}%)" opacity="0.85"/>`).join("")}
+<path d="M0 240 H640" stroke="#f0fbff" stroke-opacity="0.28" stroke-width="6"/>
+<path d="M300 0 V360" stroke="#f0fbff" stroke-opacity="0.18" stroke-width="6"/>
+</svg>`;
 
 const server = http.createServer((req, res) => {
   const url = new URL(req.url, "http://127.0.0.1");
@@ -813,6 +1363,13 @@ const server = http.createServer((req, res) => {
   }
   if (url.pathname === "/state") { stateJSON().then((s) => send(s, MIME[".json"])); return; }
   if (url.pathname === "/" || url.pathname === "/index.html") {
+    // 0.9.0：?fresh=1 把上一轮 /cmd 改出来的表单状态清掉 —— verify-ui 的用例必须在独立状态上跑，
+    // 不然「点一行收成封面」会把 cover 留着，「收成截图」的断言就在脏状态上数错了。
+    if (url.searchParams.get("fresh") === "1") {
+      session.cover = ""; session.shots = []; session.shotErr = "";
+      session.picks = []; session.pickErr = ""; session.pickScan = false;
+      session.form = { editing: false, bpId: "", name: "", cat: "", desc: "", created: "" };
+    }
     session.category = ["", ...CAT_IDS].includes(g("cat", "")) ? g("cat", "") : "";   // "all" 归零 = 全部（与 C# 同义）
     session.area = AREA_IDS.includes(g("area", "all")) ? g("area", "all") : "all";
     session.sort = SORT_IDS.includes(g("sort", "weekly")) ? g("sort", "weekly") : "weekly";
@@ -824,38 +1381,71 @@ const server = http.createServer((req, res) => {
     session.opacity = Math.max(0, Math.min(1, Number(g("alpha", "1"))));              // 0.7.0：默认 100%（不透明），?alpha= 仍可拍各档
     session.toast = null;
     session.closed = url.searchParams.get("closed") === "1";
-    const liked = g("like", "");
-    if (liked) { session.votes.add("L" + liked); session.votes.add("D" + liked); }
-    // 需求 4：登录态（预览台不碰平台，只翻这个布尔）
+    // 需求 4/6/11：本机那两本账按 URL 摊开 —— ?dl=<id>[,<id>] = 已下载，?applied=<id>:<n> = 这台机器套过 n 次。
+    // （真机上这两本账在 ApplyLedger 与 library.json 里，界面上不许出现「本机已经点过」那种话。）
+    session.downloaded = new Set(csv(g("dl", "")));
+    session.applies = new Map(csv(g("applied", "")).map((s) => {
+      const [k, n] = s.split(":");
+      return [k, Number(n) || 1];
+    }));
+    // 需求 6：这一屏的数据源（左栏最下面那颗的两种写法就靠它）
+    session.lib = url.searchParams.get("lib") === "1";
+    // 需求 4/8：登录态（预览台不碰平台，只翻这个布尔；这一层已经没有 avatar 了）
     session.loggedIn = url.searchParams.get("logged") === "1";
-    // ?avatar=none 拍「已登录但平台没给头像」那一态（需求 4 报的正是这种空白）：前端要退回首字母块
-    const av = g("avatar", "");
-    session.avatar = session.loggedIn ? (av === "none" ? "" : (av || "/files/avatar.svg")) : "";
-    // 需求 2：市辖区那条钩子（nohook=1 用来拍主面板的兜底入口）
+    // 需求 1/2：两条腿分别可关。nohook=1 整条挂不上（主面板出兜底入口）；
+    // noact=1 = 「删除那一排包不住」，这时才该看到我们自己那条独立 section —— 两条同时开着也是不许的（会出两颗按钮）。
     session.hook = url.searchParams.get("nohook") !== "1";
-    // 0.6.0 昵称四态：?nick=本机署名  ?servernick=工坊上那份（给了就算已发布）  ?nickpend=1 待搬运档在
+    session.actionRow = url.searchParams.get("noact") !== "1";
+    // 0.6.0 昵称三态：?nick=本机署名  ?servernick=工坊上那份（给了就算已发布）  ?nickpend=1 待搬运档在
+    // 需求 8：默认值改成 ASCII —— 真机判据是「英文字母起头」，台子留着中文署名就拍不出真机允许的那个头像首字母
     const nk = g("nick", "");
-    session.nick = String(nk || "本机作者").slice(0, 48);
+    session.nick = String(nk || "Yuexian").slice(0, 48);
     const sv = g("servernick", "");
     session.serverKnown = !!sv;
     session.serverName = sv ? String(sv).slice(0, 48) : "";
     session.nickPending = url.searchParams.get("nickpend") === "1";
-    // 需求 4/7：三屏各拍一张。?view=detail&did=<id>（不给 did 就用目录第一张）/?view=profile
+    // 需求 9：?confirm=logout 直接把二次确认那一层摊开（真机是按那颗按钮走 AskConfirm 出来的）
+    session.confirm = g("confirm", "") === "logout"
+      ? { id: "logout", titleSlug: "LOGOUT_TITLE", bodySlug: "LOGOUT_BODY" } : EMPTY_CONFIRM;
+    // 需求 1/2：那块地。?nodistrict=1 拍「选中的不是区」—— 那一排的按钮必须消失，套用也要被 no-anchor 挡下
+    session.picked = Math.max(0, Math.min(session.districts.length - 1, Number(g("pick", "0")) || 0));
+    const dn = String(g("dist", "滨江新区")).slice(0, 48);
+    const du = /^\d{1,9}$/.test(g("areaU", "12480")) ? Number(g("areaU", "12480")) : 12480;
+    session.districts[session.picked] = { i: session.picked, name: dn, areaU: du };
+    session.district = { selected: url.searchParams.get("nodistrict") !== "1", name: dn, areaU: du };
+    // 需求 4/7：四屏各拍一张。?view=detail&did=<id>（不给 did 就用目录第一张）/?view=upload&edit=<id> 拍「编辑」
     session.view = ["list", "detail", "profile", "upload"].includes(g("view", "list")) ? g("view", "list") : "list";
     session.detail = {
       open: session.view === "detail", loading: false,
       error: session.view === "detail" ? g("derr", "") : "",
       bpId: session.view === "detail" ? g("did", "") : "",
     };
-    session.profile = { open: session.view === "profile", drafts: [], mine: [], draftsBytes: 0 };
-    session.upFail = url.searchParams.get("upfail") === "1";
     session.upMissing = url.searchParams.get("upmissing") === "1";
-    session.district = {
-      name: String(g("dist", "滨江新区")).slice(0, 48),
-      areaU: /^\d{1,9}$/.test(g("areaU", "12480")) ? g("areaU", "12480") : "12480",
-    };
+    session.upQueued = url.searchParams.get("upqueued") === "1";
+    session.draftCount = Math.max(0, Math.min(8, Number(g("drafts", "0")) || 0));
+    session.savedDrafts = [];                        // 台子里的草稿只活一次页面：按过「保存至草稿箱」才攒
     const uph = ["busy", "done", "failed"].includes(g("uphase", "")) ? g("uphase", "") : "";
     session.upload = seedUpload(uph);
+    // 需求 5：?shot=1 = 已经收进封面 + 两张截图；?shoterr=too-big|full|io 拍收件失败那一行
+    // （顺序有讲究：这一段必须排在 openUpload **之后** —— 打开表单会先把收件清成空，反过来就永远拍不到图）
+    const shotOn = url.searchParams.get("shot") === "1";
+    // 需求 11：?apply=busy|done|failed|undo 直落某一态（?apfail= 换失败键，默认 no-anchor）
+    seedApply(g("apply", ""), g("did", ""), g("apfail", "no-anchor"));
+    // 表单那一屏带着「编辑哪一张」进来（= 详情页那颗按钮发的那条 cmd("upform", bpId)）
+    if (session.view === "upload") openUpload(g("edit", ""));
+    else session.form = { editing: false, bpId: "", name: "", cat: "", desc: "", created: "", pending: "" };
+    session.cover = shotOn ? shotUrl("cover", 0) : "";
+    session.shots = shotOn
+      ? [{ url: shotUrl("shot", 0), bytes: 1820000 }, { url: shotUrl("shot", 1), bytes: 2240000 }]
+      : [];
+    session.shotErr = ["too-big", "full", "io"].includes(g("shoterr", "")) ? g("shoterr", "") : "";
+    // 0.9.0 需求 10：左边那块 3D 面貌图的另外几态。?viz=none|wait|fail；
+    // ?vizseed=N 换一幅（对应那颗「换一幅」按钮）
+    const vz = g("viz", "ready");
+    session.vizState = ["none", "wait", "fail"].includes(vz) ? vz : "ready";
+    session.vizSeed = Math.max(1, parseInt(g("vizseed", "1"), 10) || 1);
+    // ?coverviz=1：直接停在「封面已经按了『和3D面貌图一样』」那一态
+    if (g("coverviz", "") === "1" && session.vizState === "ready") session.cover = vizPayload().url;
     const dp = url.searchParams.get("dpanel") === "1";
     buildState().then((s) => send(PAGE(s, session.lang, g("native", "1") !== "0", g("neighbors", "1") !== "0", dp, g("act", "")), MIME[".html"]));
     return;
@@ -874,8 +1464,20 @@ const server = http.createServer((req, res) => {
     const seg = url.pathname.slice(6).split("/");   // "/coui/ui-mods/images/x.svg" → ["ui-mods","images","x.svg"]
     const host = seg.shift();
     const rel = seg.join(path.sep);
-    const base = host === "ui-mods" ? UI
-      : host === "blueprinthubcovers" ? path.join(os.tmpdir(), "BlueprintHub") : null;
+    // 封面宿主：真机上这里是模组写进 %TEMP% 的那几张图（缓存的仓库封面 + 玩家收进来的截图）。
+    // 台子不去读那个目录（也读不到：没有模组在跑），按名字给一张**确定的**假图 ——
+    // 名字一样图就一样，截图才可重复比对；界面拿的是 coui:// 地址，这条与真机同形。
+    if (host === "blueprinthubcovers") {
+      const name = seg[seg.length - 1] || "cover";
+      // viz-<seed>.svg = 左边那块 3D 面貌图。与真机同形（一张真 SVG，铺满 845×520 那块框）；
+      // 形状不必和 Bpc/VizSvg 逐笔一致 —— 渲染算法由 tests/t3 钉，台子只看版面对不对。
+      if (/^viz-/.test(name)) return send(vizSvg(name), MIME[".svg"]);
+      let h = 2166136261;
+      for (let i = 0; i < name.length; i++) { h ^= name.charCodeAt(i); h = Math.imul(h, 16777619); }
+      const hue = Math.abs(h) % 360;
+      return send(coverSvg(hue, /cover/.test(name) ? 0 : 1), MIME[".svg"]);
+    }
+    const base = host === "ui-mods" ? UI : null;
     if (base && rel) {
       const f2 = path.join(base, rel);
       if (f2.startsWith(base) && fs.existsSync(f2)) return send(fs.readFileSync(f2), MIME[path.extname(f2)] || "application/octet-stream");
@@ -883,8 +1485,7 @@ const server = http.createServer((req, res) => {
     res.writeHead(404); res.end("coui 宿主不认识: " + url.pathname);
     return;
   }
-  if (url.pathname === "/files/preview-bg.svg") return send(BG, MIME[".svg"]);
-  if (url.pathname === "/files/avatar.svg") return send(AVATAR, MIME[".svg"]);   // 假头像：真实现是平台给的 coui:// 本地缓存图
+  if (url.pathname.startsWith("/files/preview-bg.svg")) return send(BG, MIME[".svg"]);
   if (url.pathname.startsWith("/files/")) {
     const f = path.join(CAT, url.pathname.slice(7).replace(/\//g, path.sep));
     if (f.startsWith(CAT) && fs.existsSync(f)) return send(fs.readFileSync(f), MIME[path.extname(f)] || "application/octet-stream");

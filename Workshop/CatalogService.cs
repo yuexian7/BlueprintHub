@@ -44,7 +44,7 @@ namespace BlueprintHub.Workshop
         public BrowseKit.Result Last { get; private set; }
         public bool Truncated { get; private set; }        // 条目超过 MaxItems：如实告诉玩家看到的是前 N 张
 
-        public Votes VoteBook { get; private set; }
+        public ApplyLedger Applies { get; private set; }
 
         private static readonly object s_gate = new object();
         private List<ListItem> _allItems = new List<ListItem>();
@@ -71,7 +71,7 @@ namespace BlueprintHub.Workshop
                 Page = 1
             };
             Last = new BrowseKit.Result();
-            VoteBook = Votes.Load();
+            Applies = ApplyLedger.Load();
         }
 
         public static CatalogService Ensure()
@@ -270,22 +270,40 @@ namespace BlueprintHub.Workshop
             Bump();
         }
 
-        // ---------------- 点赞 / 下载计数（本地去重，全局聚合等写通道）----------------
+        // ---------------- 套用计数（0.8.0 需求 4：点赞整条撤掉，只剩这一个数）----------------
+        //
+        // 界面上那个数是 **套用次数**：谁真的把这张蓝图落到自己城市里，才算一次。
+        // 它由两份相加（<see cref="BlueprintHubUISystem.WriteItem"/>）：
+        //  · 工坊 `stats/<作者键>/<蓝图>.json` 里那份（跨玩家、可再被别人的套用增加）——
+        //    写它需要一条能写公共仓库的通道，而客户端**没有**也不该有（作者 0.3.x 定死的纪律），
+        //    所以现下这份只随作者的搬运更新；
+        //  · 本机这份账本（<see cref="ApplyLedger"/>）：这台机器套过几次就记几次，不给玩家任何「点一下 +1」的按钮。
+        // 等中转写服务真的接上，本机这份就该停止相加（同一处改一行），不会两边各说各话。
 
-        /// <summary>返回 false = 这个玩家已经点过（前端按钮保持绿色，不重复加）。</summary>
-        public bool TryVote(string bpId, string kind)
+        /// <summary>套用成功之后记一次（跟着事务成功走，不是跟着按钮点击走）。</summary>
+        public void RecordApply(string bpId)
         {
-            if (string.IsNullOrEmpty(bpId)) return false;
-            bool ok = VoteBook.Mark(bpId, kind, PlayerKey);
-            if (ok)
-            {
-                VoteBook.SaveAsync();
-                Bump();
-            }
-            return ok;
+            if (string.IsNullOrEmpty(bpId)) return;
+            Applies.Add(bpId);
+            Applies.SaveAsync();
+            Bump();
         }
 
-        public string PlayerKey { get; set; }       // 由 Mod 注入（userSpecificPath 哈希；拿不到时用持久化随机 id）
+        /// <summary>这台机器套过这张蓝图几次（界面把这份与工坊那份相加显示）。</summary>
+        public int LocalApplies(string bpId)
+        {
+            return Applies == null ? 0 : Applies.Of(bpId);
+        }
+
+        /// <summary>退出 / 卸载：两份本机账本都落盘（套用账本 + 已下载清单）。</summary>
+        public static void FlushLedgers()
+        {
+            CatalogService s = Instance;
+            if (s != null && s.Applies != null) s.Applies.SaveIfDirty();
+            LibraryService.Save();
+        }
+
+        public string PlayerKey { get; set; }       // 由 Mod 注入（本机稳定身份的哈希；拿不到时用持久化随机 id）
 
         // ---------------- 封面 ----------------
 
@@ -294,7 +312,13 @@ namespace BlueprintHub.Workshop
         /// （Road Builder 的 thumbnails 就是这个办法）。文件名带内容哈希：同一张蓝图更新封面后 URL 变，
         /// 不会吃到视图的图片缓存。
         /// </summary>
-        private void EnsureCovers(List<ListItem> slice)
+        /// <summary>
+        /// 把一组卡片需要的封面排队取回来（已在内存里有 CoverUrl 的跳过）。
+        /// 0.8.0 需求 6：<b>公开</b>这一条是因为「已下载的蓝图」那一页也要封面，
+        /// 而它读的是本机 library.json 里那份快照，不在 <see cref="Items"/> 里 —— 两条列表共用一个取图的路，
+        /// 才有「换语言、换页、换一屏都不会出现某页图片永远不加载」的保证。
+        /// </summary>
+        public void EnsureCovers(List<ListItem> slice)
         {
             if (slice == null || slice.Count == 0) return;
             for (int i = 0; i < slice.Count; i++)
@@ -388,54 +412,62 @@ namespace BlueprintHub.Workshop
     }
 
     /// <summary>
-    /// 本地投票账本：state/votes.json。
-    /// 为什么只有本地：写侧目前是 PR 模式（没有能让客户端直接写仓库的通道），
-    /// 所以「点赞 +1 / 下载 +1」先只保证**同一玩家不重复加**，全局聚合等写通道接通（设计文档 §8）。
+    /// 本机套用账本：state/applies.json（蓝图 ID → 这台机器套过几次）。
+    ///
+    /// 0.8.0 需求 4 把它从「投票账本」换掉的两条理由：
+    ///  · 点赞这条交互整个取消了 —— 客户端没有能写公共仓库的通道，别人看不见你点的赞，
+    ///    一个只有自己看得见的按钮就是假按钮（他还点名：不要任何「点一下 +1」的前端交互）；
+    ///  · 套用是**真事件**：只有落进存档那一次才记，所以这里存的是次数而不是「点过没有」的布尔。
+    ///
+    /// 这份账本只在**本机**，不进存档、不外发（不采集任何账号信息，也没有玩家身份）。
     /// </summary>
-    public sealed class Votes
+    public sealed class ApplyLedger
     {
-        private readonly HashSet<string> _keys = new HashSet<string>(StringComparer.Ordinal);
+        private readonly Dictionary<string, int> _counts = new Dictionary<string, int>(StringComparer.Ordinal);
         private bool _dirty;
 
-        public static Votes Load()
+        public static ApplyLedger Load()
         {
-            Votes v = new Votes();
+            ApplyLedger v = new ApplyLedger();
             try
             {
-                string text = LocalLibrary.ReadText(Path.Combine(LocalLibrary.StateDir, "votes.json"));
+                string text = LocalLibrary.ReadText(LocalLibrary.AppliesFile);
                 if (string.IsNullOrEmpty(text)) return v;
                 JsonValue root;
                 string err;
                 if (!Json.TryParse(text, out root, out err)) return v;
-                foreach (JsonValue e in root.Arr("v").A())
+                foreach (JsonValue e in root.Arr("a").A())
                 {
-                    string k = e.S("");
-                    if (k.Length > 0) v._keys.Add(k);
+                    if (e == null || !e.IsArray || e.Count < 2) continue;
+                    string id = e.At(0).S(string.Empty);
+                    int n = e.At(1).I(0);
+                    if (id.Length == 0 || n <= 0 || n > 100000) continue;
+                    v._counts[CatalogKit.LedgerKey(id)] = n;
                 }
             }
-            catch (Exception ex) { BlueprintHubMod.log.Warn("votes load: " + ex.GetType().Name); }
+            catch (Exception ex) { BlueprintHubMod.log.Warn("applies load: " + ex.GetType().Name); }
             return v;
         }
 
-        public bool Has(string bpId, string kind, string playerKey)
+        public int Of(string bpId)
         {
-            string key = CatalogKit.VoteKey(playerKey, bpId, kind);
-            lock (_keys) return _keys.Contains(key);
+            int n;
+            lock (_counts) return _counts.TryGetValue(CatalogKit.LedgerKey(bpId), out n) ? n : 0;
         }
 
-        public bool Mark(string bpId, string kind, string playerKey)
+        public void Add(string bpId)
         {
-            string key = CatalogKit.VoteKey(playerKey, bpId, kind);
-            lock (_keys)
+            string k = CatalogKit.LedgerKey(bpId);
+            lock (_counts)
             {
-                if (_keys.Contains(key)) return false;
-                _keys.Add(key);
+                int n;
+                _counts.TryGetValue(k, out n);
+                _counts[k] = n + 1;
                 _dirty = true;
-                return true;
             }
         }
 
-        public int Count { get { lock (_keys) return _keys.Count; } }
+        public int Count { get { lock (_counts) return _counts.Count; } }
 
         public void SaveIfDirty()
         {
@@ -447,19 +479,28 @@ namespace BlueprintHub.Workshop
                 JsonWriter w = new JsonWriter();
                 w.BeginObj();
                 w.Num("schemaVersion", 1);
-                w.BeginArr("v");
-                lock (_keys) foreach (string k in _keys) w.Str(k);
+                w.BeginArr("a");
+                lock (_counts)
+                {
+                    foreach (KeyValuePair<string, int> kv in _counts)
+                    {
+                        w.BeginArr();
+                        w.Str(kv.Key);
+                        w.Num(kv.Value);
+                        w.End();
+                    }
+                }
                 w.End();
                 w.End();
-                LocalLibrary.WriteText(Path.Combine(LocalLibrary.StateDir, "votes.json"), w.Finish());
+                LocalLibrary.WriteText(LocalLibrary.AppliesFile, w.Finish());
             }
-            catch (Exception ex) { BlueprintHubMod.log.Warn("votes save: " + ex.GetType().Name); }
+            catch (Exception ex) { BlueprintHubMod.log.Warn("applies save: " + ex.GetType().Name); }
         }
 
         public void SaveAsync()
         {
             try { ThreadPool.QueueUserWorkItem(_ => SaveIfDirty()); }
-            catch (Exception ex) { BlueprintHubMod.log.Warn("votes queue: " + ex.GetType().Name); }
+            catch (Exception ex) { BlueprintHubMod.log.Warn("applies queue: " + ex.GetType().Name); }
         }
     }
 }

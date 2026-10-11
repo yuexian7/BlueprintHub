@@ -31,7 +31,11 @@ namespace BlueprintHub.Bpc
             public readonly List<string> Sorts = new List<string>();
             public int HotWindowDays = 7;
             public int WDownloads = 3;
-            public int WLikes = 1;
+            /// <summary>
+            /// 0.8.0 需求 4：点赞整条撤掉，热度只由套用次数算。索引里若还写着 hotWeights.likes
+            /// （线上老索引）一律忽略 —— 读侧不留第二个变量，否则「同分怎么排」在两边不一样。
+            /// </summary>
+            public const int WLikes = 0;
             public double TileAreaM2 = CatalogKit.TILE_AREA_M2;
 
             public CategoryMeta Find(string id)
@@ -76,7 +80,6 @@ namespace BlueprintHub.Bpc
             m.HotWindowDays = Math.Max(1, root.Int("hotWindowDays", 7));
             JsonValue weights = root.Obj("hotWeights");
             m.WDownloads = weights.Int("downloads", 3);
-            m.WLikes = weights.Int("likes", 1);
 
             foreach (JsonValue c in root.Arr("categories").A())
             {
@@ -145,7 +148,6 @@ namespace BlueprintHub.Bpc
             x.AreaClass = it.Str("areaClass", "small");
             x.AreaM2 = it.Long("areaM2");
             x.Tiles = it.Long("tiles");
-            x.Likes = it.Long("likes");
             x.Downloads = it.Long("downloads");
             x.HotWeekly = it.Long("hotWeekly");
             x.HotTotal = it.Long("hotTotal");

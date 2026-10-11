@@ -220,7 +220,11 @@ namespace BlueprintHub.Workshop
             BlueprintHubUISystem.BumpIfAny();
         }
 
-        private static Doc Parse(JsonValue root)
+        /// <summary>
+        /// meta.json → 展示数据。<b>0.8.0 起这条解析路径有两个读者</b>：详情页与下载（<see cref="LibraryService"/>），
+        /// 所以下面不再私有的原因很简单 —— 两处各写一份解析迟早会分叉，而分叉的表现是「详情页说 5 节、下载只搬 3 节」。
+        /// </summary>
+        internal static Doc Parse(JsonValue root)
         {
             Doc d = new Doc();
             d.DistrictName = root.Str("districtName");

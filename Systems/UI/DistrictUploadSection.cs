@@ -48,16 +48,17 @@ namespace BlueprintHub.Systems.UI
         /// </summary>
         public static bool JsHookOk = true;
 
+        /// <summary>
+        /// 0.8.0 需求 1：前端有没有成功把那颗按钮并进「删除」所在的 ActionsSection（Cmd "actok|1" 回报）。
+        /// 并进去了 → 我们这条 section 的组件只负责继续量面积，不再画第二颗按钮；
+        /// 没并进去（游戏改了内部结构、包不住）→ 组件退回自己画那一行。
+        /// 两边都要有路可走：**不能出现「区面板既没有按钮、主面板也进不去」的死路**（需求 9）。
+        /// </summary>
+        public static bool ActionRowTaken;
+
         private string m_Name = string.Empty;
         private long m_AreaU;
         private bool m_HasArea;
-
-        // 面积缓存的三个键（需求 8：OnProcess 会被 SelectedInfoUISystem 反复触发，不能每次都算一边）
-        private Entity m_AreaEntity = Entity.Null;
-        private int m_AreaRing = -1;
-        private double m_AreaKeyX = double.NaN;
-        private double m_AreaKeyZ = double.NaN;
-        private string m_AreaKeyErr = string.Empty;
 
         protected override string group
         {
@@ -69,10 +70,8 @@ namespace BlueprintHub.Systems.UI
             m_Name = string.Empty;
             m_AreaU = 0L;
             m_HasArea = false;
-            m_AreaEntity = Entity.Null;
-            m_AreaRing = -1;
-            m_AreaKeyX = double.NaN;
-            m_AreaKeyZ = double.NaN;
+            // 缓存不在这里清：Reset 每次面板重算都跑，而缓存的键里已经有实体身份（换区必然不命中）。
+            // 每次 Reset 都丢掉 = 每次刷新都重算一遍整条环，正是 0.5.0 需求 8 要治的那笔浪费。
         }
 
         /// <summary>
@@ -117,7 +116,8 @@ namespace BlueprintHub.Systems.UI
                 }
                 UploadService.ReadyDistrict = e;
                 // 前端没挂上组件时干脆不送（需求 9）：C# 送了而 JS 没有对应组件 = 红底 Unknown element
-                visible = JsHookOk;
+                // 0.8.0 需求 1：按钮已经并进「删除」那一排时这条独立 section 也不送了 —— 同一颗按钮出现两次比不出现更糟。
+                visible = JsHookOk && !ActionRowTaken;
             }
             catch (Exception ex) { WarnOnce("OnUpdate", ex); visible = false; }
         }
@@ -135,12 +135,9 @@ namespace BlueprintHub.Systems.UI
         /// 且 Visible() 通过（Destroyed / OutsideConnection / UnderConstruction / Upgrade 四种情形基类替我们挡掉）。
         /// 0.7.0 起这里**不再写 visible** —— 开关只有 OnUpdate 一个写者，两处写同一个标志迟早再打架。
         ///
-        /// 0.5.0 需求 8 改的两处（行为等价，只是不再产生垃圾）：
-        ///  · 原来每次 OnProcess 都 `new double[n]` 两份并把整条环复制进去再算鞋带公式 ——
-        ///    SelectedInfoUISystem 在选中项没变时也会重新 Process 这个条目，等于只要市辖区面板开着就在
-        ///    连续制造 Gen0 垃圾。现在直接遍历 buffer，零分配；
-        ///  · 结果按 (实体, 环长, 首顶点坐标) 缓存：区界被改动时这三项必然有一项变（加/删节点改长度，
-        ///    挪节点改坐标），所以缓存不会把旧面积留在界面上。
+        /// 0.8.0：面积与轮廓的算法整段搬进 <see cref="DistrictGeometry"/>，因为「重新选择区域」那一列
+        /// 要用同一条算式（两处各写一份迟早会「面板 1234u、下拉 1240u」）。
+        /// 结果按 (实体, 环长, 首顶点坐标) 缓存，区界被改动时这三项必然有一项变。
         /// 整段包 try：这一段跑在游戏的 PerformUpdate 里，而它**不 catch**（FACT：
         /// research/dumps/Game_UI_InGame_SelectedInfoUISystem.cs:554），我们抛出去就是整块信息面板报错。
         /// </summary>
@@ -154,111 +151,42 @@ namespace BlueprintHub.Systems.UI
                 catch (Exception) { m_Name = string.Empty; }
                 ReadyName = m_Name;
 
-                m_HasArea = false;
-                m_AreaU = 0L;
-                if (!EntityManager.HasBuffer<Game.Areas.Node>(e)) return;
-
-                DynamicBuffer<Game.Areas.Node> ring = EntityManager.GetBuffer<Game.Areas.Node>(e, true);
-                int n = ring.Length;
-                if (n < 3) { m_AreaEntity = e; m_AreaRing = n; ReadyAreaU = 0L; ReadyRingPts = string.Empty; return; }
-
-                Unity.Mathematics.float3 first = ring[0].m_Position;
-                if (m_AreaEntity == e && m_AreaRing == n && m_AreaKeyX == (double)first.x && m_AreaKeyZ == (double)first.z)
-                {
-                    m_HasArea = true;          // 同一条环：面积没变，上一轮的结果继续用，一次算术都不跑
-                    ReadyAreaU = m_AreaU;
-                    return;
-                }
-
-                double a = 0d;
-                double minX = double.MaxValue, maxX = double.MinValue;
-                double minZ = double.MaxValue, maxZ = double.MinValue;
-                for (int i = 0, j = n - 1; i < n; j = i++)
-                {
-                    Unity.Mathematics.float3 pi = ring[i].m_Position;
-                    Unity.Mathematics.float3 pj = ring[j].m_Position;
-                    a += (double)pi.x * (double)pj.z - (double)pj.x * (double)pi.z;
-                    double x = (double)pi.x, z = (double)pi.z;
-                    if (x < minX) minX = x;
-                    if (x > maxX) maxX = x;
-                    if (z < minZ) minZ = z;
-                    if (z > maxZ) maxZ = z;
-                }
-                m_AreaU = CatalogKit.U((long)Math.Round(Math.Abs(a) * 0.5d));
-                m_HasArea = true;
-                m_AreaEntity = e;
-                m_AreaRing = n;
-                m_AreaKeyX = (double)first.x;
-                m_AreaKeyZ = (double)first.z;
+                long u;
+                string ring;
+                m_HasArea = DistrictGeometry.Measure(EntityManager, e, ref m_Cache, out u, out ring);
+                m_AreaU = m_HasArea ? u : 0L;
                 ReadyAreaU = m_AreaU;
-                ReadyRingPts = BuildRingPts(ring, n, minX, maxX, minZ, maxZ);
+                ReadyRingPts = m_HasArea ? ring : string.Empty;
             }
             catch (Exception ex)
             {
                 m_HasArea = false;
-                m_AreaKeyErr = ex.GetType().Name;
                 WarnOnce("OnProcess", ex);      // 只报第一次：这一段跟着面板刷新反复跑，刷屏本身就是性能问题
             }
         }
 
         private bool m_HasWarned;
 
-        /// <summary>
-        /// 区界轮廓 → "x,y;x,y;…"（0..1000，保持长宽比，短轴居中）。
-        /// 超过 128 点按步长抽稀：轮廓只是给玩家看「这块地是什么形状」，不是拿去做几何计算的。
-        /// 全在 try 里：这一段跑在游戏的 PerformUpdate 里，它不 catch。
-        /// </summary>
-        private static string BuildRingPts(DynamicBuffer<Game.Areas.Node> ring, int n,
-            double minX, double maxX, double minZ, double maxZ)
-        {
-            try
-            {
-                double dx = maxX - minX, dz = maxZ - minZ;
-                if (!(dx > 0d) && !(dz > 0d)) return string.Empty;
-                double span = Math.Max(dx, dz);
-                double scale = 1000d / span;
-                double offX = (1000d - dx * scale) * 0.5d;
-                double offZ = (1000d - dz * scale) * 0.5d;
-                int stride = n > 128 ? (n + 127) / 128 : 1;
-                System.Text.StringBuilder sb = new System.Text.StringBuilder(n * 8);
-                for (int i = 0; i < n; i += stride)
-                {
-                    Unity.Mathematics.float3 p = ring[i].m_Position;
-                    int px = (int)Math.Round(offX + ((double)p.x - minX) * scale);
-                    int py = (int)Math.Round(offZ + ((double)p.z - minZ) * scale);
-                    if (px < 0) px = 0; else if (px > 1000) px = 1000;
-                    if (py < 0) py = 0; else if (py > 1000) py = 1000;
-                    if (sb.Length > 0) sb.Append(';');
-                    sb.Append(px.ToString(CultureInfo.InvariantCulture)).Append(',')
-                      .Append(py.ToString(CultureInfo.InvariantCulture));
-                }
-                return sb.ToString();
-            }
-            catch (Exception)
-            {
-                return string.Empty;
-            }
-        }
+        /// <summary>面积/轮廓的缓存（算法与缓存键都在 <see cref="DistrictGeometry"/> 里，两个读者共用）。</summary>
+        private DistrictGeometry.Cache m_Cache = DistrictGeometry.Cache.Empty;
 
         /// <summary>
         /// 属性表：全部先在 try 里取成局部变量，再一次性写出去。
         /// 原因（需求 9）：OnWriteProperties 跑在基类 Write() 的 TypeBegin 之后，
         /// 中途抛异常会把整块 bottomSections 的 JSON 截断 —— 玩家看到的就不是「我们的条目没了」，
         /// 而是整个区面板坏掉。取值失败最多是让某个字段为空串。
+        ///
+        /// 0.8.0 需求 2：**这里不再写上传流水线的状态**（phase / 草稿路径 / bpId / 缺采数）。
+        /// 上一版把这些一起塞进区面板条目，等于让「区」去背一张蓝图的结果 ——
+        /// 生成过一次之后，之后**每一个**区的按钮都变成那句路径描述。
+        /// 现在这个条目只说「这块地叫什么、多大、有没有登录」，蓝图与区之间不留关联。
         /// </summary>
         public override void OnWriteProperties(IJsonWriter writer)
         {
-            string phase = string.Empty, detail = string.Empty, path = string.Empty, bpId = string.Empty;
-            string missing = "0", bytes = "0", areaU = string.Empty;
+            string areaU = string.Empty;
             string loggedIn = "0";
             try
             {
-                phase = UploadService.PhaseName ?? string.Empty;
-                detail = UploadService.Detail ?? string.Empty;
-                path = UploadService.DraftPath ?? string.Empty;
-                bpId = UploadService.BpId ?? string.Empty;
-                missing = UploadService.MissingCount.ToString(CultureInfo.InvariantCulture);
-                bytes = UploadService.TotalBytes.ToString(CultureInfo.InvariantCulture);
                 areaU = m_HasArea ? m_AreaU.ToString(CultureInfo.InvariantCulture) : string.Empty;
                 loggedIn = Platform.AccountKit.LoggedIn ? "1" : "0";
             }
@@ -272,12 +200,6 @@ namespace BlueprintHub.Systems.UI
                 writer.PropertyName("type"); writer.Write("district-upload");
                 writer.PropertyName("districtName"); writer.Write(m_Name ?? string.Empty);
                 writer.PropertyName("areaU"); writer.Write(areaU);
-                writer.PropertyName("phase"); writer.Write(phase);
-                writer.PropertyName("detail"); writer.Write(detail);
-                writer.PropertyName("draftPath"); writer.Write(path);
-                writer.PropertyName("bpId"); writer.Write(bpId);
-                writer.PropertyName("missing"); writer.Write(missing);
-                writer.PropertyName("bytes"); writer.Write(bytes);
                 writer.PropertyName("loggedIn"); writer.Write(loggedIn);
             }
             catch (Exception ex)

@@ -54,9 +54,13 @@ namespace BlueprintHub.Bpc
         /// <summary>1 个地图区块 = 6070.44u —— 不是整数（区块边长不是 8 的倍数），所以界面里一律写「≈」。</summary>
         public static double TileInU => TILE_AREA_M2 / U_AREA_M2;
 
-        // 作者定的三档（0.4.0）：小 <1000u、中 1000~4000u、大 >4000u
-        public const long SMALL_MAX_U = 1000L;
-        public const long MEDIUM_MAX_U = 4000L;
+        // 作者 0.8.0 需求 7 重新划的四档（单位 u，1u = 8m×8m）：
+        //   小 <2000u ｜ 中 ≤6000u ｜ 大 ≤24000u ｜ 超大 >24000u
+        // 一条区块 ≈ 6070u，所以「大」封顶在 24000u ≈ 4 区块，「超大」= 比四个地图区块还片的地。
+        // 判据与工坊 tools/build-catalog.mjs 的 areaClassOf 逐字一致：两边错一边，表现就是「选了大却筛出小的」。
+        public const long SMALL_MAX_U = 2000L;          // u < 2000 = 小
+        public const long MEDIUM_MAX_U = 6000L;         // u ≤ 6000 = 中
+        public const long LARGE_MAX_U = 24000L;         // u ≤ 24000 = 大，再往上 = 超大
 
         /// <summary>㎡ → u（向下取整到整数 u；不足 1u 的显示 1u 由界面层负责，这里只算数）。</summary>
         public static long U(long areaM2)
@@ -69,24 +73,34 @@ namespace BlueprintHub.Bpc
         {
             if (u < SMALL_MAX_U) return "small";
             if (u <= MEDIUM_MAX_U) return "medium";
-            return "large";
+            if (u <= LARGE_MAX_U) return "large";
+            return "xlarge";
         }
 
-        /// <summary>面积档筛选：all 放行一切；**未知档位也当 all**（宁可多显示，也不要把列表筛成空白 —— 面板只会传四个已知值，真出现别的值说明前后端不同源，那更不该让玩家看到空列表）。</summary>
+        /// <summary>面积档筛选：all 放行一切；**未知档位也当 all**（宁可多显示，也不要把列表筛成空白 —— 面板只会传五个已知值，真出现别的值说明前后端不同源，那更不该让玩家看到空列表）。</summary>
         public static bool AreaClassMatches(string itemAreaClass, string filter)
         {
             if (string.IsNullOrEmpty(filter) || filter == "all") return true;
-            if (filter != "small" && filter != "medium" && filter != "large") return true;
+            if (!IsKnownAreaClass(filter)) return true;
             return itemAreaClass == filter;
         }
 
-        // ---- 热度（需求 3：按下载量与点赞加权）----
-        public const int W_DOWNLOADS = 3;
-        public const int W_LIKES = 1;
+        /// <summary>五个合法档（含 all）：菜单、工坊 index.areaClasses、t3 三处共用这一份。</summary>
+        public static readonly string[] AreaIds = { "all", "small", "medium", "large", "xlarge" };
 
-        public static long HotScore(long downloads, long likes)
+        public static bool IsKnownAreaClass(string id)
         {
-            return downloads * W_DOWNLOADS + likes * W_LIKES;
+            if (string.IsNullOrEmpty(id)) return false;
+            for (int i = 0; i < AreaIds.Length; i++) if (AreaIds[i] == id) return true;
+            return false;
+        }
+
+        // ---- 热度（0.8.0 需求 4：点赞整条撤掉，热度只由**套用次数**算）----
+        public const int W_DOWNLOADS = 3;
+
+        public static long HotScore(long downloads)
+        {
+            return downloads * W_DOWNLOADS;
         }
 
         // ---- 排序（0.4.0 按作者的 8 项）----
@@ -262,11 +276,11 @@ namespace BlueprintHub.Bpc
             return ms > 30000L ? 30000 : (int)ms;
         }
 
-        // ---- 点赞 / 下载去重（需求 3：数字只可加一次）----
-        /// <summary>去重键 = 玩家稳定身份 + 蓝图 ID。身份取 PlatformManager.instance.userSpecificPath 的哈希，不用显示名（可改）。</summary>
-        public static string VoteKey(string playerKey, string bpId, string kind)
+        // ---- 套用计数（0.8.0 需求 4：本机每台只记自己发生过的套用事件，按蓝图 ID 累计）----
+        /// <summary>账本键 = 蓝图 ID 本身。一台机器一份账本（state/applies.json），所以不再需要玩家身份参与键。</summary>
+        public static string LedgerKey(string bpId)
         {
-            return (playerKey ?? "?") + "|" + (bpId ?? "?") + "|" + (kind == "likes" ? "L" : "D");
+            return bpId ?? string.Empty;
         }
 
         // ---- 质心与锚点（需求 9：不规则区域也要有中心点）----
@@ -343,7 +357,7 @@ namespace BlueprintHub.Bpc
         public string[] Categories;
         public string AreaClass;
         public long AreaM2;
-        public long Likes;
+        /// <summary>套用次数（工坊 stats/&lt;作者&gt;/&lt;蓝图&gt;.json 里那份 downloads）。0.8.0 起这是列表上唯一的计数。</summary>
         public long Downloads;
         public long HotWeekly;
         public long HotTotal;

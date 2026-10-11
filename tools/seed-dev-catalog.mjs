@@ -137,11 +137,15 @@ for (let i = 0; i < N; i++) {
     // 顶栏的「测试数据」标签不够，条目自己也要一眼看出是夹具（CJK 仍然留着，排版照样测）。
     name: "DEV " + CAT_ZH[cat] + SUFFIX[i % SUFFIX.length] + (i >= SUFFIX.length ? " " + Math.floor(i / SUFFIX.length + 1) : ""),
     cat, u, areaM2, side, tilesX, tilesY,
-    areaClass: u < 1000 ? "small" : u <= 4000 ? "medium" : "large",
-    likes: (i * 7) % 60, downloads: (i * 11) % 90,
-    likes7d: (i * 3) % 12, downloads7d: (i * 5) % 20,
+    // 0.8.0 需求 7：四档的阈值与模组 Bpc/CatalogKit.cs、工坊 tools/build-catalog.mjs 逐字一致
+    //（小 <2000u ｜ 中 ≤6000u ｜ 大 ≤24000u ｜ 超大）。这份测试数据要是还按 1000/4000 分档，
+    // 本地面板看到的面积档就永远和线上不一样，「选了超大筛不出东西」这种问题在 dev 环境根本测不出来。
+    areaClass: u < 2000 ? "small" : u <= 6000 ? "medium" : u <= 24000 ? "large" : "xlarge",
+    // 0.8.0 需求 4：点赞整条撤了，测试数据里也不留这个字段
+    downloads: (i * 11) % 90,
+    downloads7d: (i * 5) % 20,
     ageDays, updDays,
-    desc: "这是开发用的假蓝图，只用来验面板渲染：卡片、封面、分页、搜索、8 种排序、点赞去重。真数据来自 " +
+    desc: "这是开发用的假蓝图，只用来验面板渲染：卡片、封面、分页、搜索、8 种排序、面积四档与套用计数。真数据来自 " +
       "blueprinthub-workshop。",
   });
 }
@@ -233,8 +237,7 @@ try {
     put(`${dir}/meta.json`, JSON.stringify(meta, null, 2) + "\n");
     put(`${dir}/preview/cover.svg`, coverSvg(it.bpId.length + it.u, COLOR[it.cat]));
     put(`stats/${it.authorId}/${it.bpId}.json`, JSON.stringify({
-      downloads: it.downloads, likes: it.likes,
-      downloads7d: it.downloads7d, likes7d: it.likes7d,
+      downloads: it.downloads, downloads7d: it.downloads7d,
     }, null, 1) + "\n");
   }
 

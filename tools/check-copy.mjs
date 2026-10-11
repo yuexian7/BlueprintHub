@@ -3,10 +3,12 @@
  * 文案门禁（需求 4 的自动化那一半）：
  *   node tools/check-copy.mjs
  *
- * 钉五件事，任何一条不满足就 exit 1：
+ * 钉六件事，任何一条不满足就 exit 1：
  *   ① 三份面板词条表（PanelZh / PanelZhTw / PanelEn）键集必须完全一致 —— 少一个键，
  *      那个语言的面板就会露出 slug。
  *   ② 前端与 C# 里出现的每一个 slug 都必须在表里；表里也不许躺着没人用的键。
+ *   ②b **每条 toast 单独再查一遍**：toast 不传参数（所以句子里不许有 {占位符}），
+ *      而且它是最容易漏配键的地方（② 的兜底规则只认「表里已有的键」，漏配的那批正好隐身）。
  *   ③ 模板里的占位符只允许下面 ALLOWED 那一组（C# 按这套名字发数字，名字漂了占位符就填不上）。
  *   ④ 前端源码里不许出现成品玩家可见文案（引号里带中日韩字符 = 硬编码，BridgeTheLanguageGap 翻不动）。
  *      注释与 console 不算（那是给开发者看的，本来就不该被翻译）；C# 侧的中文全是日志，同样不算。
@@ -37,6 +39,11 @@ const idsOf = (name, src = KIT) => {
 };
 const CAT_IDS = ["all", ...idsOf("CategoryIds")];
 const SORT_IDS = idsOf("SortIds");
+/**
+ * 面积档（0.8.0 需求 7 改成四档 + all）同样**现读** CatalogKit.AreaIds：
+ * 以前这里手抄了 ["all","small","medium","large"]，加「超大」的那天，门禁会反过来把新档当漏接报掉。
+ */
+const AREA_IDS = idsOf("AreaIds");
 /** 详情页那五个分节名（BpcCodec.kSectionNames）：前端用 "SECTION_" + 节名取词，键集必须由同一份常量推出来。 */
 const SECTION_IDS = ["EMPTY", ...idsOf("kSectionNames", CODEC)];
 if (!CAT_IDS.length || !SORT_IDS.length) throw new Error("CatalogKit.cs 的 id 表是空的");
@@ -117,7 +124,7 @@ for (const f of files) {
     const pre = m[1];
     const ids = pre === "CAT" ? CAT_IDS
       : pre === "DESC" ? CAT_IDS.filter((x) => x !== "all")          // 「全部」按作者要求不配定义说明
-      : pre === "AREA" ? ["all", "small", "medium", "large"]
+      : pre === "AREA" ? AREA_IDS
       : pre === "SORT" ? SORT_IDS
       : pre === "SECTION" ? SECTION_IDS                              // 详情页五个分节 + 「空节」
       : ["NOW", "MIN", "HOUR", "DAY", "MONTH", "YEAR"];      // AGO_* 表里用大写档名
@@ -136,10 +143,64 @@ const unused = Object.keys(ZH).filter((s) => !used.has(s));
 if (!unused.length) ok("表里没有躺着没人用的键");
 else bad("这些词条没人引用（要么删掉，要么确实是漏接）: " + unused.join(", "));
 
+console.log("\n[2b] 每一条 toast 都要有词条，而且句子里不许有占位符");
+/**
+ * toast 是这条链上最容易漏的一段：C# 发一个字符串，前端 `t(slug)` 取不到词就**把裸 slug 印在界面上**，
+ * 而且上面 [2] 那条查不到它 —— 「兜底」只在词条存在时才算它被引用，漏配键的 slug 正好隐身。
+ * 0.8.0 就是这么抓出两条真问题的：
+ *   · `Toast(publish ? "SUBMIT_OK" : "SAVE_DRAFT_OK", "ok")` 两个键十二份表里一份都没有；
+ *   · `DUPLOAD_TOO_BIG` / `DUPLOAD_FAIL` 带 {n}/{max}/{err}，而 toast 永远不传参数 → 玩家看到花括号。
+ * 所以这里按**括号配平**把整条 Toast(...) 调用取出来（跨行的三元也要吃得到），再逐条查表 + 查占位符。
+ */
+{
+  const csFiles = [];
+  const walkCs = (d) => {
+    for (const f of fs.readdirSync(d)) {
+      const p = path.join(d, f);
+      const st = fs.statSync(p);
+      if (st.isDirectory()) walkCs(p);
+      else if (/\.cs$/.test(f)) csFiles.push(p);
+    }
+  };
+  walkCs(path.join(ROOT, "Systems"));
+  walkCs(path.join(ROOT, "Workshop"));
+  const toastSlugs = new Map();       // slug -> 出处（文件:行）
+  for (const f of csFiles) {
+    const src = stripComments(fs.readFileSync(f, "utf8"));
+    let i = 0;
+    while ((i = src.indexOf("Toast(", i)) >= 0) {
+      let depth = 0, j = i + 5;
+      for (; j < src.length; j++) {
+        if (src[j] === "(") depth++;
+        else if (src[j] === ")") { depth--; if (!depth) break; }
+      }
+      const call = src.slice(i, j + 1);
+      const line = src.slice(0, i).split(/\r?\n/).length;
+      for (const m of call.matchAll(/"([A-Z][A-Z0-9_]{2,})"/g)) {
+        if (!toastSlugs.has(m[1])) toastSlugs.set(m[1], path.relative(ROOT, f).replace(/\\/g, "/") + ":" + line);
+      }
+      i = j + 1;
+    }
+  }
+  const noLocale = [];
+  const leaky = [];
+  for (const [slug, where] of toastSlugs) {
+    for (const [loc, tbl] of ALL_TABLES) if (!tbl[slug]) { noLocale.push(`${slug}（${loc}，${where}）`); break; }
+    const v = ZH[slug];
+    if (v && /\{\w+\}/.test(v)) leaky.push(`${slug} = 「${v}」（${where}）`);
+  }
+  const n = toastSlugs.size;
+  if (noLocale.length) bad("这些 toast 词条缺失，玩家会看到裸 slug:\n      " + noLocale.join("\n      "));
+  if (leaky.length) bad("toast 不传参数，句子里的占位符会原样露出来:\n      " + leaky.join("\n      "));
+  if (!noLocale.length && !leaky.length) ok(`${n} 条 toast 全部有词条，且都不带占位符`);
+}
+
 console.log("\n[3] 模板占位符只允许已知的几个");
 // 0.4.0 的面积一律按 u 讲：m2 / wan / km2 / tilem2 那四个占位符随「㎡ 说法」一起退役，
 // 留在白名单里只会让旧写法悄悄过关，所以这里同时是「删过的项目不许回来」的清单。
 const ALLOWED = new Set(["u", "tiles", "tileu", "cellm", "n", "total", "max", "key", "path", "err",
+  // 0.8.0 需求 11：套用那一屏的两个数（进度 q/m）与落地清点（建筑 o、道路 r、功能区 z）
+  "q", "m", "o", "r", "z",
   // 0.5.5 需求 5：地形晕渲那句要的三个数（C# 从蓝图自己的地形节解出来）
   "min", "step", "kb",
   // 0.6.0：第一个**不是数字**的占位符 = 玩家自己的署名。它不是界面文案、不经翻译，

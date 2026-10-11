@@ -39,8 +39,13 @@ namespace BlueprintHub.Systems.UI
         private bool m_CacheVisible;
         private int m_CacheOpacity = -1;
         private string m_CacheJson = string.Empty;
+        private bool m_CachePicked;
+        private long m_CacheAreaU = -1L;
+        private string m_CacheDistrictName = string.Empty;
         private bool m_HasDistrictSection;
         private bool m_JsHookOk;
+        /// <summary>0.8.0 需求 1：那颗按钮有没有真的并进「删除」那一排（前端包住游戏的 ActionsSection 组件之后回报）。</summary>
+        private bool m_ActionRow;
 
         private string m_ToastSlug = string.Empty;
         private string m_ToastKind = "info";
@@ -50,8 +55,39 @@ namespace BlueprintHub.Systems.UI
         /// <summary>
         /// 面板当前在哪一屏（需求 4 的个人页、需求 7 的详情页）。**状态只存在 C# 这一份**，
         /// 前端只渲染并回报动作 —— 两边各存一份就会分叉（0.3.x 的透明度就是这么对不上的）。
+        /// list | detail | profile | upload | library（0.8.0 需求 6：已下载的蓝图）
         /// </summary>
         private string m_View = "list";
+
+        /// <summary>
+        /// 左栏下面那颗「已下载的蓝图」（需求 6）：开着的时候，列表的数据源从工坊目录换成本机库，
+        /// 筛选/排序/分页仍然走同一条 <see cref="BrowseKit.Run"/> —— 两条列表共用一套算式，
+        /// 才不会出现「工坊页能筛、本机页筛不动」这种只有本地才复现的手感差别。
+        /// </summary>
+        private bool m_Lib;
+
+        /// <summary>二次确认那一层（0.8.0 需求 9 的登出确认）。id 空 = 没有确认框开着。</summary>
+        private string m_ConfirmId = string.Empty;
+        private string m_ConfirmTitle = string.Empty;
+        private string m_ConfirmBody = string.Empty;
+
+        /// <summary>「重新选择区域」那一列（只在上传视图里发出去，别把列表页的 JSON 撑胖）。</summary>
+        private readonly System.Collections.Generic.List<Workshop.DistrictGeometry.Option> m_Districts
+            = new System.Collections.Generic.List<Workshop.DistrictGeometry.Option>();
+
+        /// <summary>
+        /// 本帧选中项是不是市辖区 = <see cref="UploadService.ReadyDistrict"/> 非空（那个字段由
+        /// DistrictUploadSection.OnUpdate 每帧维护，是唯一的判据出处）。
+        /// 0.8.0 需求 9：换存档 / 区被删掉时这个 Entity 会失效，所以每次读它之前都要 Exists 一遍 ——
+        /// 拿死实体去采集，游戏那边抛的就是玩家解释不了的一条报错。
+        /// </summary>
+        private bool DistrictSelected()
+        {
+            Unity.Entities.Entity e = UploadService.ReadyDistrict;
+            if (e == Unity.Entities.Entity.Null) return false;
+            try { return EntityManager.Exists(e) && EntityManager.HasComponent<Game.Areas.District>(e); }
+            catch (Exception) { return false; }
+        }
 
         public bool Visible { get; private set; }
 
@@ -135,6 +171,8 @@ namespace BlueprintHub.Systems.UI
             catch (Exception ex) { BlueprintHubMod.log.Warn("catalog cancel: " + ex.GetType().Name); }
             try { DetailService.CancelAll(); } catch (Exception ex) { BlueprintHubMod.log.Warn("detail cancel: " + ex.GetType().Name); }
             try { ProfileService.CancelAll(); } catch (Exception ex) { BlueprintHubMod.log.Warn("profile cancel: " + ex.GetType().Name); }
+            // 0.9.0 需求 10：3D 面貌图的后台画图也得作废，否则卸载之后还有一条线程往 %TEMP% 里写文件
+            try { Workshop.DistrictViz.Shutdown(); } catch (Exception) { }
 
             // 本机计数落盘 + 头像删除：头像那张 PNG 只有模组在的时候才有人看，卸载了它就是纯垃圾
             try { LocalLibrary.Flush("UISystem.OnDestroy"); }
@@ -174,9 +212,10 @@ namespace BlueprintHub.Systems.UI
             if (on) CatalogService.Ensure().Refresh(false);
             else
             {
-                // 关面板 = 回到列表页：详情那一屏的请求作废（它在飞的续集之后不会再写状态）
-                m_View = "list";
-                DetailService.Close();
+                // 0.9.0 需求 4：**关面板不再跳回首页**。以前这里把 m_View 写回 "list" 并关掉详情，
+                // 于是「玩家为了看一眼城市而关掉面板」= 那一屏没了（配合前端改成 display:none 不卸载，
+                // 现在再开就是上一次那一屏：上传表单填到一半也还在）。
+                // 详情与个人页的请求都是幂等的读，留着比关掉更省事，所以这里只留缓存回收一条。
 
                 // 关面板就把临时目录收回上限：这一页看过的封面 + 头像 + 当前草稿预览留着，其余清掉。
                 // 需求 8：真正扫盘删文件整段挪到线程池 —— 原来这一步在**关面板那一下**的主线程上跑
@@ -291,16 +330,50 @@ namespace BlueprintHub.Systems.UI
                         if (int.TryParse(arg, NumberStyles.Integer, CultureInfo.InvariantCulture, out p)) svc.SetPage(p);
                         break;
                     case "retry": svc.Refresh(true); break;
-                    case "like": Vote(svc, arg, "likes"); break;
-                    case "dl": Vote(svc, arg, "downloads"); break;
+
+                    // 0.8.0 需求 4：点赞这条交互整个取消（客户端写不了公共数据面，只有自己看得见的数字是假数字）。
+                    // 界面上不留任何「点一下 +1」的东西；套用次数由 ApplyService 在**真套用成功**那一次加。
+                    // 需求 6/11：卡片与详情页那颗 = **下载**（搬进本机库），不是计数按钮
+                    case "dl": DownloadBlueprint(svc, arg); break;
 
                     // ---- 0.5.0 需求 7：详情页（点卡片 = 拉这张蓝图的 meta.json，只在这一屏才发这个请求）----
                     case "detail": OpenDetail(svc, arg); break;
                     case "profile": OpenProfile(); break;
+                    case "lib": ToggleLibrary(); break;
                     case "back": GoList(); break;
-                    // 0.5.5 需求 4：市辖区面板里只留一颗按钮 + 一行状态，表单搬进我们自己的面板视图，
-                    // 才有地方放「图 2/3 + 信息 1/3」的版面（游戏的侧栏窄得放不下）。
-                    case "upform": OpenUpload(); break;
+                    // 0.5.5 需求 4 / 0.8.0 需求 2·3：那颗按钮 = 进上传视图；带参数 = 编辑某一张已有蓝图
+                    case "upform": OpenUpload(arg); break;
+                    case "pick": PickDistrict(arg); break;
+                    case "districts": RescanDistricts(); break;
+
+                    // ---- 需求 5：截图收件（封面 / 缩略图两个口，走游戏自己的文件浏览器）----
+                    // 0.9.0 需求 8：默认走**面板内部的截图选择器**（列 persistentDataPath/Screenshots）。
+                    //   shots       = 打开选择器时让 C# 扫一次目录（后台线程，结果进 uploadview.shotpick）
+                    //   shotpick    = 点了一行：arg = 「序号|1封面 0截图」→ 复用 AddShot 那条已有收件路
+                    //   shotcover / shotthumb = 玩家明确要「从别处选」时的兜底（原来的系统文件浏览器）
+                    case "shots": ShotPicker.Refresh(); Bump(); break;
+                    case "shotpick": PickShotFromPicker(arg); break;
+                    case "shotcover": RequestShot(true); break;
+                    case "shotthumb": RequestShot(false); break;
+                    case "shotdel": RemoveShot(arg); break;
+                    case "shotmove": MoveShot(arg); break;
+
+                    // ---- 0.9.0 需求 10：左边那张 3D 面貌图 ----
+                    // 两条都不加新绑定：桥接口形状是冻结的（README 最后一行），只在 OnCmd 里加分支。
+                    case "vizregen": Workshop.DistrictViz.Regen(EffectiveDistrict()); Bump(); break;
+                    case "coverviz":
+                        {
+                            // 按下就是「封面 = 左边那张」，一个字节都不转（同一份文件）
+                            string verr = UploadService.SetCoverFromViz(Workshop.DistrictViz.FilePath);
+                            if (!string.IsNullOrEmpty(verr))
+                                Toast(verr == "too-big" ? "SHOT_TOO_BIG" : "SHOT_FAIL", "warn");
+                            Bump();
+                        }
+                        break;
+
+                    // ---- 需求 11：套用（下载之后才有意义；落点 = 当前选中的那块地）----
+                    case "apply": RequestApply(svc, arg); break;
+                    case "applyundo": RequestApplyUndo(); break;
 
                     // ---- 0.4.0：右上角那颗是账号按钮；上传在市辖区面板（需求 2/3/4）----
                     // 前端把它那半条钩子挂上没有：两边都成了才算「市辖区面板里有按钮」
@@ -315,11 +388,25 @@ namespace BlueprintHub.Systems.UI
                         DistrictUploadSection.JsHookOk = arg != "0";
                         Bump();
                         break;
+                    // 0.8.0 需求 1：按钮挪进「删除」那一排是靠**包住游戏自己的 ActionsSection 组件**做到的。
+                    // 包成功与否必须让 C# 知道：包上了，我们那条独立 section 就不画第二颗按钮（免得出现两颗）。
+                    case "actok":
+                        bool on = arg == "1";
+                        if (on != m_ActionRow)
+                            BlueprintHubMod.log.Info("删除那一排的按钮：" + (on ? "已并入" : "没并入，走自己那一行"));
+                        m_ActionRow = on;
+                        DistrictUploadSection.ActionRowTaken = on;
+                        Bump();
+                        break;
                     case "account": Platform.AccountKit.SignIn(); break;
-                    case "upload": SubmitUpload(arg); break;
+                    case "submit": SubmitForm(arg); break;
                     // 0.6.0：个人页改昵称。落本机 + 记待发布档；上服务器走 ingest-draft 那条作者搬运路
                     case "nick": SaveNickname(arg); break;
-                    case "uploadreset": UploadService.Reset(); break;
+                    case "nickcancel": UploadService.Reset(); break;
+                    // 0.8.0 需求 9：退出登录。带二次确认，且说清这是**整个游戏的**平台登出，不只本模组
+                    case "logout": AskConfirm("logout", "LOGOUT_TITLE", "LOGOUT_BODY"); break;
+                    case "confirm": ResolveConfirm(arg); break;
+                    case "confirmno": CloseConfirm(); break;
 
                     default: BlueprintHubMod.log.Warn("未知命令 " + kind); break;
                 }
@@ -331,49 +418,88 @@ namespace BlueprintHub.Systems.UI
         }
 
         /// <summary>
-        /// 市辖区面板那颗按钮提交上来的表单：arg 形如「名称|类型|简介」。
+        /// 上传视图里那颗提交（arg 形如「draft|名称|类型|简介」或「publish|…」）。
         /// 名称与类型不含 '|'（名称里出现 '|' 直接去掉，类型是七个已知 id 之一），**简介允许含 '|'，所以它是最后一段**。
-        /// 采集用的那个区不从前端传：Entity 不能安全地跨过 JS 边界，C# 侧在条目刷新时已经记下了（UploadService.ReadyDistrict）。
+        /// 采集用的那个区不从前端传：Entity 不能安全地跨过 JS 边界，C# 侧在条目刷新时已经记下了
+        /// （UploadService.ReadyDistrict），玩家也可以在表单里用「重新选择区域」换一块。
         /// </summary>
-        private void SubmitUpload(string arg)
+        private void SubmitForm(string arg)
         {
-            string name = arg ?? string.Empty;
-            string cat = string.Empty;
-            string desc = string.Empty;
-
-            int p1 = name.IndexOf('|');
-            if (p1 >= 0)
+            string rest = arg ?? string.Empty;
+            string mode = string.Empty;
+            bool publish = false;
+            int p0 = rest.IndexOf('|');
+            if (p0 >= 0)
             {
-                string rest = name.Substring(p1 + 1);
-                name = name.Substring(0, p1);
-                int p2 = rest.IndexOf('|');
-                if (p2 >= 0) { cat = rest.Substring(0, p2); desc = rest.Substring(p2 + 1); }
-                else cat = rest;
+                mode = rest.Substring(0, p0);
+                publish = mode == "publish";
+                rest = rest.Substring(p0 + 1);
             }
-            name = name.Replace("|", string.Empty).Trim();
-
-            if (!Platform.AccountKit.LoggedIn)
+            else
             {
-                Toast("ACCOUNT_LOGIN_TIP", "warn");
+                BlueprintHubMod.log.Warn("submit 缺少模式段：" + rest);
                 return;
             }
 
-            // 采集是同步跑的（一次点击几百毫秒，理由见 DistrictCapture 的线程口径注释）：
-            // 所以回来就能定相位，Toast 报的是真实结果，而不是「我开始了」。
-            UploadService.Start(UploadService.ReadyDistrict, name, cat, desc);
-            if (UploadService.State == UploadService.Phase.Done)
+            string name = rest;
+            string cat = string.Empty;
+            string desc = string.Empty;
+            int p1 = name.IndexOf('|');
+            if (p1 >= 0)
             {
-                Toast("DUPLOAD_OK", "ok");
-                ProfileService.Refresh(true);        // 刚生成的那张必须出现在个人页的草稿箱里（需求 4）
+                string tail = name.Substring(p1 + 1);
+                name = name.Substring(0, p1);
+                int p2 = tail.IndexOf('|');
+                if (p2 >= 0) { cat = tail.Substring(0, p2); desc = tail.Substring(p2 + 1); }
+                else cat = tail;
             }
-            else if (UploadService.State == UploadService.Phase.Failed)
-                Toast(UploadService.Detail != null && UploadService.Detail.StartsWith("too-big", StringComparison.Ordinal)
-                    ? "DUPLOAD_TOO_BIG" : "DUPLOAD_FAIL", "warn");
-            else Toast("DUPLOAD_NONE", "warn");
+            name = name.Replace("|", string.Empty).Trim();
+
+            // 「只改表单、先不生成」：类型那排胶囊、以及输入框失焦都走这一条。
+            // 为什么要有它：表单值归 C# 存（需求 3：前端不留第二份状态），但玩家换类型不该顺手生成一张草稿。
+            if (mode == "form")
+            {
+                UploadService.FormName = name;
+                if (!string.IsNullOrEmpty(cat)) UploadService.FormCategory = cat;
+                UploadService.FormDesc = desc;
+                Bump();
+                return;
+            }
+
+            // 0.8.0 需求 9：登录只影响「能不能进工坊的投递队列」。
+            // 浏览、下载、套用都不需要登录；保存至草稿箱同样不需要 —— 玩家先攒草稿是正常习惯，
+            // 所以这里**不再**因为没登录就什么都不让做，只在按「上传工坊」时给一句实话。
+            if (publish && !Platform.AccountKit.LoggedIn)
+            {
+                Toast("NEED_LOGIN_UPLOAD", "warn");
+                return;
+            }
+
+            Entity target = UploadService.ReadyDistrict;
+            if (target == Unity.Entities.Entity.Null && m_Districts.Count > 0)
+            {
+                // 玩家没在区面板点过按钮（从顶栏进来的），但表单里已经选好了一块：用选中的那块
+                for (int i = 0; i < m_Districts.Count; i++)
+                    if (m_Districts[i] != null && m_Districts[i].Ent == m_PickedDistrict) { target = m_PickedDistrict; break; }
+            }
+
+            string err = UploadService.Save(target, name, cat, desc, publish);
+            if (err.Length == 0)
+            {
+                Toast(publish ? "SUBMIT_OK" : "SAVE_DRAFT_OK", "ok");
+                ProfileService.Refresh(true);        // 刚生成的那张必须立刻出现在个人页的草稿箱里（需求 4）
+                if (!publish) m_View = "profile";    // 存完草稿把人带到草稿箱：看得见摸得着的下一步
+                else GoList();                        // 提交进投递队列之后回首页，别停在一张已经作废的表单上
+                UploadService.Reset();
+            }
+            else if (err == "busy") { /* 正在采集：上一次点击还没跑完，不叠第二次 */ }
+            else Toast(err != null && err.StartsWith("too-big", StringComparison.Ordinal)
+                ? "DUPLOAD_TOO_BIG" : "DUPLOAD_FAIL", "warn");
+            Bump();
         }
 
         /// <summary>
-        /// 0.6.0：个人页改昵称。保存成功给一句实话说清两件事 —— 本机立刻生效、
+        /// 改昵称（0.6.0）。保存成功给一句实话说清两件事 —— 本机立刻生效、
         /// 上服务器是随下一次投递（客户端里没有能写公共仓库的凭据，这是定死的纪律）。
         /// </summary>
         private void SaveNickname(string arg)
@@ -385,20 +511,355 @@ namespace BlueprintHub.Systems.UI
                 Workshop.ProfileService.InvalidateServerName();
                 Workshop.ProfileService.Refresh(true);
             }
-            else if (err == "len") Toast("NICK_BAD", "warn");
+            else if (err == "len") Toast("NICK_BAD_LEN", "warn");
+            else if (err == "char") Toast("NICK_BAD_CHAR", "warn");     // 0.8.0 需求 8：首字符必须是英文字母
             else Toast("NICK_IO", "error");     // "error" 才对得上 .bph-toast-err（前端认的是这个字面量）
             Bump();
         }
 
-        private void Vote(CatalogService svc, string bpId, string kind)
+        // ---------------- 0.8.0 需求 2/3：表单与区的关系 ----------------
+
+        /// <summary>
+        /// 打开上传视图。arg 空 = 新建一张蓝图；arg = 蓝图 ID（详情页那颗「编辑」）= 带着那一张的字段重新进表单。
+        /// 0.7.0 及以前这里会在「没有选中市辖区」时一句 DUPLOAD_NONE 顶回去 —— 那是一条死路：
+        /// 玩家不知道要先选中区，或者压根是从顶栏进来的。现在照样打开，表单里那块「重新选择区域」
+        /// 就是给他一个不用回区面板也能挑地方的入口（需求 3：整条流程要按正常习惯走得通）。
+        /// </summary>
+        private void OpenUpload(string bpId)
+        {
+            // 需求 3「点上传蓝图就自动进上传视图」的最后一环：区面板那颗按钮长在**游戏自己的**面板里，
+            // 玩家完全可能一次都没打开过模组面板。以前这里只改 m_View 不碰 Visible，
+            // 于是从区面板点下去 = 状态换了而画面没开 = 玩家看到的「点了没反应」。
+            SetVisible(true);
+            RescanDistricts();
+            ShotPicker.Refresh();   // 0.9.0 需求 8：进上传视图就预热截图列表（后台线程扫，不卡打开）
+            // 0.9.0 需求 10：每次点那颗上传按钮，左边重新出一幅 3D 面貌图（新的种子 = 新的样子）。
+            // Request 只记一个请求，重活由 GetState 那边的 DistrictViz.Tick 在**下一帧**做 ——
+            // 点按钮这一帧只改状态，面板立刻就开。
+            if (string.IsNullOrEmpty(bpId)) UploadService.OpenNew(NextCategory());
+            else PrepareEdit(bpId);
+            Workshop.DistrictViz.Request(EffectiveDistrict());
+            m_View = "upload";
+            Bump();
+        }
+
+        /// <summary>表单默认类型：跟着左栏当前选中的那一类走（玩家刚在找住宅区蓝图，表单就先给住宅区）。</summary>
+        private string NextCategory()
+        {
+            CatalogService svc = CatalogService.Instance;
+            string c = svc == null ? null : svc.Query.Category;
+            return Bpc.CatalogKit.IsKnownCategory(c) ? c : Bpc.CatalogKit.CategoryIds[0];
+        }
+
+        /// <summary>
+        /// 「编辑」进来：把那张蓝图的字段填回表单。
+        /// 工坊上那一条（详情页那颗）从目录里读；**草稿箱里还没发布过的那一条**目录里没有，
+        /// 于是读本机草稿目录的 meta.json（0.8.0 需求 5：草稿点开必须回到上传视图，不能变成一张空白新表）。
+        /// 截图**暂存**不做回填：草稿/工坊上的图片文件与本机临时目录不同源，
+        /// 与其显示一堆点不开的缩略图，不如让玩家重新选（界面上那一格是空的，一眼看得出来）。
+        /// </summary>
+        private void PrepareEdit(string bpId)
+        {
+            ListItem it = FindItem(bpId);
+            if (it == null)
+            {
+                if (UploadService.OpenDraftForm(bpId)) return;
+                UploadService.OpenNew(NextCategory());
+                return;
+            }
+            string cat = it.Categories != null && it.Categories.Length > 0 ? it.Categories[0] : NextCategory();
+            string created = DetailService.Current != null && DetailService.BpId == bpId
+                ? DetailService.Current.CreatedAt : it.CreatedAt;
+            UploadService.OpenForEdit(bpId, it.Name, cat, it.Description, created ?? string.Empty);
+        }
+
+        private ListItem FindItem(string bpId)
+        {
+            if (string.IsNullOrEmpty(bpId)) return null;
+            if (DetailService.Open && DetailService.BpId == bpId && DetailService.Item != null) return DetailService.Item;
+            CatalogService svc = CatalogService.Instance;
+            if (svc == null) return null;
+            IReadOnlyList<ListItem> items = svc.Items;
+            for (int i = 0; i < items.Count; i++)
+                if (items[i] != null && items[i].Id == bpId) return items[i];
+            return null;
+        }
+
+        /// <summary>「重新选择区域」：把当前存档里所有市辖区列一遍（需求 2：让玩家自己决定这块数据从哪来）。</summary>
+        private void RescanDistricts()
+        {
+            try
+            {
+                Game.UI.NameSystem names = null;
+                try { names = World.GetOrCreateSystemManaged<Game.UI.NameSystem>(); }
+                catch (Exception) { names = null; }
+                var list = Workshop.DistrictGeometry.Rescan(EntityManager, names);
+                m_Districts.Clear();
+                for (int i = 0; i < list.Count; i++) m_Districts.Add(list[i]);
+            }
+            catch (Exception ex) { BlueprintHubMod.log.Warn("重新列区: " + ex.GetType().Name); }
+            Bump();
+        }
+
+        /// <summary>玩家在下拉里选了第 i 块地：记下这块地，并把它的数据读进表单（面积/轮廓跟着换）。</summary>
+        private void PickDistrict(string arg)
+        {
+            int i;
+            if (!int.TryParse(arg, NumberStyles.Integer, CultureInfo.InvariantCulture, out i)) return;
+            if (i < 0 || i >= m_Districts.Count || m_Districts[i] == null) return;
+            m_PickedDistrict = m_Districts[i].Ent;
+            UploadService.ReadyDistrict = m_PickedDistrict;
+            // 0.9.0 需求 10：换一块地就换一幅面貌图（新的种子）。Request 只是记下请求，
+            // 采集在下一帧由 DistrictViz.Tick 做，画图在后台线程 —— 这一下点击不卡。
+            Workshop.DistrictViz.Request(m_PickedDistrict);
+            BlueprintHubMod.log.Info("表单换块地：" + m_Districts[i].Name + "（" + m_Districts[i].AreaU + "u）");
+            Bump();
+        }
+
+        private Unity.Entities.Entity m_PickedDistrict = Unity.Entities.Entity.Null;
+
+        /// <summary>
+        /// 这一屏「当前算作采集对象」的那块地：玩家在下拉里挑的那块优先，
+        /// 否则就是游戏里当前选中的那个区。表单提交与 3D 面貌图都用它，两处各算一次必然对不上。
+        /// </summary>
+        private Unity.Entities.Entity EffectiveDistrict()
+        {
+            Unity.Entities.Entity e = m_PickedDistrict != Unity.Entities.Entity.Null ? m_PickedDistrict : UploadService.ReadyDistrict;
+            if (e == Unity.Entities.Entity.Null) return Unity.Entities.Entity.Null;
+            try { return EntityManager.Exists(e) ? e : Unity.Entities.Entity.Null; }
+            catch (Exception) { return Unity.Entities.Entity.Null; }
+        }
+
+        // ---------------- 0.8.0 需求 5：截图收件（用游戏自己的文件浏览器）----------------
+
+        /// <summary>
+        /// 弹游戏的文件浏览器选一张图。用官方 <c>DirectoryBrowserPanel</c> 而不是自建列表的理由：
+        /// 它本来就支持 pickFiles + 扩展名白名单（FACT：research/dumps-apply/Game.UI.Editor.DirectoryBrowserPanel.cs:75
+        /// 构造参数 <c>(directory, root, watchChanges, pickFiles, onSelect, onCancel, fileExtensions)</c>），
+        /// 玩家看到的就是游戏原生的那一层「选择文件」，而我们一行文件遍历代码都不必写（也就不必有目录遍历的 bug）。
+        /// **实机要盯的第一条**：这一套在 <c>Game.UI.Editor</c> 命名空间下（编辑器/Modding Tool 那层的面板）。
+        /// 零售版里系统对象能拿到（<c>GetOrCreateSystemManaged</c> 不要求它已经在跑），但 <c>activePanel</c>
+        /// 到底会不会被渲染出来只有真机能回答。真不行就换路线：让玩家把图丢进一个固定目录，
+        /// 界面列那个目录里的图片给他挑 —— 遍历代码我们自己在后台线程写，绝不放主线程（需求 8）。
+        /// 现在这条路失败时是 `SHOT_FAIL` 一句提示 + 日志一行，表单维持原样，不会崩也不会吞掉已经填好的字段。
+        /// </summary>
+        private void RequestShot(bool cover)
+        {
+            try
+            {
+                Game.UI.Editor.EditorPanelUISystem eps =
+                    World.GetOrCreateSystemManaged<Game.UI.Editor.EditorPanelUISystem>();
+                if (eps == null) { Toast("SHOT_FAIL", "warn"); return; }
+
+                string start = ShotStartDir();
+                var panel = new Game.UI.Editor.DirectoryBrowserPanel(
+                    start,                              // 起始目录：游戏的截图目录，没有就整个盘的根
+                    null,                               // root = null → 不限制深度，玩家可以走到任何一处（照片存在哪是玩家的事）
+                    false,                              // 不监视目录变化：这一层只用一次， watchers 是纯负担
+                    true,                               // pickFiles
+                    (picked) => OnShotPicked(picked, cover),
+                    () => { /* 取消：什么都不做，表单维持原样 */ },
+                    SHOT_EXTENSIONS);
+                eps.activePanel = panel;
+            }
+            catch (Exception ex)
+            {
+                BlueprintHubMod.log.Warn("文件浏览器: " + ex.GetType().Name + " " + ex.Message);
+                Toast("SHOT_FAIL", "warn");
+            }
+        }
+
+        private static readonly string[] SHOT_EXTENSIONS = { ".png", ".jpg", ".jpeg" };
+
+        private void OnShotPicked(string path, bool cover)
+        {
+            string err = UploadService.AddShot(path, cover);
+            if (err.Length == 0) Toast("SHOT_OK", "ok");
+            else Toast(err == "too-big" ? "SHOT_TOO_BIG" : err == "full" ? "SHOT_FULL" : "SHOT_FAIL", "warn");
+            Bump();
+        }
+
+        /// <summary>面板内截图选择器：点了一行。arg = 「序号|1封面 0截图」。</summary>
+        private void PickShotFromPicker(string arg)
+        {
+            try
+            {
+                int sep = arg.IndexOf('|');
+                int index = -1;
+                bool cover = false;
+                if (sep > 0)
+                {
+                    int.TryParse(arg.Substring(0, sep), System.Globalization.NumberStyles.Integer,
+                        System.Globalization.CultureInfo.InvariantCulture, out index);
+                    cover = arg.Substring(sep + 1) == "1";
+                }
+                string err = ShotPicker.Pick(index, cover);
+                if (err.Length == 0) Toast("SHOT_OK", "ok");
+                else Toast(err == "too-big" ? "SHOT_TOO_BIG" : err == "full" ? "SHOT_FULL" : "SHOT_FAIL", "warn");
+            }
+            catch (Exception ex)
+            {
+                BlueprintHubMod.log.Warn("ShotPicker.Pick: " + ex.GetType().Name);
+                Toast("SHOT_FAIL", "warn");
+            }
+            Bump();
+        }
+
+        /// <summary>起始目录：Photo Mode 落盘的那一处优先（玩家最常去），不存在就退回模组的持久目录。</summary>
+        private string ShotStartDir()
+        {
+            try
+            {
+                string screenshots = System.IO.Path.Combine(
+                    UnityEngine.Application.persistentDataPath, "Screenshots");
+                if (System.IO.Directory.Exists(screenshots)) return screenshots;
+            }
+            catch (Exception) { }
+            try { return UnityEngine.Application.persistentDataPath; }
+            catch (Exception) { return string.Empty; }
+        }
+
+        private void RemoveShot(string arg)
+        {
+            int i;
+            if (!int.TryParse(arg, NumberStyles.Integer, CultureInfo.InvariantCulture, out i)) return;
+            UploadService.RemoveShot(i);
+            Bump();
+        }
+
+        private void MoveShot(string arg)
+        {
+            // 形状 "from:to"（不用 '|'，命令串的分隔符已经归 kind 用了）
+            if (string.IsNullOrEmpty(arg)) return;
+            int colon = arg.IndexOf(':');
+            if (colon < 0) return;
+            int from, to;
+            if (!int.TryParse(arg.Substring(0, colon), NumberStyles.Integer, CultureInfo.InvariantCulture, out from)) return;
+            if (!int.TryParse(arg.Substring(colon + 1), NumberStyles.Integer, CultureInfo.InvariantCulture, out to)) return;
+            UploadService.MoveThumb(from, to);
+            Bump();
+        }
+
+        // ---------------- 0.8.0 需求 6/11：下载与套用 ----------------
+
+        private void DownloadBlueprint(CatalogService svc, string bpId)
         {
             if (string.IsNullOrEmpty(bpId)) return;
-            if (svc.TryVote(bpId, kind))
+            ListItem it = FindItem(bpId);
+            if (it == null) { Toast("DL_FAIL", "warn"); return; }
+            if (LibraryService.Has(bpId)) { Toast("DL_DONE", "ok"); return; }   // 已经在库里：不重复搬，内容寻址也不会变
+            LibraryService.Download(bpId, it);
+        }
+
+        private void RequestApply(CatalogService svc, string bpId)
+        {
+            if (string.IsNullOrEmpty(bpId)) return;
+            ApplyService.Request(bpId, m_PickedDistrict != Unity.Entities.Entity.Null ? m_PickedDistrict : UploadService.ReadyDistrict);
+        }
+
+        private void RequestApplyUndo() { ApplyService.UndoLast(); }
+
+        /// <summary>
+        /// 详情页那一块的套用状态（需求 11）。整块由 <see cref="ApplyService"/> 自己写：
+        /// 相位、进度、跳过数、落点都在它那儿，这里只负责把它挂进这一屏的 JSON。
+        /// 前端用 <c>apply.bpId === item.id</c> 判断这块进度是不是眼下这张蓝图的（不是就当空闲）。
+        /// </summary>
+        private void WriteApply(JsonWriter w, string bpId)
+        {
+            ApplyService.WriteBlock(w);
+        }
+
+        /// <summary>
+        /// 套用的落点（需求 11）：这块地的中心（世界米）与那里地面多高。
+        /// 采不到地形就退回 y=0 —— 建筑与路段都带「贴地」标记（<c>m_ParentMesh = -1</c>），
+        /// 生成系统自己会去采样，我们给的这点高程只影响那些明确带抬升的东西（桥/高架），不该因此把整次套用拒掉。
+        /// </summary>
+        public bool GroundOf(Entity e, out double x, out double y, out double z)
+        {
+            x = y = z = 0d;
+            try
             {
-                Toast(kind == "likes" ? "VOTE_LIKE_DONE" : "VOTE_USE_DONE", "ok");
-                Bump();
+                if (e == Entity.Null || !EntityManager.Exists(e)) return false;
+                double cx, cz;
+                if (!Workshop.DistrictGeometry.CenterOf(EntityManager, e, out cx, out cz)) return false;
+                x = cx; z = cz;
+                try
+                {
+                    Game.Simulation.TerrainSystem ts = World.GetOrCreateSystemManaged<Game.Simulation.TerrainSystem>();
+                    Game.Simulation.TerrainHeightData hd = ts.GetHeightData();
+                    y = Game.Simulation.TerrainUtils.SampleHeight(ref hd, new Unity.Mathematics.float3((float)cx, 0f, (float)cz));
+                }
+                catch (Exception ex)
+                {
+                    y = 0d;
+                    BlueprintHubMod.log.Warn("地面高: " + ex.GetType().Name);
+                }
+                return true;
             }
-            else Toast("VOTE_DUP", "warn");
+            catch (Exception ex)
+            {
+                BlueprintHubMod.log.Warn("落点: " + ex.GetType().Name);
+                return false;
+            }
+        }
+
+        private void ToggleLibrary()
+        {
+            m_Lib = !m_Lib;
+            CatalogService svc = CatalogService.Ensure();
+            svc.SetPage(1);
+            if (m_Lib) LibraryService.RefreshFromDisk();
+            BlueprintHubMod.log.Info("列表数据源：" + (m_Lib ? "本机已下载" : "工坊"));
+            Bump();
+        }
+
+        // ---------------- 0.8.0 需求 9：二次确认（登出）----------------
+
+        private void AskConfirm(string id, string titleSlug, string bodySlug)
+        {
+            m_ConfirmId = id;
+            m_ConfirmTitle = titleSlug;
+            m_ConfirmBody = bodySlug;
+            Bump();
+        }
+
+        private void CloseConfirm()
+        {
+            m_ConfirmId = string.Empty;
+            Bump();
+        }
+
+        /// <summary>
+        /// 「确认」按下：目前是登出这一条。
+        /// FACT（research/api-PlatformManager.txt:785）：<c>PlatformManager.SignOut()</c> 存在且是 public async Task，
+        /// 它转给 <c>m_PrincipalPlatform.SignOut()</c> —— 也就是说这是**整个游戏的**平台登出，不是模组自己的会话。
+        /// 界面上那句确认文案必须与这个事实一致（我们不能假装只退了模组）。
+        /// </summary>
+        private void ResolveConfirm(string id)
+        {
+            if (id != m_ConfirmId) { CloseConfirm(); return; }
+            CloseConfirm();
+            if (id != "logout") return;
+            try
+            {
+                var t = Colossal.PSI.Common.PlatformManager.instance != null
+                    ? Colossal.PSI.Common.PlatformManager.instance.SignOut() : null;
+                if (t != null) t.ContinueWith(x =>
+                {
+                    if (x.IsFaulted) BlueprintHubMod.log.Warn("SignOut 任务异常");
+                    Platform.AccountKit.ForceCheck();
+                    BumpIfAny();
+                });
+                else BlueprintHubMod.log.Warn("SignOut：平台管理器还没起来");
+                GoList();     // 需求 9：退出登录之后回到首页
+                Toast("LOGOUT_DONE", "ok");
+            }
+            catch (Exception ex)
+            {
+                BlueprintHubMod.log.Warn("SignOut: " + ex.GetType().Name + " " + ex.Message);
+                Toast("LOGOUT_FAIL", "warn");
+            }
+            Bump();
         }
 
         // ---------------- 三个视图（需求 4 / 7）----------------
@@ -437,21 +898,6 @@ namespace BlueprintHub.Systems.UI
         {
             m_View = "profile";
             ProfileService.Refresh(false);
-            Bump();
-        }
-
-        /// <summary>
-        /// 上传视图（0.5.5 需求 4）：市辖区面板那颗按钮只负责把人带到这里。
-        /// 没有选中市辖区时不给开：表单填了也采集不了，直接一句实话顶回去。
-        /// </summary>
-        private void OpenUpload()
-        {
-            if (UploadService.ReadyDistrict == Unity.Entities.Entity.Null)
-            {
-                Toast("DUPLOAD_NONE", "warn");
-                return;
-            }
-            m_View = "upload";
             Bump();
         }
 
@@ -494,10 +940,29 @@ namespace BlueprintHub.Systems.UI
             Platform.AccountKit.Tick();
             ProbeSelectionFallback();
 
+            // 0.9.0 需求 10：3D 面貌图的采集/调度。没有待办时 DistrictViz.Tick **立刻返回**
+            //（一个算术都不做），所以这里不是「每帧遍历」；有待办时它把采集推到这一帧跑。
+            // 画图那整段在 DistrictViz 内部丢给后台线程，Cohtml 主线程一帧都不占。
+            if (Visible && m_View == "upload")
+            {
+                try { Workshop.DistrictViz.Tick(EntityManager); }
+                catch (Exception ex) { BlueprintHubMod.log.Warn("viz tick: " + ex.GetType().Name); }
+            }
+
             CatalogService svc = CatalogService.Instance;
             int seq = (svc == null ? 0 : svc.Seq) * 4 + (Visible ? 2 : 0);
             int opacity = (int)Math.Round(BlueprintHubSetting.s_PanelOpacity * 100f);
             seq += opacity;
+            // 3D 面貌图是在**后台线程**画完的，主线程这边只有一个世代号能看出「变了」——
+            // 不把它算进缓存判据，界面就永远停在「生成中」。
+            int vizVer = Workshop.DistrictViz.Version;
+            seq = seq * 1021 + vizVer;
+
+            // 区面板那一行的按钮/面积跟着**玩家的选中动作**变，而玩家选区不会经过我们的任何命令通道，
+            // 所以这三个值必须自己参与缓存判据 —— 少了这一条，表现就是「换了一块地，按钮上还是上一块的面积」。
+            bool picked = DistrictSelected();
+            long areaU = DistrictUploadSection.ReadyAreaU;
+            string dname = DistrictUploadSection.ReadyName ?? string.Empty;
 
             // 只有 toast 在倒计时这一种情况会「seq 没变但内容变了」：用 toastId 参与哈希
             if (m_ToastUntil > 0f && UnityEngine.Time.unscaledTime > m_ToastUntil)
@@ -507,12 +972,17 @@ namespace BlueprintHub.Systems.UI
                 m_CacheSeq = -1;
             }
 
-            if (seq == m_CacheSeq && Visible == m_CacheVisible && opacity == m_CacheOpacity && m_CacheJson.Length > 0)
+            if (seq == m_CacheSeq && Visible == m_CacheVisible && opacity == m_CacheOpacity
+                && picked == m_CachePicked && areaU == m_CacheAreaU && dname == m_CacheDistrictName
+                && m_CacheJson.Length > 0)
                 return m_CacheJson;
 
             m_CacheSeq = seq;
             m_CacheVisible = Visible;
             m_CacheOpacity = opacity;
+            m_CachePicked = picked;
+            m_CacheAreaU = areaU;
+            m_CacheDistrictName = dname;
             try { m_CacheJson = Build(svc, opacity); }
             catch (Exception ex)
             {
@@ -537,6 +1007,8 @@ namespace BlueprintHub.Systems.UI
             w.Str("modVersion", BlueprintHubMod.kVersion);
             w.Str("titleSlug", "PANEL_TITLE");
             w.Str("hotkey", BlueprintHubSetting.BoundKeyText);
+            // 需求 6：同一套卡片、同一个左栏、同一套筛选，数据源可以是工坊也可以是本机库
+            w.Bool("lib", m_Lib);
 
             bool toastLive = m_ToastUntil > 0f && UnityEngine.Time.unscaledTime <= m_ToastUntil;
             if (toastLive)
@@ -545,6 +1017,16 @@ namespace BlueprintHub.Systems.UI
                 w.Num("id", m_ToastId);
                 w.Str("slug", m_ToastSlug);
                 w.Str("kind", m_ToastKind);
+                w.End();
+            }
+
+            // 需求 9：二次确认那一层（现在只有登出用）。句子仍然只在词典里：这里发的是 slug。
+            if (m_ConfirmId.Length > 0)
+            {
+                w.BeginObj("confirm");
+                w.Str("id", m_ConfirmId);
+                w.Str("titleSlug", m_ConfirmTitle);
+                w.Str("bodySlug", m_ConfirmBody);
                 w.End();
             }
 
@@ -557,14 +1039,18 @@ namespace BlueprintHub.Systems.UI
             }
 
             BrowseKit.Meta meta = svc.Meta;
-            BrowseKit.Result res = svc.Last ?? new BrowseKit.Result();
+            // 数据源：工坊目录 or 本机已下载（需求 6）。两条都过同一条 BrowseKit.Run，
+            // 所以「这一页能不能筛/能不能翻页」不会出现只有一边能用的情况。
+            List<ListItem> source = m_Lib ? LibraryItems() : svc.Items;
+            BrowseKit.Result res = m_Lib ? BrowseKit.Run(source, EffectiveQuery(svc)) : (svc.Last ?? new BrowseKit.Result());
             string status = svc.Status ?? "loading";
+            if (m_Lib) status = source.Count == 0 ? "library" : "ready";
             // 查询条件把「已就绪但这一屏没结果」和「库里真没东西」分开：前者要显示清空筛选的引导
             if (status == "ready" && res.Slice.Count == 0) status = "noresult";
             w.Str("status", status);
             w.Str("statusSlug", string.IsNullOrEmpty(svc.StatusSlug) ? SlugForStatus(status) : svc.StatusSlug);
             w.Str("statusDetail", svc.StatusDetail ?? string.Empty);
-            w.Bool("truncated", svc.Truncated);
+            w.Bool("truncated", !m_Lib && svc.Truncated);
             // 一页几张由**索引**说了算（需求 6 改成 20 之后，线上没重新生成 index 时仍然是 15）：
             // 封顶张数与分页条都得用同一个生效值，不然「共 N 张」和实际页码会互相打脸。
             int pageSize = EffectivePageSize(svc);
@@ -574,12 +1060,12 @@ namespace BlueprintHub.Systems.UI
             w.Str("tileU", BrowseKit.TileUValue());
 
             // ---- 账号（需求 4：顶栏那颗按钮 = 模组个人页的入口）----
-            // 只读官方登录态：登录了就显示头像，没登录就显示「登录」；本模组不存任何凭据。
+            // 只读官方登录态：登录了就画署名首字母头像，没登录就显示「登录」；本模组不存任何凭据。
             // authorId = 本机作者键（IdentityKit 在 OnCreate 里算过一次并缓存，这里只是读字段）：
             // 个人页用它挑出「我发布的」，它不是 SteamID 也不是账号名，进公开仓库的是同一串（需求 1 的口径）。
+            // 0.8.0 需求 8：这一层不再有 avatar —— 头像一律是「纯色底 + 署名首字母」，平台图片不取了。
             w.BeginObj("account");
             w.Bool("loggedIn", AccountKit.LoggedIn);
-            w.Str("avatar", AccountKit.AvatarUrl ?? string.Empty);
             w.Str("author", UploadService.AuthorName());
             w.Str("authorId", string.IsNullOrEmpty(svc.PlayerKey) ? string.Empty : svc.PlayerKey);
             w.End();
@@ -587,24 +1073,22 @@ namespace BlueprintHub.Systems.UI
             // ---- 挂钩情况：市辖区面板那颗按钮没挂上时，主面板要留一条能走通的路（不死路）----
             w.BeginObj("hooks");
             w.Bool("districtSection", m_HasDistrictSection && m_JsHookOk);
+            w.Bool("actionRow", m_ActionRow);        // 0.8.0 需求 1：按钮并进「删除」那一排成了没有
             w.End();
 
-            // ---- 上传流水线的当前状态（详情页/草稿箱都读这一块）----
-            w.BeginObj("upload");
-            w.Str("phase", UploadService.PhaseName);
-            w.Str("detail", UploadService.Detail ?? string.Empty);
-            w.Str("path", UploadService.DraftPath ?? string.Empty);
-            w.Str("bpId", UploadService.BpId ?? string.Empty);
-            w.Str("name", UploadService.DraftName ?? string.Empty);
-            w.Str("cover", UploadService.CoverUrl ?? string.Empty);
-            w.Num("missing", UploadService.MissingCount);
-            w.Num("bytes", UploadService.TotalBytes);
+            // ---- 选中项（0.8.0 需求 1/2）：区面板那一行的按钮只在选中的是市辖区时出现 ----
+            // 判据直接取 DistrictUploadSection.OnUpdate 每帧维护的那个字段（它才是「现在选中的是不是区」的真值），
+            // 不在这里再算一遍 HasComponent —— 两处判据迟早会打架，而打架的表现是「按钮在区上不出现」。
+            w.BeginObj("district");
+            w.Bool("selected", DistrictSelected());
+            w.Str("name", DistrictUploadSection.ReadyName ?? string.Empty);
+            w.Num("areaU", DistrictUploadSection.ReadyAreaU);
             w.End();
 
             // ---- 左栏：类型（需求 8：最上面是「全部」，其下 7 类；需求 9：选中项的定义显示在列表下方）----
             // 词条 slug 由 id 推，句子留给词典 —— 本文件不出现任何玩家可见句子。
             w.BeginArr("categories");
-            IReadOnlyList<ListItem> all = svc.Items;
+            IReadOnlyList<ListItem> all = source;
             w.BeginObj();
             w.Str("id", "all");
             w.Str("slug", "CAT_all");
@@ -635,18 +1119,17 @@ namespace BlueprintHub.Systems.UI
                 ? "" : "DESC_" + svc.Query.Category);
 
             // ---- 菜单条 ----
+            BrowseKit.Query q = svc.Query;
             w.BeginObj("menu");
-            w.Str("search", svc.Query.Search ?? string.Empty);
-            w.Str("area", svc.Query.Area);
-            w.Str("areaSlug", "AREA_" + svc.Query.Area);
+            w.Str("search", q.Search ?? string.Empty);
+            w.Str("area", q.Area);
+            w.Str("areaSlug", "AREA_" + q.Area);
             w.BeginArr("areas");
-            WriteOption(w, "all");
-            WriteOption(w, "small");
-            WriteOption(w, "medium");
-            WriteOption(w, "large");
+            // 0.8.0 需求 7：三档变四档（2000u / 6000u / 24000u，最后一档叫「超大」）
+            for (int i = 0; i < CatalogKit.AreaIds.Length; i++) WriteOption(w, CatalogKit.AreaIds[i]);
             w.End();
-            w.Str("sort", svc.Query.Sort);
-            w.Str("sortSlug", "SORT_" + svc.Query.Sort);
+            w.Str("sort", q.Sort);
+            w.Str("sortSlug", "SORT_" + q.Sort);
             w.BeginArr("sorts");
             for (int i = 0; i < CatalogKit.SortIds.Length; i++)
                 WriteOption(w, CatalogKit.SortIds[i]);
@@ -672,6 +1155,35 @@ namespace BlueprintHub.Systems.UI
             return w.Finish();
         }
 
+        /// <summary>
+        /// 本机库那一份卡片清单（需求 6）：下载时抄在 library.json 里的那些字段，
+        /// 现场补上「封面已经取到就有 URL」，然后当普通列表用同一条筛选/排序/分页走。
+        /// </summary>
+        private List<ListItem> LibraryItems()
+        {
+            List<ListItem> list = new List<ListItem>();
+            List<LibraryService.Row> rows = LibraryService.Rows;
+            for (int i = 0; i < rows.Count; i++)
+            {
+                LibraryService.Row r = rows[i];
+                if (r == null || r.Item == null) continue;
+                list.Add(r.Item);
+            }
+            // 封面走目录那一套取图逻辑：库里的条目没有 CoverUrl 就排队去取（同一条路，不写第二份）
+            CatalogService svc = CatalogService.Instance;
+            if (svc != null) { try { svc.EnsureCovers(list); } catch (Exception) { } }
+            return list;
+        }
+
+        /// <summary>本机库那一屏的查询：搜索词不适用（库里的东西都是玩家自己下的，量小），面积/类型/排序照用。</summary>
+        private BrowseKit.Query EffectiveQuery(CatalogService svc)
+        {
+            BrowseKit.Query q = svc.Query;
+            q.Search = string.Empty;
+            q.PageSize = EffectivePageSize(svc);
+            return q;
+        }
+
         /// <summary>当前生效的一页张数：索引给了就用索引的，没给才退回编译期常量。</summary>
         private static int EffectivePageSize(CatalogService svc)
         {
@@ -693,6 +1205,13 @@ namespace BlueprintHub.Systems.UI
 
             ListItem it = DetailService.Item;
             if (it != null) { w.Key("item"); WriteItem(w, it, svc, now); }
+
+            // 需求 2/6/11：这一屏要知道三件事 —— 这张是不是我的（才给「编辑」）、
+            // 本机库有没有它（决定按钮写「下载」还是「套用」）、以及套用的实时进度。
+            string key = svc == null ? string.Empty : (svc.PlayerKey ?? string.Empty);
+            w.Bool("mine", key.Length > 0 && it != null && it.AuthorId == key);
+            w.Bool("downloaded", it != null && LibraryService.Has(it.Id));
+            WriteApply(w, it == null ? string.Empty : it.Id);
 
             DetailService.Doc d = DetailService.Current;
             if (d != null)
@@ -765,46 +1284,119 @@ namespace BlueprintHub.Systems.UI
         private const int MAX_DETAIL_ASSETS = 200;
 
         /// <summary>
-        /// 上传视图那一段 JSON（0.5.5 需求 4）。区名 / 面积 / 轮廓都来自 DistrictUploadSection 的缓存，
-        /// 这里只做搬运；相位与草稿路径来自 UploadService，登录态来自 AccountKit。
-        /// 句子一个不写：前端按 slug 取词。
+        /// 上传视图那一段 JSON（0.8.0 需求 2/3/5 重做）。
+        /// 三条口径：
+        ///  · 表单字段（名称/类型/简介/bpId/是否编辑）来自 <see cref="UploadService"/>，那一份是**蓝图**的状态，
+        ///    不再是「区」的状态 —— 采集完，这块地和这张蓝图就没关系了（需求 2）；
+        ///  · 「重新选择区域」那一列只在表单这一屏发（需求 2），列表页每帧的 JSON 不该带着全存档的区名；
+        ///  · 句一个不写：前端按 slug 取词，玩家自己填的东西原样发。
         /// </summary>
         private void WriteUpload(JsonWriter w)
         {
             w.BeginObj("uploadview");
-            string name = string.Empty, ring = string.Empty, phase = string.Empty, detail = string.Empty;
-            string path = string.Empty, bpId = string.Empty, missing = "0", bytes = "0", loggedIn = "0";
-            long areaU = 0L;
             try
             {
-                name = DistrictUploadSection.ReadyName ?? string.Empty;
-                ring = DistrictUploadSection.ReadyRingPts ?? string.Empty;
-                areaU = DistrictUploadSection.ReadyAreaU;
-                phase = UploadService.PhaseName ?? string.Empty;
-                detail = UploadService.Detail ?? string.Empty;
-                path = UploadService.DraftPath ?? string.Empty;
-                bpId = UploadService.BpId ?? string.Empty;
-                missing = UploadService.MissingCount.ToString(CultureInfo.InvariantCulture);
-                bytes = UploadService.TotalBytes.ToString(CultureInfo.InvariantCulture);
-                loggedIn = Platform.AccountKit.LoggedIn ? "1" : "0";
+                w.Bool("editing", UploadService.Editing);
+                w.Str("bpId", UploadService.EditBpId ?? string.Empty);
+                w.Str("name", UploadService.FormName ?? string.Empty);
+                w.Str("cat", UploadService.FormCategory ?? string.Empty);
+                w.Str("desc", UploadService.FormDesc ?? string.Empty);
+                w.Str("created", UploadService.FormCreated ?? string.Empty);
+
+                // 这块地：优先玩家在下拉里挑的那一块，其次就是他现在选中的那一个区
+                Unity.Entities.Entity target = UploadService.ReadyDistrict;
+                string dname = DistrictUploadSection.ReadyName ?? string.Empty;
+                long du = DistrictUploadSection.ReadyAreaU;
+                for (int i = 0; i < m_Districts.Count; i++)
+                {
+                    var o = m_Districts[i];
+                    if (o != null && o.Ent == m_PickedDistrict && m_PickedDistrict != Unity.Entities.Entity.Null)
+                    {
+                        dname = o.Name; du = o.AreaU;
+                        break;
+                    }
+                }
+                w.Str("districtName", dname);
+                w.Num("areaU", du);
+                w.Str("tiles", du > 0L
+                    ? BrowseKit.TilesValue((long)Math.Round(du * CatalogKit.U_AREA_M2), CatalogKit.TILE_AREA_M2)
+                    : string.Empty);
+
+                // 轮廓：只有正在表单这一屏才发（一串 0..1000 的坐标，最多 128 个点）
+                w.Str("ring", DistrictUploadSection.ReadyRingPts ?? string.Empty);
+
+                // 0.9.0 需求 10：左边那块「3D 面貌图」。
+                // state：none=没选区 / wait=在采 / ready / failed（英文键，句子由前端按 slug 取）。
+                // seed 发出去是为了让前端在 <img> 上挂 cache-buster —— 同名文件换内容时浏览器会拿旧的。
+                w.BeginObj("viz");
+                w.Str("url", Workshop.DistrictViz.Url ?? string.Empty);
+                w.Str("state", Workshop.DistrictViz.State ?? "none");
+                w.Num("seed", Workshop.DistrictViz.Seed);
+                w.End();
+
+                w.BeginArr("districts");
+                for (int i = 0; i < m_Districts.Count; i++)
+                {
+                    var o = m_Districts[i];
+                    if (o == null) continue;
+                    w.BeginObj();
+                    w.Num("i", i);
+                    w.Str("name", o.Name ?? string.Empty);           // 区名是玩家自己起的：原样发（需求 5）
+                    w.Num("areaU", o.AreaU);
+                    w.Bool("picked", o.Ent == m_PickedDistrict || (m_PickedDistrict == Unity.Entities.Entity.Null && i == 0));
+                    w.End();
+                }
+                w.End();
+
+                // 收件进来的图：封面一张 + 截图若干（顺序就是玩家拖出来的顺序）
+                w.Str("cover", UploadService.CoverShot.Url ?? string.Empty);
+                w.BeginArr("shots");
+                for (int i = 0; i < UploadService.Thumbs.Count; i++)
+                {
+                    UploadService.Shot s = UploadService.Thumbs[i];
+                    if (s == null) continue;
+                    w.BeginObj();
+                    w.Str("url", s.Url ?? string.Empty);
+                    w.Num("bytes", s.Bytes);
+                    w.End();
+                }
+                w.End();
+                w.Num("shotMax", UploadService.MAX_THUMBS);
+                w.Num("coverMaxKb", UploadService.MAX_COVER_BYTES / 1024L);
+                w.Num("shotMaxKb", UploadService.MAX_THUMB_BYTES / 1024L);
+                w.Str("shotErr", UploadService.ShotError ?? string.Empty);
+
+                // 0.9.0 需求 8：面板内截图选择器 —— 只发名字/大小/多久以前，完整路径不进 JSON
+                //（路径只留在 C# 侧喂 AddShot，跨到 JS 边界就是多一份玩家本机文件的暴露面）。
+                // err: ""=正常 ready / missing=目录不存在 / io=读失败 / scan=后台还在扫
+                w.Str("pickErr", ShotPicker.Err);
+                w.Bool("pickScan", ShotPicker.Scanning);
+                w.Num("pickTotal", ShotPicker.Total);
+                w.BeginArr("picks");
+                {
+                    var items = ShotPicker.Items;
+                    for (int i = 0; i < items.Count; i++)
+                    {
+                        var e = items[i];
+                        w.BeginObj();
+                        w.Num("i", i);
+                        w.Str("name", e.Name ?? string.Empty);
+                        w.Str("kb", ShotPicker.Kb(e.Bytes));
+                        w.Num("days", ShotPicker.DaysAgo(e.MtimeMs));
+                        w.End();
+                    }
+                }
+                w.End();
+
+                w.Str("loggedIn", Platform.AccountKit.LoggedIn ? "1" : "0");
+                // 采集/落盘的结果只在这一屏以 toast 的形式出现，不再变成贴在按钮上的常驻文字（需求 2）
+                w.Str("bytes", UploadService.TotalBytes.ToString(CultureInfo.InvariantCulture));
+                w.Str("missing", UploadService.MissingCount.ToString(CultureInfo.InvariantCulture));
             }
             catch (Exception ex)
             {
                 BlueprintHubMod.log.Warn("uploadview: " + ex.GetType().Name);
             }
-            w.Str("districtName", name);
-            w.Str("ring", ring);
-            w.Num("areaU", areaU);
-            w.Str("tiles", areaU > 0L
-                ? BrowseKit.TilesValue((long)Math.Round(areaU * CatalogKit.U_AREA_M2), CatalogKit.TILE_AREA_M2)
-                : string.Empty);
-            w.Str("phase", phase);
-            w.Str("detail", detail);
-            w.Str("draftPath", path);
-            w.Str("bpId", bpId);
-            w.Str("missing", missing);
-            w.Str("bytes", bytes);
-            w.Str("loggedIn", loggedIn);
             w.End();
         }
 
@@ -813,6 +1405,8 @@ namespace BlueprintHub.Systems.UI
         {
             w.BeginObj("profile");
             w.Bool("open", m_View == "profile");
+            // 需求 9：退出登录后这两栏都不能用（草稿在本机还在，但那一屏的入口收起来，别让人对着不能用的东西点）
+            w.Bool("signedIn", Platform.AccountKit.LoggedIn);
 
             System.Collections.Generic.List<ProfileService.Row> rows = ProfileService.Rows;
             w.Num("draftsBytes", ProfileService.TotalBytes);
@@ -822,6 +1416,7 @@ namespace BlueprintHub.Systems.UI
             w.Str("serverName", Workshop.ProfileService.ServerName);
             w.Bool("serverKnown", Workshop.ProfileService.ServerKnown);
             w.Bool("nickPending", UploadService.NicknamePending());
+            // 草稿箱：0.8.0 需求 5 把它做成与工坊列表同一种卡片，所以字段要凑齐卡片那一套
             w.BeginArr("drafts");
             for (int i = 0; i < rows.Count; i++)
             {
@@ -835,6 +1430,9 @@ namespace BlueprintHub.Systems.UI
                 w.Num("bytes", r.Bytes);
                 w.Str("createdAt", r.CreatedAt ?? string.Empty);
                 w.Num("missing", r.Missing);
+                w.Str("cover", r.CoverUrl ?? string.Empty);       // coui 地址；还没生成 = 空串，前端画占位图案
+                w.Num("areaU", r.AreaU);
+                w.Str("queued", r.Queued ? "1" : "0");           // 按过「上传工坊」的那份会在这一栏标出来
                 w.End();
             }
             w.End();
@@ -884,7 +1482,8 @@ namespace BlueprintHub.Systems.UI
         {
             switch (id)
             {
-                case "all": case "small": case "medium": case "large": return "AREA_" + id;
+                // 0.8.0 需求 7：面积四档 + 全部，五个 id 共用 AREA_ 前缀（判据来自 CatalogKit.AreaIds 那一份）
+                case "all": case "small": case "medium": case "large": case "xlarge": return "AREA_" + id;
                 case "weekly": case "uploadTime": case "createdDesc": case "createdAsc":
                 case "areaDesc": case "areaAsc": case "nameAsc": case "nameDesc": return "SORT_" + id;
                 default: return string.Empty;
@@ -896,6 +1495,7 @@ namespace BlueprintHub.Systems.UI
             switch (status)
             {
                 case "empty": return "EMPTY_TITLE";
+                case "library": return "LIB_EMPTY";           // 需求 6：本机库是空的，说的话与工坊空库不一样
                 case "error": return "ERR_TITLE";
                 case "noresult": return "NORESULT_TITLE";
                 case "loading": return "STATUS_LOADING";
@@ -905,10 +1505,10 @@ namespace BlueprintHub.Systems.UI
 
         private static void WriteItem(JsonWriter w, ListItem it, CatalogService svc, DateTime now)
         {
-            bool liked = svc.VoteBook.Has(it.Id, "likes", svc.PlayerKey);
-            bool used = svc.VoteBook.Has(it.Id, "downloads", svc.PlayerKey);
-            long likes = it.Likes + (liked ? 1 : 0);
-            long downloads = it.Downloads + (used ? 1 : 0);
+            // 0.8.0 需求 4：卡片上只剩一个数 = **套用次数**。
+            // 工坊那份（stats/<作者>/<蓝图>.json，跨玩家）+ 这台机器自己套过的次数（ApplyLedger）。
+            // 等中转写服务真的接上，本机那一份要停止相加（改这一行），否则同一次套用会被数两遍。
+            long applies = it.Downloads + (svc == null ? 0 : svc.LocalApplies(it.Id));
 
             string unit; int n;
             bool hasAgo = BrowseKit.AgoParts(it.UpdatedAt, now, out unit, out n);
@@ -919,10 +1519,7 @@ namespace BlueprintHub.Systems.UI
             w.Str("author", it.AuthorName ?? string.Empty);      // 空 = 前端显示 ANONYMOUS
             w.Str("authorId", it.AuthorId);
             w.Str("cover", it.CoverUrl ?? string.Empty);
-            w.Num("likes", likes);
-            w.Num("downloads", downloads);
-            w.Bool("liked", liked);
-            w.Bool("used", used);
+            w.Num("applies", applies);
             w.Num("areaM2", it.AreaM2);
             // 面积一律按 u 讲（需求 6）；tiles 只在满 1 区块时作为「有多大块」的补充量
             w.Str("u", BrowseKit.UValue(it.AreaM2));

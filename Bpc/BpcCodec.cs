@@ -17,6 +17,13 @@ namespace BlueprintHub.Bpc
     ///  · 定长记录让套用端按 stride 跳读，不必把 40 万个功能区格全部解析进托管堆。
     /// 表名与字段顺序就是版本内容；改字段必须同步改下面的 k* 常量与 tests/t3 的往返断言。
     /// 输入的 CaptureModel 见 Bpc/CaptureModel.cs —— 这个文件里一个游戏类型都不许出现（硬规则 14）。
+    ///
+    /// **坐标口径（0.8.0 起）**：五个节里的 x/z 一律是「相对区中心 CenterX/CenterZ 的米」，y 一律是
+    /// 「相对中心地面高 CenterGroundY 的厘米」。以前 nets/objects/zones 存的是世界绝对坐标（只有 areas/terrain
+    /// 减过中心），于是别人的地图上根本不知道该把蓝图放哪 —— 绝对坐标在玩家的地图上既没意义，
+    /// 又把「这张图来自哪张地图的哪个位置」泄露进了公开数据面。
+    /// 旧包（0.7.0 及之前）依然能读：解出来的坐标包围盒与 areas 节的 bbox 相差一个常数，
+    /// 那个常数就是当年的 CenterX/CenterZ，读取端据此自己平移回来（见 ApplyService.SrcOffset）。
     /// </summary>
     public static class BpcCodec
     {
@@ -37,6 +44,19 @@ namespace BlueprintHub.Bpc
         public const int kUpgrade = 12;       // obj:u32 asset:u16 pad:u16 option:u32
         public const int kBlock = 20;         // x:i32 z:i32 y:i16 pad:u16 dirX:i16 dirY:i16 sx:u16 sz:u16
         public const int kCell = 16;          // blk:u32 cx:u8 cz:u8 state:u16 h:i16 asset:u16 zoneIdx:u16 pad:u16
+
+        /// <summary>
+        /// 「这条记录认不出资产」的写法。以前直接 `Math.Max(0, asset)`，于是 -1 被压成 0 ——
+        /// 而 0 是一个**合法**资产下标，套用端分不清「采集时没认出来」和「就是第一个资产」，
+        /// 只能瞎猜一个往下放。0.8.0 起没认出来写 0xFFFF，读取端照实跳过并计数（需求 11 的「缺 N 个」）。
+        /// </summary>
+        public const ushort kNoAsset = ushort.MaxValue;
+
+        private static void WriteAsset(BinaryWriter w, int asset)
+        {
+            if (asset < 0 || asset >= kNoAsset) w.Write(kNoAsset);
+            else w.Write((ushort)asset);
+        }
 
         /// <summary>把一张蓝图编成 5 个 blob（可能为空节 → sha16 空串，与 schema 的 "^$|^[0-9a-f]{16}$" 对齐）。</summary>
         public static SectionResult[] Encode(CaptureModel c)
@@ -124,8 +144,8 @@ namespace BlueprintHub.Bpc
                 for (int i = 0; i < c.Nodes.Count; i++)
                 {
                     CaptureNode p = c.Nodes[i];
-                    WriteM(w, p.X);
-                    WriteM(w, p.Z);
+                    WriteM(w, p.X - c.CenterX);
+                    WriteM(w, p.Z - c.CenterZ);
                     w.Write(CatalogKit.QuantizeCm16(p.GroundY - c.CenterGroundY));
                     w.Write(CatalogKit.QuantizeCm16(p.Elevation));
                     WriteQuat(w, p);
@@ -140,7 +160,7 @@ namespace BlueprintHub.Bpc
                     CaptureEdge e = c.Edges[i];
                     w.Write((uint)Math.Max(0, e.StartNode));
                     w.Write((uint)Math.Max(0, e.EndNode));
-                    w.Write((ushort)Math.Max(0, e.Asset));
+                    WriteAsset(w, e.Asset);
                     w.Write((ushort)0);
                     w.Write((int)Math.Round(e.LengthM * 100d));
                     w.Write(e.Flags);
@@ -160,9 +180,9 @@ namespace BlueprintHub.Bpc
                         w.Write((uint)i);
                         for (int k = 0; k < 8; k++)
                         {
-                            WriteM(w, b[k * 3 + 0]);
-                            w.Write(CatalogKit.QuantizeCm16(b[k * 3 + 1]));
-                            WriteM(w, b[k * 3 + 2]);
+                            WriteM(w, b[k * 3 + 0] - c.CenterX);
+                            w.Write(CatalogKit.QuantizeCm16(b[k * 3 + 1] - c.CenterGroundY));
+                            WriteM(w, b[k * 3 + 2] - c.CenterZ);
                         }
                     }
                     EndTable(w);
@@ -183,12 +203,12 @@ namespace BlueprintHub.Bpc
                 for (int i = 0; i < c.Objects.Count; i++)
                 {
                     CaptureObject o = c.Objects[i];
-                    WriteM(w, o.X);
-                    WriteM(w, o.Z);
+                    WriteM(w, o.X - c.CenterX);
+                    WriteM(w, o.Z - c.CenterZ);
                     w.Write(CatalogKit.QuantizeCm16(o.GroundY - c.CenterGroundY));
                     w.Write(CatalogKit.QuantizeCm16(o.Elevation));
                     WriteQuat(w, o);
-                    w.Write((ushort)Math.Max(0, o.Asset));
+                    WriteAsset(w, o.Asset);
                     w.Write(KindCode(o.Kind));
                     w.Write(o.ColorIndex);
                     w.Write(o.ColorValue);
@@ -205,7 +225,7 @@ namespace BlueprintHub.Bpc
                     {
                         CaptureUpgrade u = c.Upgrades[i];
                         w.Write((uint)Math.Max(0, u.Object));
-                        w.Write((ushort)Math.Max(0, u.Asset));
+                        WriteAsset(w, u.Asset);
                         w.Write((ushort)0);
                         w.Write(u.OptionMask);
                     }
@@ -227,8 +247,8 @@ namespace BlueprintHub.Bpc
                 for (int i = 0; i < c.Blocks.Count; i++)
                 {
                     CaptureZoneBlock b = c.Blocks[i];
-                    WriteM(w, b.X);
-                    WriteM(w, b.Z);
+                    WriteM(w, b.X - c.CenterX);
+                    WriteM(w, b.Z - c.CenterZ);
                     w.Write(CatalogKit.QuantizeCm16(b.GroundY - c.CenterGroundY));
                     w.Write((ushort)0);
                     w.Write((short)Math.Round(b.DirX * 10000d));
@@ -247,7 +267,7 @@ namespace BlueprintHub.Bpc
                     w.Write(k.CZ);
                     w.Write(k.State);
                     w.Write(k.HeightCm);
-                    w.Write((ushort)Math.Max(0, k.Asset));
+                    WriteAsset(w, k.Asset);
                     w.Write(k.ZoneIndex);
                     w.Write((ushort)0);
                 }
@@ -299,6 +319,9 @@ namespace BlueprintHub.Bpc
 
             public short I16(int record, int fieldByte) { return BitConverter.ToInt16(Bytes, record * RecordSize + fieldByte); }
             public ushort U16(int record, int fieldByte) { return BitConverter.ToUInt16(Bytes, record * RecordSize + fieldByte); }
+            public int I32(int record, int fieldByte) { return BitConverter.ToInt32(Bytes, record * RecordSize + fieldByte); }
+            public uint U32(int record, int fieldByte) { return BitConverter.ToUInt32(Bytes, record * RecordSize + fieldByte); }
+            public byte U8(int record, int fieldByte) { return Bytes[record * RecordSize + fieldByte]; }
             public double M(int record, int fieldByte) { return BitConverter.ToInt32(Bytes, record * RecordSize + fieldByte) / 1000d; }
         }
 

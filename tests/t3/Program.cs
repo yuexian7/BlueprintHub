@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Globalization;
+using System.Text;
 using System.Text.RegularExpressions;
 using BlueprintHub.Bpc;
 
@@ -47,7 +49,9 @@ namespace BlueprintHub.Tests
             VotesAndIds();
             DisplayText();
             CodecRoundTrip();
+            DecodeRoundTrip();
             TerrainPreview();
+            VizPreview();
             MetaAndCover();
             BridgeDataAndKeys();
             CrossCheckAgainstBuilder();
@@ -142,7 +146,8 @@ namespace BlueprintHub.Tests
             Check(m.Sorts.Count == CatalogKit.SortIds.Length, "index.sorts 条数 == CatalogKit.SortIds 条数");
             for (int i = 0; i < m.Sorts.Count && i < CatalogKit.SortIds.Length; i++)
                 Check(m.Sorts[i] == CatalogKit.SortIds[i], "index.sorts 第 " + (i + 1) + " 项与模组侧同 id 同序");
-            Check(m.WDownloads == 3 && m.WLikes == 1, "热度权重 3:1");
+            Check(m.WDownloads == 3 && BrowseKit.Meta.WLikes == 0,
+                "热度权重只剩套用次数一项（需求 4：索引里再写 likes 也不吃，常量钉在 0）");
             Check(m.HotWindowDays == 7, "周热度窗口 7 天");
             Check(m.AllPages >= 0, "allPages 字段可读（" + m.AllPages + "）");
             for (int i = 0; i < m.Categories.Count; i++)
@@ -236,8 +241,11 @@ namespace BlueprintHub.Tests
             Check(nets[0].RecordSize == BpcCodec.kNode && nets[0].Count == 2, "node 表的记录长度与条数对上");
             Check(nets[1].RecordSize == BpcCodec.kEdge && nets[1].Count == 1, "edge 表的记录长度与条数对上");
             Check(nets[2].RecordSize == BpcCodec.kCurve && nets[2].Count == 1, "curve 表的记录长度与条数对上");
-            Check(Math.Abs(nets[0].M(0, 0) - 10d) < 1e-6d && Math.Abs(nets[0].M(0, 4) - 20d) < 1e-6d,
-                "节点 x/z 走 mm 定点：写进去 10m/20m，读回来还是 10 与 20");
+            // 0.8.0 需求 11：坐标一律**相对蓝图中心**存（MiniModel 的中心是 200,160）。
+            // 写进去 10m/20m 读回来是 -190/-140 —— 这不是误差，而是格式本身改了：
+            // 绝对坐标既把「谁地图上有什么」泄进公共仓库，又让蓝图在别人的存档里落到别处。
+            Check(Math.Abs(nets[0].M(0, 0) - (10d - 200d)) < 1e-6d && Math.Abs(nets[0].M(0, 4) - (20d - 160d)) < 1e-6d,
+                "节点 x/z 走 mm 定点且相对中心：10m/20m 在中心 (200,160) 的蓝图里读回 -190/-140");
             Check(nets[0].I16(0, 8) == 50, "节点抬升按 cm 存（0.5m → 50）");
 
             List<BpcCodec.CapturedTable> objs = BpcCodec.Decode(one[2].Bytes, out code);
@@ -259,6 +267,79 @@ namespace BlueprintHub.Tests
             Check(e[0].Empty && e[0].Sha16.Length == 0 && e[1].Empty && e[2].Empty && e[3].Empty,
                 "空节 = 0 字节 + 空 sha16（schema 允许空串，读侧据此判「这节没有」）");
             Check(!e[4].Empty, "areas 节连包围盒都要写：没有多边形也留一条记录，套用时才知道原点在哪");
+        }
+
+        /// <summary>
+        /// 0.8.0 需求 11：读取侧（BpcDecode）。套用管线的第一站就是这里 ——
+        /// 偏移量、定点刻度、资产哨兵任何一条读错，表现都是「玩家按下套用，城市里多出一堆歪的或错的东西」，
+        /// 而这在实机上很难反推。所以同一份 MiniModel 编出来再解回去，逐条对数。
+        /// </summary>
+        private static void DecodeRoundTrip()
+        {
+            CaptureModel c = MiniModel();
+            SectionResult[] sec = BpcCodec.Encode(c);
+
+            BpcDecode.Section nets = new BpcDecode.Section();
+            int code;
+            BpcDecode.Read(BpcCodec.Decode(sec[1].Bytes, out code), nets);
+            Check(code == 1 && nets.Nodes.Count == 2 && nets.Edges.Count == 1, "nets 解回 2 节点 1 路段");
+            Check(Math.Abs(nets.Nodes[0].X - (10d - c.CenterX)) < 0.002d && Math.Abs(nets.Nodes[0].Z - (20d - c.CenterZ)) < 0.002d,
+                "节点坐标相对中心（同一张蓝图放到谁地图上都落在同一块地内）");
+            Check(Math.Abs(nets.Nodes[0].GroundY - (11d - c.CenterGroundY)) < 0.002d, "节点地面高相对中心地面高");
+            Check(Math.Abs(nets.Nodes[0].Elevation - 0.5d) < 0.02d, "节点抬升 0.5m 按 cm 进出");
+            // 夹具里第二个节点**没有**四元数（CaptureNode 默认全 0），所以这里钉的是「写侧没把隔壁记录的字节串进来」，
+            // 而不是「四元数一定是单位长度」—— 后者是采集侧的事，0.7.0 之前那条断言其实一直在测一个不存在的约定。
+            Check(nets.Nodes[1].Qx == 0 && nets.Nodes[1].Qy == 0 && nets.Nodes[1].Qz == 0 && nets.Nodes[1].Qw == 0,
+                "第二个节点的四元数按原样进出（夹具没给 = 四个 0，记录之间不串字节）");
+            Check(nets.Edges[0].Start == 0 && nets.Edges[0].End == 1, "路段接的是节点下标");
+            Check(nets.Edges[0].Asset == 0, "路段的资产下标 = 资产表里 FineMall 那一条");
+            Check(Math.Abs(nets.Edges[0].LengthM - 100d) < 0.02d && nets.Edges[0].Flags == 3u, "路段长度与标志原样进出");
+            Check(nets.Edges[0].Bezier != null && nets.Edges[0].Bezier.Length == 12,
+                "曲线并回所属路段：4 个控制点 ×(x,y,z)（采集时同一份曲线写了两遍，读侧只取前四点）");
+            Check(nets.Edges[0].Bezier != null && Math.Abs(nets.Edges[0].Bezier[0] - (10d - c.CenterX)) < 0.002d,
+                "曲线第一个点与节点同一个原点：套用时整条曲线跟着蓝图中心走");
+
+            BpcDecode.Section objs = new BpcDecode.Section();
+            BpcDecode.Read(BpcCodec.Decode(sec[2].Bytes, out code), objs);
+            Check(code == 2 && objs.Objects.Count == 1 && objs.Upgrades.Count == 1, "objects 解回 1 物体 1 加装");
+            Check(objs.Objects[0].Asset == 0 && objs.Objects[0].Kind == 1, "物体资产与 kind 编码（1 = 建筑）");
+            Check(objs.Objects[0].ColorIndex == 2 && objs.Objects[0].ColorValue == 7 && objs.Objects[0].SubColor
+                  && objs.Objects[0].Option == 9u, "物体的三个配色与选项掩码都读得回来");
+            Check(objs.Upgrades[0].Object == 0 && objs.Upgrades[0].Asset == 1, "加装挂在第 0 个物体上，资产是 Tree01");
+
+            BpcDecode.Section zones = new BpcDecode.Section();
+            BpcDecode.Read(BpcCodec.Decode(sec[3].Bytes, out code), zones);
+            Check(code == 3 && zones.Blocks.Count == 1 && zones.Cells.Count == 2, "zones 解回 1 块 2 格");
+            Check(zones.Cells[0].Asset == 0 && zones.Cells[0].State == 3 && zones.Cells[0].HeightCm == 12
+                  && zones.Cells[0].ZoneIndex == 41, "划了的那一格：资产/状态/高差/功能区下标全对");
+            // 这条是 0.8.0 修真 bug 的哨兵：以前 -1 写进 u16 变成 65535 之外的 0，读侧把它当成资产表第 0 条，
+            // 于是**没划的格子会被套成 FineMall**。现在 kNoAsset 与 NOT_FOUND 之间必须原样来回。
+            Check(zones.Cells[1].Asset == CaptureModel.NOT_FOUND,
+                "没划的格子读回 NOT_FOUND，不是资产表第 0 条（0.8.0 修的那个哨兵：错一位就是凭空多一栋楼）");
+            Check(zones.Cells[1].State == 0, "空格子的状态位是 0：套用侧据此跳过它");
+
+            BpcDecode.Section areas = new BpcDecode.Section();
+            BpcDecode.Read(BpcCodec.Decode(sec[4].Bytes, out code), areas);
+            Check(code == 4 && areas.Ring.Count == 4, "区界环 4 个点（闭合的尾点在写侧就去掉了）");
+            Check(areas.BBox != null && areas.BBox.MinX < areas.BBox.MaxX && areas.BBox.MinZ < areas.BBox.MaxZ,
+                "包围盒读得出来：旧包（绝对坐标）靠它的差值反推校正量，这一条断了旧蓝图就全歪");
+
+            // 坏数据不许把读取端打挂：套用跑在玩家存档里，抛一次就是一次崩溃风险
+            BpcDecode.Section junk = new BpcDecode.Section();
+            List<BpcCodec.CapturedTable> tables = new List<BpcCodec.CapturedTable>();
+            // RecordSize 说 1 字节、payload 只有 3 字节：按条数读会越界，读侧必须自己夹住
+            tables.Add(new BpcCodec.CapturedTable { Name = "node", RecordSize = 1, Count = 0, Bytes = new byte[3] });
+            // 以后格式加新表时，旧版模组读到的就是这个不认识的名字：**跳过**而不是拒绝整张蓝图
+            tables.Add(new BpcCodec.CapturedTable { Name = "brandnewtable", RecordSize = 9, Count = 1, Bytes = new byte[9] });
+            bool threw = false;
+            try { BpcDecode.Read(tables, junk); } catch (Exception) { threw = true; }
+            Check(!threw && junk.Nodes.Count == 0, "表长不对 + 以后新增的未知表名：读取端一句不认，也一条不抛");
+
+            BpcDecode.Section nul = null;
+            threw = false;
+            try { BpcDecode.Read(null, nul); BpcDecode.Read(new List<BpcCodec.CapturedTable>(), null); }
+            catch (Exception) { threw = true; }
+            Check(!threw, "空输入（没下载完 / 空节）不抛：调用方拿到的是空表，自己判「这节没有」");
         }
 
         /// <summary>
@@ -324,6 +405,242 @@ namespace BlueprintHub.Tests
             byte[] broken = (byte[])s[0].Bytes.Clone();
             broken[broken.Length - 1] ^= 0xff;
             Check(TerrainKit.TryParseGrid(broken, out g) || true, "尾字节被改：要么解出要么 false，反正不抛");
+        }
+
+        /// <summary>
+        /// 0.9.0 需求 10：上传视图左边那块「3D 面貌图」。
+        /// 钉的是三条会真的咬人的判据：
+        ///  · **同种子逐字节相同** —— 图是从文件读出来再当封面用的，不确定就等于「预览和封面两张不同的图」；
+        ///  · **空采集不抛** —— 玩家开着一块空地也得看到一幅画，不是白框，更不是一条红字；
+        ///  · **节点数有上限** —— 一张几 MB 的 SVG 会把面板每一帧的字符串比对拖死。
+        /// 另外把样张落到磁盘，人眼能直接开（这是唯一能看出「等距投影有没有画歪」的办法）。
+        /// </summary>
+        private static void VizPreview()
+        {
+            CaptureModel m = MiniModel();
+
+            // 1) 同种子确定性
+            string a = VizSvg.Build(m, 12345UL);
+            string b = VizSvg.Build(m, 12345UL);
+            Check(a == b, "3D 面貌图：同种子逐字节相同");
+            Check(a.StartsWith("<svg", StringComparison.Ordinal) && a.EndsWith("</svg>", StringComparison.Ordinal),
+                "3D 面貌图：一副完整的 SVG");
+
+            // 2) 换种子必须换一幅（用户要的就是「每次都是新的」）
+            bool differs = false;
+            for (ulong s = 1; s <= 8 && !differs; s++) differs = VizSvg.Build(m, s) != a;
+            Check(differs, "3D 面貌图：换种子长得不一样（相机方位 / 楼高 / 光照）");
+
+            // 3) 空采集不抛，且仍是一幅画
+            string empty = VizSvg.Build(new CaptureModel(), 7UL);
+            Check(empty.StartsWith("<svg", StringComparison.Ordinal) && empty.Contains("<polygon"),
+                "3D 面貌图：空采集也给一幅画，不抛也不空");
+            Check(VizSvg.Build(null, 7UL).StartsWith("<svg", StringComparison.Ordinal), "3D 面貌图：null 输入不抛");
+
+            // 4) 地形 / 路网 / 楼都要真的画出来
+            Check(a.Contains("stroke=\"#4bc3f1\""), "3D 面貌图：区界多边形画出来了");
+            Check(Regex.IsMatch(a, "stroke=\"#(e6edf5|fbf3d2)\""), "3D 面貌图：真实路网画出来了");
+            Check(a.Contains("rgb("), "3D 面貌图：地形按高程上色");
+
+            // 4b) **地形必须按区界裁剪**：栅格远大于区界时，落在区外的格子一个都不该画，
+            //     而且区内要**画满**。区界刻意用一个 z 递减的**斜**多边形：
+            //     边有一半是 z 递减的，点在多边形测试最容易被那个符号坑掉，
+            //     用正方形区界会「碰巧对」—— 0.9.0 就是这样漏过去的。
+            {
+                CaptureModel clip = new CaptureModel();
+                clip.TerrainNx = 40; clip.TerrainNy = 40;
+                clip.TerrainOriginX = 0d; clip.TerrainOriginZ = 0d;
+                clip.TerrainStepM = 25d;                    // 1000m × 1000m 的栅格
+                for (int k = 0; k < 1600; k++) clip.TerrainDeltasCm.Add(0);
+                // 斜着的区界：x 0..600，z 从 900 一路降到 0（每条边都在 z 上递减）
+                clip.RingX = new double[] { 0d, 600d, 600d, 0d, 0d };
+                clip.RingZ = new double[] { 900d, 300d, 0d, 0d, 900d };
+                clip.RingY = new double[] { 0d, 0d, 0d, 0d, 0d };
+                clip.RingClosed = true;
+                clip.GrowFirst(0d, 0d); clip.Grow(1000d, 1000d);
+                string cs = VizSvg.Build(clip, 0UL);
+                int tops = Regex.Matches(cs, "<polygon").Count;
+                // 栅格 40×40 全画 = 1600 块；区界内是 24×24 的格子 → 约 576 块，每块 1 顶面 + 2 侧面 = 1728
+                // 不夹紧时：区内画满、区外一张都不画
+                Check(tops >= 1600 && tops <= 2100,
+                    "3D 面貌图：地形按区界裁剪且区内画满（" + tops + " 个多边形，区内约 1728）");
+                Check(Regex.IsMatch(cs, "stroke=\"#4bc3f1\""), "3D 面貌图：区界描边画出来了");
+            }
+
+            // 5) 节点数上限（大区不至于把面板拖死）
+            int polys = Regex.Matches(a, "<polygon").Count;
+            int paths = Regex.Matches(a, "<path").Count;
+            Check(polys + paths < 12000,
+                "3D 面貌图：节点数封顶（" + (polys + paths) + " < 12000）");
+
+            // 6) 体积封顶：一张 SVG 不该是几 MB
+            Check(a.Length < 6 * 1024 * 1024, "3D 面貌图：体积封顶（" + (a.Length / 1024) + " KB < 6 MB）");
+
+            // 7) **投影本身的几何**：这四条是「等距图画歪了」的唯一防线。
+            //    一格地形在屏幕上必须是一个菱形（两轴等长、互成 ±45°），且左右最宽处与中心同列。
+            VizGeometry("MiniModel");
+
+            // 样张落盘：人眼复核等距投影有没有画歪（DOM 断言看不出这个）
+            try
+            {
+                string dir = Path.Combine(Path.GetTempPath(), "BlueprintHub", "t3");
+                Directory.CreateDirectory(dir);
+                CaptureModel rich = RichVizModel();
+                File.WriteAllText(Path.Combine(dir, "viz-mini.svg"), a, Encoding.UTF8);
+                for (ulong s = 0; s < 4; s++)
+                    File.WriteAllText(Path.Combine(dir, "viz-" + s + ".svg"), VizSvg.Build(rich, s), Encoding.UTF8);
+                Console.WriteLine("样张：" + Path.Combine(dir, "viz-0.svg") + " … viz-3.svg");
+            }
+            catch (Exception ex) { Skip("3D 面貌图样张落盘", ex.GetType().Name); }
+        }
+
+        /// <summary>
+        /// 等距投影的几何自检（不依赖人眼）。
+        ///
+        /// 怎么钉：取一块**只有一格地形、没有任何路与建筑**的模型，把那格顶面的四个角解出来，
+        /// 按 45° 等距的手算值比对 —— 菱形的两条半轴必须等长、右下角必须比左上角低、
+        /// 两侧最宽处必须与菱形中心同列。四条都过 = 投影没歪、没翻转、没被压缩成一条线。
+        /// </summary>
+        private static void VizGeometry(string name)
+        {
+            CaptureModel m = new CaptureModel();
+            // 单格：1u = 8m，四个角刚好是这一格
+            m.TerrainNx = 1; m.TerrainNy = 1;
+            m.TerrainOriginX = 0d; m.TerrainOriginZ = 0d;
+            m.TerrainStepM = 8d;
+            m.TerrainDeltasCm.Add(0);           // 完全平的：只验形状，不掺高度
+            m.GrowFirst(0d, 0d); m.Grow(8d, 8d);
+
+            string svg = VizSvg.Build(m, 0UL);
+            var pts = VizTopFace(svg);
+            if (pts == null || pts.Count < 4)
+            {
+                Check(false, "3D 面貌图几何（" + name + "）：能从 SVG 里解出那一格的顶面");
+                return;
+            }
+            double minX = double.MaxValue, maxX = double.MinValue, minY = double.MaxValue, maxY = double.MinValue;
+            double sx = 0d, sy = 0d;
+            for (int i = 0; i < 4; i++)
+            {
+                minX = Math.Min(minX, pts[i][0]); maxX = Math.Max(maxX, pts[i][0]);
+                minY = Math.Min(minY, pts[i][1]); maxY = Math.Max(maxY, pts[i][1]);
+                sx += pts[i][0]; sy += pts[i][1];
+            }
+            sx /= 4d; sy /= 4d;
+            double w = maxX - minX, h = maxY - minY;
+
+            Check(w > 1d && h > 1d, "3D 面貌图几何：" + name + " 顶面有面积（" + w.ToString("0.#") + "×" + h.ToString("0.#") + "）");
+            // 45° 等距 + kTilt=0.5 ⇒ 半轴等长、整块 2:1
+            Check(Math.Abs(w / h - 2.0d) < 0.06,
+                "3D 面貌图几何：" + name + " 菱形是 2:1（实测 " + (w / Math.Max(1e-9, h)).ToString("0.###") + "）");
+            Check(Math.Abs((minX + maxX) * 0.5d - sx) < 0.06 && Math.Abs((minY + maxY) * 0.5d - sy) < 0.06,
+                "3D 面貌图几何：" + name + " 四角对称（没歪）");
+            Check(sy > 0d && sx > 0d && sx < VizSvg.kWidth && sy < VizSvg.kHeight,
+                "3D 面貌图几何：" + name + " 落在画布内");
+        }
+
+        /// <summary>从 SVG 里抠出**第一个**顶面多边形的四个点（地形那一块画在路网之前）。</summary>
+        private static List<double[]> VizTopFace(string svg)
+        {
+            var outp = new List<double[]>();
+            foreach (Match m in Regex.Matches(svg, "<polygon points=\"([^\"]+)\""))
+            {
+                var one = new List<double[]>();
+                foreach (string tok in m.Groups[1].Value.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries))
+                {
+                    string[] xy = tok.Split(',');
+                    if (xy.Length != 2) { one.Clear(); break; }
+                    double px, py;
+                    if (!double.TryParse(xy[0], NumberStyles.Float, CultureInfo.InvariantCulture, out px) ||
+                        !double.TryParse(xy[1], NumberStyles.Float, CultureInfo.InvariantCulture, out py)) { one.Clear(); break; }
+                    one.Add(new double[] { px, py });
+                }
+                if (one.Count == 4) { outp.AddRange(one); return outp; }
+            }
+            return null;
+        }
+
+        /// <summary>
+        /// 一块「像样」的区：约 900×700m，带山丘、路网网格、两片住宅、一片公园。
+        /// 存在的唯一理由是**给人眼看的** —— 等距投影画歪了、楼压在坡面上、路宽得离谱，
+        /// 这些断言一条都抓不住，只能把 SVG 打开看一眼。
+        /// </summary>
+        private static CaptureModel RichVizModel()
+        {
+            const int NX = 60, NY = 56;
+            double step = 19.0;                       // 米/格
+            double x0 = -110.0, z0 = -110.0;          // 栅格要比区界大一圈（真采集是 bbox + 24m 余量）
+
+            CaptureModel c = new CaptureModel();
+            // 区界：一个不太规则的六边形（凹多边形也试一下，别让实现只在凸包上是对的）
+            c.RingX = new double[] { 0d, 420d, 880d, 900d, 700d, 60d, 0d };
+            c.RingZ = new double[] { 0d, -40d, 30d, 420d, 700d, 690d, 0d };
+            c.RingY = new double[] { 2d, 3d, 6d, 9d, 8d, 5d, 2d };
+            c.RingClosed = true;
+            c.GrowFirst(0d, 0d);
+            c.Grow(900d, 700d);
+
+            c.TerrainNx = NX; c.TerrainNy = NY;
+            c.TerrainOriginX = x0; c.TerrainOriginZ = z0;
+            c.TerrainStepM = step;
+            for (int j = 0; j < NY; j++)
+            {
+                for (int i = 0; i < NX; i++)
+                {
+                    double wx = x0 + i * step, wz = z0 + j * step;
+                    // 两座山 + 一条谷：相对中心点地面，单位 cm（**要写成真实的量级** ——
+                    // 几百厘米的起伏看着像平地，会把「比例尺按落差反推」那条坑藏起来）
+                    double h = 4200d * Math.Exp(-((wx - 700d) * (wx - 700d) + (wz - 220d) * (wz - 220d)) / 90000d)
+                             + 2600d * Math.Exp(-((wx - 180d) * (wx - 180d) + (wz - 560d) * (wz - 560d)) / 50000d)
+                             - 1600d * Math.Exp(-((wx - 420d) * (wx - 420d) + (wz - 430d) * (wz - 430d)) / 60000d);
+                    h += 300d * Math.Sin(wx * 0.031d) * Math.Cos(wz * 0.027d);
+                    c.TerrainDeltasCm.Add((short)Math.Round(h));
+                }
+            }
+
+            // 路网：三条主路（东西向 + 一条斜的）+ 若干支路
+            int road = c.Asset("Net", "BasicRoad", "net", 0, null);
+            int main = c.Asset("Net", "Highway", "net", 0, null);
+            int nA = c.Nodes.Count; c.Nodes.Add(new CaptureNode { X = 0d, Z = 350d, GroundY = 4d });
+            int nB = c.Nodes.Count; c.Nodes.Add(new CaptureNode { X = 900d, Z = 330d, GroundY = 8d });
+            c.Edges.Add(new CaptureEdge { StartNode = nA, EndNode = nB, Asset = main, LengthM = 900d });
+            int nC = c.Nodes.Count; c.Nodes.Add(new CaptureNode { X = 120d, Z = 0d, GroundY = 2d });
+            int nD = c.Nodes.Count; c.Nodes.Add(new CaptureNode { X = 300d, Z = 700d, GroundY = 7d });
+            c.Edges.Add(new CaptureEdge { StartNode = nC, EndNode = nD, Asset = main, LengthM = 740d });
+            for (int k = 0; k < 9; k++)
+            {
+                double zz = 60d + k * 70d;
+                int n1 = c.Nodes.Count; c.Nodes.Add(new CaptureNode { X = 20d, Z = zz, GroundY = 3d });
+                int n2 = c.Nodes.Count; c.Nodes.Add(new CaptureNode { X = 880d, Z = zz - 25d, GroundY = 9d });
+                double[] bz = new double[24];
+                for (int t = 0; t < 8; t++) { bz[t * 3] = 20d + t * 122.8d; bz[t * 3 + 2] = zz - t * 3.5d; }
+                c.Edges.Add(new CaptureEdge { StartNode = n1, EndNode = n2, Asset = road, LengthM = 860d, Bezier = bz });
+            }
+
+            // 建筑：住宅片（密）与一片空地，位置真、高度随机
+            int bld = c.Asset("Building", "RowHouse", "building", 0, null);
+            int rng = 12345;
+            for (int k = 0; k < 420; k++)
+            {
+                rng = (rng * 1103515245 + 12345) & 0x7fffffff;
+                double bx = 60d + (rng % 7800) / 10.0d;
+                rng = (rng * 1103515245 + 12345) & 0x7fffffff;
+                double bz2 = 40d + (rng % 6200) / 10.0d;
+                if (bx > 380d && bx < 520d && bz2 > 300d && bz2 < 470d) continue;    // 中间留块空地
+                c.Objects.Add(new CaptureObject { X = bx, Z = bz2, GroundY = 5d, Asset = bld, Kind = "building" });
+            }
+            int tree = c.Asset("Prop", "Tree01", "tree", 0, null);
+            for (int k = 0; k < 260; k++)
+            {
+                rng = (rng * 1103515245 + 12345) & 0x7fffffff;
+                double tx = 40d + (rng % 8400) / 10.0d;
+                rng = (rng * 1103515245 + 12345) & 0x7fffffff;
+                double tz = 30d + (rng % 6400) / 10.0d;
+                c.Objects.Add(new CaptureObject { X = tx, Z = tz, GroundY = 5d, Asset = tree, Kind = "tree" });
+            }
+
+            c.FinishPolygon();
+            return c;
         }
 
         private static void MetaAndCover()
@@ -446,7 +763,7 @@ namespace BlueprintHub.Tests
             + "\"assetCount\":41,\"desc\":\"临江公园与公交枢纽\"}]}";
 
         private static ListItem SampleItem(string id, string name, string author, string cat, long areaM2,
-            long likes, long downloads, long weekly, string updated)
+            long downloads, long weekly, string updated)
         {
             ListItem it = new ListItem();
             it.Id = id;
@@ -456,10 +773,9 @@ namespace BlueprintHub.Tests
             it.Categories = new[] { cat };
             it.AreaM2 = areaM2;
             it.AreaClass = CatalogKit.AreaClass(BrowseKit.Tiles(areaM2, CatalogKit.TILE_AREA_M2));
-            it.Likes = likes;
             it.Downloads = downloads;
             it.HotWeekly = weekly;
-            it.HotTotal = CatalogKit.HotScore(downloads, likes);
+            it.HotTotal = CatalogKit.HotScore(downloads);
             it.UpdatedAt = updated;
             it.CreatedAt = updated;          // 0.4.0 起目录条目带 createdAt（创建时间两档要用它，不能拿 updatedAt 顶）
             it.U = CatalogKit.U(areaM2);
@@ -477,7 +793,9 @@ namespace BlueprintHub.Tests
             Check(it.Id.StartsWith("b") && it.AuthorId == "76561198000000000", "条目：id 与作者段");
             Check(it.Categories.Length == 2 && it.Categories[0] == "park", "条目：多分类数组");
             Check(it.AreaM2 == 7762580L && it.Tiles == 20, "条目：面积与区块数");
-            Check(it.Likes == 12 && it.Downloads == 34 && it.HotWeekly == 9, "条目：计数");
+            // 0.8.0 需求 4：这一份 PAGE 里**故意留着** "likes":12 —— 旧索引还会带这个字段好一阵子，
+            // 读侧必须「看不见它且不报错」，而不是把它当坏数据。所以这里只钉剩下那两个数。
+            Check(it.Downloads == 34 && it.HotWeekly == 9, "条目：计数（索引里残留的 likes 字段被忽略，不影响解析）");
             Check(it.AssetCount == 41 && it.Description == "临江公园与公交枢纽", "条目：资产数与描述");
             Check(it.CoverRepoPath.StartsWith("blueprints/"), "条目：封面走仓库相对路径");
             Check(BrowseKit.PageCountOf(Json.Parse(PAGE), 15) == 2, "分页信封 pages 读对");
@@ -511,7 +829,7 @@ namespace BlueprintHub.Tests
 
             q = new BrowseKit.Query { Category = "", Area = "small", Sort = "weekly", Page = 1 };
             r = BrowseKit.Run(all, q);
-            Check(r.Total == 1 && r.Items[0].Id == "b1", "面积档 small：只有 500u 的 b1 落进 <1000u 这一档");
+            Check(r.Total == 1 && r.Items[0].Id == "b1", "面积档 small：500u 的 b1 是这份夹具里唯一落进 <2000u 的那一张");
             Check(BrowseKit.Tiles(500000L, CatalogKit.TILE_AREA_M2) == 1 && BrowseKit.Tiles(900000L, CatalogKit.TILE_AREA_M2) == 2,
                 "区块数换算：50 万㎡≈1 块、90 万㎡≈2 块");
 
@@ -522,9 +840,17 @@ namespace BlueprintHub.Tests
             Check(CatalogKit.U(64L) == 1L && CatalogKit.U(63L) == 1L, "㎡→u：1u=64㎡，不到一格也报 1u");
             Check(CatalogKit.U(0L) == 0L && CatalogKit.U(-5L) == 0L, "㎡→u：0 与负数都是 0u（缺键/坏数据不炸）");
             Check(CatalogKit.U(388508L) == 6070L, "一格区块 = 6070u");
-            Check(CatalogKit.AreaClass(0L) == "small" && CatalogKit.AreaClass(999L) == "small", "面积档：<1000u 为小（需求 6）");
-            Check(CatalogKit.AreaClass(1000L) == "medium" && CatalogKit.AreaClass(4000L) == "medium", "面积档：1000~4000u 为中");
-            Check(CatalogKit.AreaClass(4001L) == "large" && CatalogKit.AreaClass(6070L) == "large", "面积档：>4000u 为大（一格区块必然算大）");
+            // 0.8.0 需求 7：三档改**四档**，边界全部重划。这四个数在模组里只有 CatalogKit 一份，
+            // 工坊 tools/build-catalog.mjs 与 catalog/index.json 的 areaClasses 必须一模一样 ——
+            // 两边不一致的表现是「选了大却筛出小的」，而这种对照测试就钉在这一段。
+            Check(CatalogKit.AreaClass(0L) == "small" && CatalogKit.AreaClass(1999L) == "small", "面积档：<2000u 为小");
+            Check(CatalogKit.AreaClass(2000L) == "medium" && CatalogKit.AreaClass(6000L) == "medium", "面积档：2000~6000u 为中（两端都含）");
+            Check(CatalogKit.AreaClass(6001L) == "large" && CatalogKit.AreaClass(24000L) == "large", "面积档：6000~24000u 为大（≈4 个区块）");
+            Check(CatalogKit.AreaClass(24001L) == "xlarge" && CatalogKit.AreaClass(121291L) == "xlarge", "面积档：>24000u 是新加的「超大」");
+            Check(CatalogKit.AreaIds.Length == 5 && CatalogKit.IsKnownAreaClass("xlarge"),
+                "面积档一共五个 id（全部 + 四档），面板下拉与工坊判据共用这一份");
+            Check(CatalogKit.AreaClassMatches("xlarge", "xlarge") && !CatalogKit.AreaClassMatches("large", "xlarge"),
+                "筛选：超大只收超大，不把手伸进「大」那一档");
             Check(CatalogKit.PrimaryCategory(new[] { "park" }) == "park", "单选保持原类");
             Check(CatalogKit.PrimaryCategory(new[] { "bogus" }) == null, "未知类不硬塞成别的一类（取消混合区后没有兜底类可藏）");
             Check(CatalogKit.PrimaryCategory(null) == null && CatalogKit.PrimaryCategory(new string[0]) == null,
@@ -569,8 +895,8 @@ namespace BlueprintHub.Tests
             // 同分裁决必须稳定，否则翻页会看到同一张卡片跳来跳去
             List<ListItem> tie = new List<ListItem>
             {
-                SampleItem("t1", "乙", "A", "park", 100, 0, 0, 0, "2026-01-01T00:00:00Z"),
-                SampleItem("t2", "甲", "B", "park", 100, 0, 0, 0, "2026-01-01T00:00:00Z"),
+                SampleItem("t1", "乙", "A", "park", 100, 0, 0, "2026-01-01T00:00:00Z"),
+                SampleItem("t2", "甲", "B", "park", 100, 0, 0, "2026-01-01T00:00:00Z"),
             };
             BrowseKit.Result r1 = BrowseKit.Run(tie, new BrowseKit.Query { Sort = "weekly", Page = 1, Area = "all" });
             BrowseKit.Result r2 = BrowseKit.Run(tie, new BrowseKit.Query { Sort = "weekly", Page = 1, Area = "all" });
@@ -620,7 +946,7 @@ namespace BlueprintHub.Tests
             List<ListItem> many = new List<ListItem>();
             for (int i = 0; i < 37; i++)
                 many.Add(SampleItem("p" + i.ToString("D3"), "蓝图" + i.ToString("D3"), "作者", "park",
-                    400000L + i, i, i, i, "2026-09-01T00:00:00Z"));
+                    400000L + i, i, i, "2026-09-01T00:00:00Z"));
 
             Check(CatalogKit.PAGE_SIZE == 20, "兜底一页 20 张 = 一排 4 张 × 5 排（需求 6）");
             Check(CatalogKit.PageCount(0) == 0 && CatalogKit.PageCount(1) == 1 && CatalogKit.PageCount(21) == 2, "页数算术");
@@ -734,10 +1060,9 @@ namespace BlueprintHub.Tests
 
         private static void VotesAndIds()
         {
-            Check(CatalogKit.VoteKey("k1", "b1", "likes") == "k1|b1|L" && CatalogKit.VoteKey("k1", "b1", "downloads") == "k1|b1|D",
-                "去重键：点赞与套用分开");
-            Check(CatalogKit.VoteKey("k1", "b1", "likes") != CatalogKit.VoteKey("k2", "b1", "likes"), "去重键：不同玩家分开");
-            Check(CatalogKit.HotScore(10, 5) == 35 && CatalogKit.HotScore(0, 0) == 0, "热度：下载×3 + 点赞×1");
+            // 去重键那条路随点赞一起撤掉了（界面上不许存在「点一下 +1」），所以这里钉的是**剩下的那一个数**：
+            // 热度 = 套用次数 ×3，没有第二项。
+            Check(CatalogKit.HotScore(10) == 30 && CatalogKit.HotScore(0) == 0, "热度：套用次数×3，且没有点赞那一项");
 
             Guid g = new Guid("0a7f3c21-1111-2222-3333-444455556666");
             string key = "0123abcdef456789";
@@ -761,7 +1086,21 @@ namespace BlueprintHub.Tests
                 "sha16：全模组唯一一处算分节哈希，空输入也有稳定值（上传侧与下载侧共用）");
             byte[] probe = new byte[] { 1, 2, 3, 4, 5 };
             Check(BlueprintId.Hash16(probe) == Sha256Hex16Of(probe), "sha16 = sha256 前 8 字节的小写 hex（与 workshop 侧 sha16() 同算法）");
-            Check(BlueprintId.RandomAuthorName(new Random(7)).Length == 10, "随机作者名是 10 位数字（需求 5）");
+            // 0.8.0 需求 8：随机署名改成「两字母 + 六数字」（默认头像取首字母，纯数字的名字会画成一个数字块）。
+            {
+                string rnd0 = BlueprintId.RandomAuthorName(new Random(7));
+                Check(rnd0.Length == 8, "随机署名 8 位（需求 5 给的第一份名字）");
+                Check(char.IsLetter(rnd0[0]) && char.IsLetter(rnd0[1]) && !char.IsDigit(rnd0[0]),
+                    "随机署名以两个字母开头：头像取首字母，这个名字画出来一定是字母（需求 8）");
+                bool ascii = true;
+                for (int i = 0; i < rnd0.Length; i++)
+                {
+                    char ch = rnd0[i];
+                    if (!((ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9'))) ascii = false;
+                }
+                Check(ascii, "随机署名全 ASCII：它要过 UploadService.CheckNick 与工坊 build-catalog 的同一条判据");
+                Check(BlueprintId.RandomAuthorName(new Random(7)) == rnd0, "同一个种子给同一个名字（测试要能重复）");
+            }
         }
 
         private static void DisplayText()
@@ -858,7 +1197,7 @@ namespace BlueprintHub.Tests
                     if (!ids.Add(it.Id)) dupe++;
                     if (!BlueprintId.IsValid(it.Id)) badHash++;
                     if (CatalogKit.AreaClass(CatalogKit.U(it.AreaM2)) != it.AreaClass) badClass++;
-                    if (it.HotTotal != it.Downloads * meta.WDownloads + it.Likes * meta.WLikes) badHot++;
+                    if (it.HotTotal != CatalogKit.HotScore(it.Downloads)) badHot++;
                     if (string.IsNullOrEmpty(it.CoverRepoPath) || !File.Exists(Path.Combine(root, it.CoverRepoPath.Replace('/', Path.DirectorySeparatorChar)))) missingCover++;
                     files.Add(it.Id);
                 }
@@ -1038,16 +1377,16 @@ namespace BlueprintHub.Tests
         private static List<ListItem> Fixture()
         {
             List<ListItem> all = new List<ListItem>();
-            //        id    名称        作者      分类                面积㎡ → u        赞 下载 周热度 更新
-            // 面积铺满三个档（需求 6）：b1=500u 小、b3=3000u 中、b5=4000u 是中的上沿、
-            // b6=7813u 大、b4=14063u 大、b2=121291u 大 —— 一整格区块（6070u）就已经算「大」了
-            all.Add(SampleItem("b1", "小广场", "阿明", "park", 32000L, 3, 1, 100, "2026-09-10T00:00:00Z"));
-            all.Add(SampleItem("b2", "滨江北岸", "阿明", "park", 7762580L, 12, 34, 5, "2026-09-20T00:00:00Z"));
-            all.Add(SampleItem("b3", "旧城改造", "牛姐", "public_service", 192000L, 40, 2, 60, "2026-09-26T00:00:00Z"));
-            all.Add(SampleItem("b4", "货运枢纽", "牛姐", "transit", 900000L, 1, 1, 7, "2026-09-11T00:00:00Z"));
-            all.Add(SampleItem("b5", "大学城", "老王", "education", 256000L, 5, 5, 5, "2026-09-12T00:00:00Z"));
+            //        id    名称        作者      分类                面积㎡ → u     套用次数 周热度 更新
+            // 0.8.0 需求 7 之后面积是四档：b1=500u 小、b3=3000u 中、b5=4000u 中、b6=7813u 大、
+            // b4=14063u 大、b2=121291u **超大** —— 第四档必须有夹具条目落到，否则筛「超大」是不是空的没人知道
+            all.Add(SampleItem("b1", "小广场", "阿明", "park", 32000L, 1, 100, "2026-09-10T00:00:00Z"));
+            all.Add(SampleItem("b2", "滨江北岸", "阿明", "park", 7762580L, 34, 5, "2026-09-20T00:00:00Z"));
+            all.Add(SampleItem("b3", "旧城改造", "牛姐", "public_service", 192000L, 2, 60, "2026-09-26T00:00:00Z"));
+            all.Add(SampleItem("b4", "货运枢纽", "牛姐", "transit", 900000L, 1, 7, "2026-09-11T00:00:00Z"));
+            all.Add(SampleItem("b5", "大学城", "老王", "education", 256000L, 5, 5, "2026-09-12T00:00:00Z"));
             // 多分类条目：同时出现在公园区与公共服务区两栏
-            ListItem multi = SampleItem("b6", "滨江公园", "阿明", "park", 500000L, 2, 2, 2, "2026-09-13T00:00:00Z");
+            ListItem multi = SampleItem("b6", "滨江公园", "阿明", "park", 500000L, 2, 2, "2026-09-13T00:00:00Z");
             multi.Categories = new[] { "park", "public_service" };
             multi.Description = "临江公园与公交枢纽";
             all.Add(multi);

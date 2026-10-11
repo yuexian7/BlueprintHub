@@ -20,9 +20,16 @@
 		<Compile Include="..\..\Bpc\PanelKeyKit.cs" />
 		<Compile Include="..\..\Bpc\CaptureModel.cs" />
 		<Compile Include="..\..\Bpc\BpcCodec.cs" />
+		<!-- 0.8.0 需求 11：读取侧解释（BpcDecode）是套用管线的第一站 —— 偏移量、定点刻度、资产哨兵
+		     任何一条读错，表现都是玩家存档里多出一堆歪的东西。它和写侧一样一个游戏类型都不许出现，
+		     所以必须能在这里离线钉住。 -->
+		<Compile Include="..\..\Bpc\BpcDecode.cs" />
 		<Compile Include="..\..\Bpc\MetaWriter.cs" />
 		<Compile Include="..\..\Bpc\CoverSvg.cs" />
 		<!-- 0.5.5 需求 5：地形晕渲是纯函数（解码 + 降采样 + Lambert 着色），离线钉死 -->
 		<Compile Include="..\..\Bpc\TerrainKit.cs" />
+		<!-- 0.9.0 需求 10：上传视图左边的「3D 面貌图」。纯逻辑（吃 CaptureModel + 种子吐 SVG），
+		     所以能离线造一个采集结果把图直接产出来看，t3 钉住「同种子逐字节相同 / 空输入不抛 / 有上限」。 -->
+		<Compile Include="..\..\Bpc\VizSvg.cs" />
 	</ItemGroup>
 </Project>

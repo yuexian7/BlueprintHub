@@ -25,6 +25,12 @@ namespace BlueprintHub.Bpc
         /// <summary>预览图在仓库里的相对路径（schema 要求以 preview/ 开头）。</summary>
         public string Cover = "preview/cover.svg";
 
+        /// <summary>
+        /// 截图（0.8.0 需求 5）：不含封面本身，顺序就是玩家在界面上拖出来的顺序，
+        /// 每一项都得是 <c>preview/</c> 开头的仓库相对路径（schema：maxItems 7）。
+        /// </summary>
+        public readonly List<string> Screenshots = new List<string>();
+
         /// <summary>没采到的东西，逐条如实记（界面上是「有 N 项没采到」，日志里是明细）。绝不静默吞。</summary>
         public readonly List<string> Missing = new List<string>();
 
@@ -49,6 +55,9 @@ namespace BlueprintHub.Bpc
     public static class MetaWriter
     {
         public const int SCHEMA_VERSION = 1;
+
+        /// <summary>screenshots 的张数上限：与 schema/meta.schema.json 的 maxItems 同一条，改一边必须改另一边。</summary>
+        public const int MAX_SCREENSHOTS = 7;
 
         public static string Iso(DateTime utc)
         {
@@ -114,6 +123,18 @@ namespace BlueprintHub.Bpc
             w.End();
 
             w.Str("cover", d.Cover);
+
+            // 截图（0.8.0 需求 5）：**空列表就不发这个键**，上限按 schema 的 7 张夹住 ——
+            // 夹而不是报错，是因为多出来的是玩家自己选的图，让整张蓝图被 CI 打回比少一张图糟得多。
+            // schema 里 screenshots 是可选的，老蓝图（0.7.0 及之前）没有这一份，
+            // 读侧与 CI 都不该因为多了一个空数组而改判据。
+            if (d.Screenshots != null && d.Screenshots.Count > 0)
+            {
+                w.BeginArr("screenshots");
+                int shotCap = d.Screenshots.Count < MAX_SCREENSHOTS ? d.Screenshots.Count : MAX_SCREENSHOTS;
+                for (int i = 0; i < shotCap; i++) w.Str(Clamp(d.Screenshots[i], 128));
+                w.End();
+            }
 
             w.BeginArr("assets");
             for (int i = 0; i < c.Assets.Count; i++)

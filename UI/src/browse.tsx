@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { C, IconArea, IconDownload, IconHeart, IconSearch, IconSpinner, IconWarning } from "./icons";
+import { C, IconArea, IconBack, IconBox, IconDownload, IconSearch, IconSpinner, IconWarning } from "./icons";
 import { areaArgs, areaSlugFor, avatarColor, CAT_COLOR, cmd, coverPlan, ItemCard, Option, UiState } from "./api";
 import { LArgs, Translate, prettyCount } from "./l10n";
 
@@ -32,6 +32,17 @@ export const SideBar = ({ st, t }: { st: UiState; t: Translate }) => {
         </div>
       ))}
       {descSlug ? <div className="bph-side-desc">{t(descSlug)}</div> : null}
+      <div className="bph-spacer" />
+      {/* 需求 6：这一屏的数据源可以是工坊，也可以是**本机已下载**。切换按钮钉在左栏最下面 ——
+          它是「换个池子看」而不是「换个筛选」，所以不混进上面那一列类型里。
+          0.9.0 需求 1：作者实机说它「简陋」—— 原来它复用类型清单那一行（一个点 + 一行小字），
+          现在是一颗正经按钮：固定高度、有底色与描边、图标 + 文字居中成一组，选中态另有反馈。 */}
+      <div className={"bph-lib" + (st.lib ? " bph-lib-on" : "")}
+        title={t(st.lib ? "BTN_BACK_TO_WORKSHOP" : "BTN_LIBRARY")}
+        onClick={() => cmd("lib")}>
+        {st.lib ? <IconBack size={15} color={C.accent} /> : <IconBox size={15} color={C.accent} />}
+        <span className="bph-lib-t">{t(st.lib ? "BTN_BACK_TO_WORKSHOP" : "BTN_LIBRARY")}</span>
+      </div>
     </div>
   );
 };
@@ -127,8 +138,12 @@ export const MenuBar = ({ st, t }: { st: UiState; t: Translate }) => {
   );
 };
 
-/** 无封面时的占位图案：内联 `<svg>`（不吃 data URI，见 api.coverPlan 的注释）。 */
-const CoverPlaceholder = ({ cats, id }: { cats: string; id: string }) => {
+/**
+ * 无封面时的占位图案：内联 `<svg>`（不吃 data URI，见 api.coverPlan 的注释）。
+ * 0.8.0 需求 5：个人页草稿箱那两栏要「和蓝图列表一样」，所以这一格图案导出共用 ——
+ * 两处各写一份的话，改配色时必然只改到一边。
+ */
+export const CoverPlaceholder = ({ cats, id }: { cats: string; id: string }) => {
   const plan = coverPlan(cats, id);
   return (
     <svg className="bph-cover-svg" viewBox="0 0 100 70" preserveAspectRatio="none" xmlns="http://www.w3.org/2000/svg">
@@ -166,17 +181,12 @@ export const Card = ({ it, t, lang }: { it: ItemCard; t: Translate; lang: string
         <div className="bph-strip">
           {/* title 是玩家看得见摸得着的悬停提示，必须走词条；面积与卡片脚注同一句（需求 6：按 u 讲） */}
           <span className="bph-area" title={t(areaSlugFor(it), areaArgs(it))}>{areaText}</span>
-          <div className={"bph-stat bph-stat-push" + (it.liked ? " bph-stat-on" : "")}
-            title={it.liked ? t("CARD_LIKED_TIP") : t("CARD_LIKE_TIP")}
-            onClick={(e) => { e.stopPropagation(); cmd("like", it.id); }}>
-            <IconHeart size={13} color={it.liked ? C.voted : C.like} filled={it.liked} />
-            <span className="bph-stat-n" style={{ color: it.liked ? C.voted : "#dbe6f0" }}>{pretty(it.likes, lang)}</span>
-          </div>
-          <div className={"bph-stat" + (it.used ? " bph-stat-on" : "")}
-            title={it.used ? t("CARD_USED_TIP") : t("CARD_USE_TIP")}
-            onClick={(e) => { e.stopPropagation(); cmd("dl", it.id); }}>
+          {/* 0.8.0 需求 4：点赞整条撤了（拿不到跨玩家的真实数就别摆一个假数在界面上）。
+              剩下的这一个数是**套用次数**：工坊那份账 + 这台机器自己套过的次数。
+              它不可点 —— 界面上不允许存在「点一下就 +1」这种东西。 */}
+          <div className="bph-stat" title={t("APPLIES_TIP")}>
             <IconDownload size={13} color={C.download} />
-            <span className="bph-stat-n" style={{ color: it.used ? C.voted : "#dbe6f0" }}>{pretty(it.downloads, lang)}</span>
+            <span className="bph-stat-n">{pretty(it.applies || 0, lang)}</span>
           </div>
         </div>
       </div>
@@ -272,7 +282,23 @@ export const StateArea = ({ st, t }: { st: UiState; t: Translate }) => {
         <div className="bph-state-t">{t(st.statusSlug || "ERR_TITLE")}</div>
         {st.statusDetail ? <div className="bph-state-tech">{st.statusDetail}</div> : null}
         <div className="bph-btn-row">
-          <div className="bph-btn bph-btn-warn" onClick={() => cmd("retry")}>{t("BTN_RETRY")}</div>
+          <div className="bph-btn bph-btn-warn" onClick={() => cmd("retry")}><span>{t("BTN_RETRY")}</span></div>
+        </div>
+      </div>
+    );
+  }
+  // 需求 6：本机库是空的 ≠ 工坊是空的 —— 说的话要不一样，给的下一步也不一样
+  if (st.status === "library") {
+    return (
+      <div className="bph-state">
+        <IconArea size={40} color={C.dim} />
+        <div className="bph-state-t">{t("LIB_EMPTY")}</div>
+        <div className="bph-state-s">{t("LIB_EMPTY_HINT")}</div>
+        <div className="bph-btn-row">
+          {/* 裸文字在 Cohtml 的 flex 容器里排布不可靠（0.4.0 那颗登录按钮就是这么空着的），
+              所有按钮文字一律包进 <span>；这一颗和左栏、详情页同一套配色（需求 1） */}
+          <div className="bph-btn bph-btn-lib" onClick={() => cmd("lib")}>
+            <IconBack size={13} /><span>{t("BTN_BACK_TO_WORKSHOP")}</span></div>
         </div>
       </div>
     );
@@ -292,7 +318,8 @@ export const StateArea = ({ st, t }: { st: UiState; t: Translate }) => {
       <div className="bph-state-t">{t("NORESULT_TITLE")}</div>
       <div className="bph-state-s">{t("NORESULT_HINT")}</div>
       <div className="bph-btn-row">
-        <div className="bph-btn" onClick={() => { cmd("search", ""); cmd("area", "all"); }}>{t("BTN_CLEAR")}</div>
+        <div className="bph-btn" onClick={() => { cmd("search", ""); cmd("area", "all"); }}>
+          <span>{t("BTN_CLEAR")}</span></div>
       </div>
     </div>
   );

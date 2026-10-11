@@ -1,22 +1,31 @@
 import React from "react";
 import { ModRegistrar } from "cs2/modding";
 import * as Modding from "cs2/modding";
-import { C, IconBack, IconClose, IconLogo, LAUNCHER_GLYPH_SRC, DEFAULT_AVATAR_SRC } from "./icons";
-import { cmd, useUiState } from "./api";
+import { C, IconBack, IconClose, IconLogo, LAUNCHER_GLYPH_SRC } from "./icons";
+import { avatarColor, cmd, useUiState, type UiState } from "./api";
 import { BrowseBody } from "./browse";
 import { DetailBody } from "./detail";
 import { ProfileBody } from "./profile";
 import { UploadBody } from "./upload";
-import { DistrictUploadSectionView, DISTRICT_SECTION_TYPE, DistrictFallbackHint } from "./district";
+/**
+ * 市辖区面板的条目映射表（游戏自己的模块路径与导出名）—— 唯一出处在 district.tsx，
+ * 那颗按钮的兜底路（我们的键）与主路（游戏的 ActionsSection 键）写的是**同一张 map**，
+ * 两边各存一份路径字符串就会在游戏改内部结构时只改到一边。
+ */
+import {
+  DistrictUploadSectionView, DISTRICT_SECTION_TYPE, DistrictFallbackHint, attachActionRow,
+  SECTIONS_PATH, SECTIONS_EXPORT,
+} from "./district";
 import { useT } from "./l10n";
 import * as GameUI from "cs2/ui";
 
 /**
- * 蓝图工坊面板外壳。三个挂载点：
+ * 蓝图工坊面板外壳。四个挂载点：
  *   GameTopLeft → 入口方块（官方组件 FloatingButton，theme 就是原版的 .button_ke4）
  *   Game        → 面板本体
- *   selectedInfoSectionComponents → 市辖区面板底部那颗「上传蓝图」（需求 2）
- * 三处各自渲染同一份 C# 状态，不做本地镜像 —— 谁都不许自己攒数据。
+ *   selectedInfoSectionComponents → 兜底：市辖区面板里我们自己那一行（需求 1 的第二条腿）
+ *   ActionsSection               → 需求 1 的主路：把按钮并进「拆除」那一排最右边
+ * 四处各自渲染同一份 C# 状态，不做本地镜像 —— 谁都不许自己攒数据。
  *
  * 槽位（FACT，运行时从游戏 bundle 里数出来的 ModdingHook 名字，共 8 个）：
  * Menu / Editor / Game / GameTopLeft / GameTopRight / GameBottomLeft / GameBottomRight / UniversalModMenu。
@@ -40,35 +49,44 @@ try {
 }
 
 /**
- * 右上角账号按钮（0.5.5 需求 1）。
- * 已登录 = 头像按钮：平台给了头像就用真的；没给 / 拉取失败 / <img> 加载失败，一律落到随包的
- * 默认头像（UI/images/BlueprintHub_Avatar.svg）—— 所有玩家读不到头像时看到的是同一张图，
- * 不露任何账号信息，也不再画「空方框」或首字母那种半成品。
+ * 右上角那颗账号按钮（0.8.0 需求 8）。
+ *
+ * 已登录 = **纯色底 + 署名首字母大写**，颜色由署名哈希出来（api.avatarColor，和卡片脚注那个
+ * 小头像同一个函数，所以同一个人在列表里和顶栏上一定是同一个颜色）。
+ * 平台头像整条不取了：0.5.5 那版是「读不到就退回随包的 BlueprintHub_Avatar.svg」，实机看下来
+ * 结果是所有人未登录/读不到时都是同一张图 —— 那张图既不表示身份，也占着一个随包资源。
+ * 现在这颗由署名直接画出来，**所有客户端画法语完全一致**，不露任何账号信息（需求 1 的硬约束）。
+ *
+ * 未登录 = 还是一颗「登录」文字按钮（需求 8 点名要保持原样），点它走平台登录面板。
  */
-const AvatarButton = ({ st, src, tip }: { st: ReturnType<typeof useUiState>; src: string; tip: string }) => {
-  const [cur, setCur] = React.useState<string>(src || DEFAULT_AVATAR_SRC);
-  React.useEffect(() => { setCur(src || DEFAULT_AVATAR_SRC); }, [src]);
+const AccountButton = ({ st, tip }: { st: UiState; tip: string }) => {
+  const t = useT();
+  const acc = st.account;
+  const nick = (acc && acc.author) || "";
+  if (!acc || !acc.loggedIn) {
+    return (
+      <div className="bph-login-box" title={t("ACCOUNT_LOGIN_TIP")} onClick={() => cmd("account")}>
+        <span>{t("ACCOUNT_LOGIN")}</span>
+      </div>
+    );
+  }
   return (
-    <img
-      className="bph-avatar"
-      src={cur}
-      alt=""
-      title={tip}
-      onClick={() => cmd("profile")}
-      onError={() => { if (cur !== DEFAULT_AVATAR_SRC) setCur(DEFAULT_AVATAR_SRC); }}
-    />
+    <div className="bph-avatar" style={{ background: avatarColor(nick || acc.authorId || "") }}
+      title={tip} onClick={() => cmd("profile")}>
+      <span>{(nick || acc.authorId || "?").substr(0, 1).toUpperCase()}</span>
+    </div>
   );
 };
 
-const Header = ({ st }: { st: ReturnType<typeof useUiState> }) => {
+const Header = ({ st }: { st: UiState }) => {
   const t = useT();
-  const acc = st.account || { loggedIn: false, avatar: "", author: "", authorId: "" };
+  const acc = st.account;
   const inView = st.view && st.view !== "list";
   return (
     <div className="bph-head">
       <span className="bph-logo"><IconLogo size={30} /></span>
       <span className="bph-title">{t(st.titleSlug)}</span>
-      <span className="bph-ver">v{st.modVersion}</span>
+      {st.modVersion ? <span className="bph-ver">v{st.modVersion}</span> : null}
       {st.dev ? <span className="bph-dev">{t("DEV_TAG")}</span> : null}
       <div className="bph-spacer" />
       {st.hotkey ? <span className="bph-hint">{t("HOTKEY_TIP", { key: st.hotkey })}</span> : null}
@@ -78,9 +96,7 @@ const Header = ({ st }: { st: ReturnType<typeof useUiState> }) => {
         ? <div className="bph-hbtn" title={t("BTN_BACK")} onClick={() => cmd("back")}><IconBack size={16} /></div>
         : null}
       {!inView ? <span className="bph-share">{t("UPLOAD_HINT")}</span> : null}
-      {acc.loggedIn
-        ? <AvatarButton st={st} src={acc.avatar} tip={t("ACCOUNT_PROFILE_TIP")} />
-        : <div className="bph-login-box" title={t("ACCOUNT_LOGIN_TIP")} onClick={() => cmd("account")}><span>{t("ACCOUNT_LOGIN")}</span></div>}
+      <AccountButton st={st} tip={t("ACCOUNT_PROFILE_TIP")} />
       <div className="bph-hbtn" title={t("BTN_CLOSE")} onClick={() => cmd("close")}>
         <IconClose size={16} />
       </div>
@@ -88,23 +104,70 @@ const Header = ({ st }: { st: ReturnType<typeof useUiState> }) => {
   );
 };
 
-const Toast = ({ st }: { st: ReturnType<typeof useUiState> }) => {
+/**
+ * 二次确认那一层（需求 9：退出登录必须确认）。
+ *
+ * 文案与「要不要执行」全在 C# 那侧（`logout` 先 AskConfirm 再等 `confirm`），
+ * 所以这一层只管画两个按钮，不自己决定什么时候出现 —— 面板换了视图也不会残留一个没人取消的弹窗。
+ * 遮罩与那两个下拉用的是同一套做法（position:fixed 一层透明 div + 上面 z-index 更高的卡片），
+ * blur 事件在 Cohtml 里时序不稳，0.3.x 起这条已经实测确认。
+ */
+const ConfirmLayer = ({ st }: { st: UiState }) => {
+  const t = useT();
+  const c = st.confirm;
+  if (!c || !c.id) return null;
+  return (
+    <div className="bph-modal">
+      <div className="bph-modal-card">
+        <div className="bph-modal-title">{t(c.titleSlug)}</div>
+        <div className="bph-modal-body">{t(c.bodySlug)}</div>
+        <div className="bph-modal-foot">
+          <button type="button" className="bph-btn" onClick={() => cmd("confirmno")}>
+            <span>{t("CONFIRM_NO")}</span>
+          </button>
+          <div className="bph-spacer" />
+          <button type="button" className="bph-btn bph-btn-danger" onClick={() => cmd("confirm", c.id)}>
+            <span>{t("CONFIRM_YES")}</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+/**
+ * toast 的那一条。kind 是 C# 给的（ok / warn / error），这里查表得到**完整类名**：
+ * 0.7.0 之前是 "bph-toast" + "-err" 这样拼出来的，拼出来的半截字符串在 CSS 与代码两边都搜不到，
+ * 结果「NICK_IO 明明发了 warn，界面却没有红色」查了半天 —— 前端认的字面量是 bph-toast-err，
+ * C# 当时发的却是 "warn"。表在这里，两边对不对得上是一眼能看出来的事。
+ */
+const TOAST_CLASS: { [kind: string]: string } = {
+  error: "bph-toast bph-toast-err",
+  warn: "bph-toast bph-toast-warn",
+  ok: "bph-toast bph-toast-ok",
+};
+
+const Toast = ({ st }: { st: UiState }) => {
   const t = useT();
   if (!st.toast || !st.toast.slug) return null;
-  const kind = st.toast.kind === "error" ? "-err" : st.toast.kind === "warn" ? "-warn" : st.toast.kind === "ok" ? "-ok" : "";
-  return <div key={st.toast.id} className={"bph-toast bph-toast" + kind}>{t(st.toast.slug)}</div>;
+  const cls = TOAST_CLASS[st.toast.kind] || "bph-toast";
+  return <div key={st.toast.id} className={cls}>{t(st.toast.slug)}</div>;
 };
 
 const Panel = () => {
   const st = useUiState();
   const t = useT();
-  if (!st.visible) return null;
+  // 0.9.0 需求 4：关面板**不再把这棵树卸掉**。以前这里写的是 `if (!st.visible) return null`，
+  // 后果是「关掉面板」= 整棵 React 子树销毁 = 上传表单里刚打的名称、简介、已选的截图全没了 ——
+  // 玩家中途关一次面板就得从头再填一遍（他点名的数据丢失）。
+  // 现在改成 display:none 藏起来：Cohtml 对 display:none 的子树不做布局也不绘制（不占每帧开销，
+  // 性能红线不动），但组件还挂着 → 视图、输入框内容、截图清单全部原地留着，再开还是那一屏。
   // 透明度就是玩家在那根滑条上看到的数：0% = 背景完全透明，不做「其实最少还有 20%」这种小动作
   const alpha = Math.max(0, Math.min(1, st.opacity));
   const a = alpha.toFixed(3);
   const view = st.view || "list";
   return (
-    <div className="bph-root">
+    <div className="bph-root" style={{ display: st.visible ? "block" : "none" }}>
       <div
         className="bph-panel"
         style={{ background: "linear-gradient(180deg, rgba(23,34,47," + a + ") 0%, rgba(18,26,38," + a + ") 100%)" }}
@@ -116,11 +179,12 @@ const Panel = () => {
           : view === "profile"
             ? <ProfileBody st={st} t={t} />
             : view === "upload"
-              ? <UploadBody st={st} t={t} />
+              ? <UploadBody />
               : <>
                 <DistrictFallbackHint />
                 <BrowseBody st={st} t={t} />
               </>}
+        <ConfirmLayer st={st} />
         <Toast st={st} />
       </div>
     </div>
@@ -169,9 +233,6 @@ const Launcher = () => {
  * 所以这里两条腿都走：先拿活 map 原地写键，再 extend 一次（回调同样原地改、返回同一个对象），
  * 最后读回 map 验一遍，把真实结果报给 C#（hookok），不再靠「extend 没抛」猜。
  */
-const SECTIONS_PATH = "game-ui/game/components/selected-info-panel/selected-info-sections/selected-info-sections.tsx";
-const SECTIONS_EXPORT = "selectedInfoSectionComponents";
-
 /** 挂上去成不成，一定要回告 C#：不然 hooks.districtSection 会报假阳性，玩家点了按钮找不到入口。 */
 function attachDistrictSection(registry: any): boolean {
   const Comp = (props: any) => <DistrictUploadSectionView {...(props || {})} />;
@@ -223,10 +284,16 @@ const register: ModRegistrar = (moduleRegistry) => {
     mounted++;
   } catch (e) { console.warn("[BlueprintHub] append Game failed", e); }
   const districtHook = attachDistrictSection(moduleRegistry);
+  // 需求 1：主路是把按钮并进「拆除」那一排。两条腿各自回执，C# 才知道该送哪一份数据
+  //（包上了 → 我们那条独立 section 立刻不画，界面上永远只有一颗按钮，不会上下重复）。
+  const actionRow = attachActionRow(moduleRegistry);
   try { cmd("hookok", districtHook ? "1" : "0"); } catch (e) { /* 报不出去也只是少了一条兜底提示 */ }
+  try { cmd("actok", actionRow ? "1" : "0"); } catch (e) { /* 同上 */ }
   // 这几行日志是排障的第一现场：没有它 = 模块根本没被 loader 拉到
   console.log("[BlueprintHub] UI module registered, slots=" + mounted +
-    ", nativeUi=" + (GameButton ? "yes" : "fallback") + ", districtHook=" + (districtHook ? "yes" : "no"));
+    ", nativeUi=" + (GameButton ? "yes" : "fallback") +
+    ", districtHook=" + (districtHook ? "yes" : "no") +
+    ", actionRow=" + (actionRow ? "yes" : "no"));
 };
 
 /**

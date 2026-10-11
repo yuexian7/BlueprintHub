@@ -68,11 +68,14 @@ function publishPendingProfile(draftAuthorId) {
   let pend = null;
   try { pend = JSON.parse(fs.readFileSync(PEND_FILE, "utf8")); } catch (e) { pend = null; }
   const key = String((pend && pend.authorKey) || "");
-  // 与模组 UploadService.SanitizeNick 同一条清洗（控制字符 + | " 反斜杠；空格与 < ' 保留，
-  // 因为蓝图名本来就允许它们）：两头都算一遍，脏的那份进不了公共仓库
-  const name = String((pend && pend.name) || "").replace(/[\u0000-\u001f|"\\]/g, "").trim();
+  // 与模组 UploadService.SanitizeNick/CheckNick、工坊 build-catalog 的 profiles 校验**同一套判据**（0.8.0 需求 8）：
+  // 只留英文字母、数字、空格、点、下划线、连字符，首字符必须是字母，4~48 位。
+  // 为什么署名要限英文：默认头像是「纯色底 + 名字首字母大写」，非拉丁文字取不出那个首字母，
+  // 头像会在所有玩家的面板上变成空白块。名字是本机自己写的，但头像是 everyone 看的。
+  const name = String((pend && pend.name) || "").replace(/[^A-Za-z0-9 ._-]/g, "").trim();
   if (!HEX16.test(key)) { console.log("· 待发布署名档的作者键不合法，跳过（待发布档留着，下次再试）：" + key); return "skipped"; }
   if (name.length < 4 || name.length > 48) { console.log("· 待发布署名长度不合法（4~48），跳过（待发布档留着）"); return "skipped"; }
+  if (!/^[A-Za-z]/.test(name)) { console.log("· 待发布署名不是以英文字母开头，跳过（头像取首字母，这条不能松）"); return "skipped"; }
   if (draftAuthorId && key !== draftAuthorId) console.log("· 注意：待发布署名的用户ID 与本张草稿的作者不是同一个键（换过机器？）");
   put("profiles/" + key + ".json", Buffer.from(JSON.stringify({
     schemaVersion: 1, authorKey: key, name: name,
@@ -131,10 +134,28 @@ if (!BP_ID.test(String(meta.bpId || ""))) fail("bpId 形状不对：" + meta.bpI
 if (!/^[0-9a-f]{16}$/.test(String(meta.authorId || ""))) fail("authorId 必须是 16 位小写十六进制：" + meta.authorId);
 if (!String(meta.bpId).endsWith("-" + meta.authorId)) fail("bpId 尾段不等于 authorId（这张草稿是别机的）");
 if (!Array.isArray(meta.categories) || !meta.categories.length) fail("categories 为空");
-if (meta.cover !== "preview/cover.svg") fail("cover 只认 preview/cover.svg，实际：" + meta.cover);
+
+// ---------- 图片清单（0.8.0 需求 5）----------
+// 0.7.0 及以前这里硬要求 cover 就是 preview/cover.svg，并把别的一切文件当「不认识的文件」直接失败。
+// 现在玩家可以在上传视图里选自己的封面照与截图（模组把 meta.cover / meta.screenshots 写成
+// preview/shot-0.png、preview/shot-1.jpg…），那些**就是**草稿的一部分：
+//  · 按 meta 声明的名字取文件（meta 是唯一真值源），不看目录里有什么 —— 目录里多出的一张没被 meta
+//    引用的图片仍然会被下面的 extra 检查挡下来，玩家临时丢进去的东西不会跟着进公共仓库；
+//  · 路径一律要求 preview/ 前缀且不含 ..（这是 schema 的 pattern，双保险，因为公共仓库一旦写就永久缓存）；
+//  · 类型只放行 png/jpg：Cohtml 与三个 CDN 都吃得下，别的格式在面板里就是一块空白。
+const IMG_EXT = /\.(png|jpe?g|svg)$/i;
+const shotPath = (rel) => {
+  const r = String(rel || "");
+  if (!r.startsWith("preview/") || r.includes("..") || r.includes("\\")) fail(`图片路径不合规：${r}`);
+  if (!IMG_EXT.test(r)) fail(`图片格式不在允许清单（png/jpg/svg）：${r}`);
+  return r;
+};
+const coverRel = shotPath(meta.cover || "preview/cover.svg");
+const shotRels = (Array.isArray(meta.screenshots) ? meta.screenshots : []).map(shotPath);
+if (shotRels.length > 7) fail("screenshots 超过 7 张（schema 上限）：" + shotRels.length);
 
 // 只接受这四类文件：草稿目录里混进别的东西就不搬（防止把任意文件塞进公共仓库）
-const allowed = new Set(["meta.json", "preview/cover.svg"]);
+const allowed = new Set(["meta.json", coverRel, ...shotRels]);
 for (const s of SECTIONS) {
   const sec = meta.sections?.[s];
   if (!sec) fail("meta.sections 缺 " + s);
@@ -144,7 +165,9 @@ for (const s of SECTIONS) {
 const walk = (d, base = d) => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) =>
   e.isDirectory() ? walk(path.join(d, e.name), base) : [path.relative(base, path.join(d, e.name)).split(path.sep).join("/")]);
 const present = walk(dir);
-const extra = present.filter((f) => !allowed.has(f));
+// pending-publish.json 是**本机的投递标记**（玩家按过「上传工坊」），它不属于仓库形状，
+// 搬运完会被删掉，所以这里先允许它存在，别把它当成「不认识的文件」而把整张草稿卡住。
+const extra = present.filter((f) => !allowed.has(f) && f !== "pending-publish.json");
 if (extra.length) fail("草稿里有不认识的文件，先手工确认再搬：" + extra.join(", "));
 for (const f of allowed) if (f !== "meta.json" && !present.includes(f)) fail("草稿缺文件：" + f);
 
@@ -160,8 +183,18 @@ for (const s of SECTIONS) {
   if (sha16(buf) !== sec.sha16) fail(`${s}：内容与文件名哈希 ${sec.sha16} 不自洽（草稿被改过或写坏了）`);
   blobs.push({ file, buf, section: s });
 }
-const cover = fs.readFileSync(path.join(dir, "preview", "cover.svg"));
-if (!/^<svg[\s>]/i.test(String(cover.slice(0, 64)))) fail("preview/cover.svg 不是一张 SVG");
+// 封面按 meta 声明的那张取（模组的 SVG 或玩家选的照片），并且**验格式**：
+// 图片一旦进了公共仓库就是永久缓存 + 三个镜像同时服务，这里放行一张坏图 = 所有玩家面板上那块是灰的。
+const readImg = (rel) => {
+  const buf = fs.readFileSync(path.join(dir, rel));
+  const head = String(buf.subarray(0, 12));
+  if (/\.svg$/i.test(rel)) { if (!/^<svg[\s>]/i.test(head)) fail(rel + " 不是一张 SVG"); return buf; }
+  if (/\.png$/i.test(rel)) { if (buf[0] !== 0x89 || String(buf.subarray(1, 4)) !== "PNG") fail(rel + " 不是真的 PNG（文件头不对）"); return buf; }
+  if (buf[0] !== 0xff || buf[1] !== 0xd8) fail(rel + " 不是真的 JPEG（文件头不对）");
+  return buf;
+};
+const cover = readImg(coverRel);
+const shots = shotRels.map(readImg);
 
 if (!fs.existsSync(path.join(WS, "tools", "build-catalog.mjs")))
   fail("找不到工坊仓库：" + WS + "\n  设一下环境变量 BLUEPRINTHUB_WORKSHOP 指向 blueprinthub-workshop 目录。");
@@ -175,9 +208,11 @@ if (fs.existsSync(wantMeta)) {
   if (!have.equals(metaBuf)) fail(`${meta.bpId} 已在库里且内容不同 —— 蓝图 ID 永不复用，这张草稿不能覆盖它`);
   console.log("· meta 与库里一致（之前搬过），继续核对分节");
 }
-console.log((DRY ? "预演：将搬运 " : "开始搬运 ") + meta.bpId + "　《" + meta.name + "》 / " + blobs.length + " 个分节");
+console.log((DRY ? "预演：将搬运 " : "开始搬运 ") + meta.bpId + "　《" + meta.name + "》 / " + blobs.length +
+  " 个分节 / " + (1 + shots.length) + " 张图");
 put(target + "/meta.json", metaBuf);
-put(target + "/preview/cover.svg", cover);
+put(target + "/" + coverRel, cover);
+shots.forEach((buf, i) => put(target + "/" + shotRels[i], buf));
 for (const b of blobs) {
   const abs = path.join(WS, b.file);
   if (fs.existsSync(abs)) {
@@ -189,7 +224,20 @@ for (const b of blobs) {
 }
 const statsFile = `stats/${meta.authorId}/${meta.bpId}.json`;
 if (!fs.existsSync(path.join(WS, statsFile))) {
-  put(statsFile, Buffer.from(JSON.stringify({ downloads: 0, likes: 0, downloads7d: 0, likes7d: 0 }, null, 1) + "\n"));
+  // 0.8.0 需求 4：这份账只剩一个数 = **套用次数**（点赞这条交互整条撤了）。
+  // 字段名继续叫 downloads：三个镜像与已经发布出去的 stats/*.json 都在读它，改名等于把现有的账清零。
+  put(statsFile, Buffer.from(JSON.stringify({ downloads: 0, downloads7d: 0 }, null, 1) + "\n"));
+}
+
+// 投递标记消费掉（需求 5：草稿卡上那枚「待上架」说的就是「按过上传工坊、还没被搬进仓库」）。
+// 搬成功之后这个标记必须消失，否则那张草稿会一直顶着「待上架」，而工坊里明明已经有这一张了 ——
+// 面板上任何状态标记都要能被清除动作走到，留着假状态比不显示更糟。
+if (!DRY) {
+  const pend = path.join(dir, "pending-publish.json");
+  if (fs.existsSync(pend)) {
+    try { fs.rmSync(pend); console.log("  ✓ 投递标记已消费（那张卡不再显示「待上架」）"); }
+    catch (e) { console.log("  · 投递标记删不掉（" + e.message + "）：工坊里已经有这张了，手工删一下 " + pend); }
+  }
 }
 
 // ---------- 3.5 署名档：与投递顺路一起发（想单独发就跑 --profile-only）----------

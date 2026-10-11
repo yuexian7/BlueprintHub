@@ -40,23 +40,43 @@ namespace BlueprintHub.Bpc
 
         public static string Build(CaptureModel c, string category, string label)
         {
+            return Render(c, category, label, kSize, kSize, true);
+        }
+
+        /// <summary>
+        /// 16:9 的「这块地长什么样」示意图（0.8.0 需求 5：缩略图列表的第一张）。
+        /// 与封面的差别只有两条：**不带任何文字**（缩略图小，字只会糊成一团）、横向画布。
+        /// 画的内容一样是区界 + 路网 + 功能区 + 建筑/树 —— 玩家一眼能看出这是哪一片、路是怎么走的。
+        /// </summary>
+        public static string BuildPlan(CaptureModel c, string category)
+        {
+            return Render(c, category, null, kWide, kWide * 9 / 16, false);
+        }
+
+        public const int kWide = 512;
+
+        private static string Render(CaptureModel c, string category, string label, int canvasW, int canvasH, bool withText)
+        {
             if (c == null) throw new ArgumentNullException("c");
 
             double minX = c.MinX, minZ = c.MinZ;
             double w = Math.Max(1d, c.MaxX - minX);
             double h = Math.Max(1d, c.MaxZ - minZ);
             double span = Math.Max(w, h);
-            double pad = kSize * 0.045;
-            double scale = (kSize - pad * 2d) / span;
+            double pad = canvasW * 0.045;
+            double scale = (Math.Min(canvasW, canvasH) - pad * 2d) / span;
+            // 内容按短轴缩放之后在画布里居中：16:9 的画布放一块方形的地，两边留白比拉伸好看得多
+            double offX = (canvasW - (w * scale)) * 0.5d;
+            double offZ = (canvasH - (h * scale)) * 0.5d;
 
             StringBuilder sb = new StringBuilder(8192);
-            sb.Append("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"").Append(kSize)
-              .Append("\" height=\"").Append(kSize).Append("\" viewBox=\"0 0 ")
-              .Append(kSize).Append(' ').Append(kSize).Append("\">");
+            sb.Append("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"").Append(canvasW)
+              .Append("\" height=\"").Append(canvasH).Append("\" viewBox=\"0 0 ")
+              .Append(canvasW).Append(' ').Append(canvasH).Append("\">");
             sb.Append("<rect width=\"100%\" height=\"100%\" fill=\"#101c28\"/>");
 
-            Func<double, double, double> X = (x, z) => pad + (x - minX) * scale;
-            Func<double, double, double> Z = (x, z) => pad + (z - minZ) * scale;
+            Func<double, double, double> X = (x, z) => offX + (x - minX) * scale;
+            Func<double, double, double> Z = (x, z) => offZ + (z - minZ) * scale;
 
             // ---- 区域边界：填充 + 描边，一眼看出这张蓝图覆盖哪一片 ----
             int n = c.RingX == null ? 0 : c.RingX.Length;
@@ -146,19 +166,22 @@ namespace BlueprintHub.Bpc
             }
             sb.Append("</g>");
 
-            // ---- 角标：面积（按 u，需求 6）+ 类型色条 ----
+            // ---- 角标：面积（按 u，需求 6）+ 类型色条。示意图那张不放字，色条留着当类型的辨认色 ----
             long u = CatalogKit.U((long)Math.Round(c.AreaM2));
-            sb.Append("<rect x=\"0\" y=\"").Append(kSize - 6).Append("\" width=\"").Append(kSize)
+            sb.Append("<rect x=\"0\" y=\"").Append(canvasH - 6).Append("\" width=\"").Append(canvasW)
               .Append("\" height=\"6\" fill=\"").Append(ColorFor(category)).Append("\" fill-opacity=\"0.9\"/>");
-            if (!string.IsNullOrEmpty(label))
+            if (withText)
             {
-                sb.Append("<text x=\"").Append(pad).Append("\" y=\"").Append(kSize - 16)
-                  .Append("\" fill=\"#eaf2fb\" fill-opacity=\"0.85\" font-size=\"22\" font-family=\"sans-serif\">")
-                  .Append(EscapeSvgText(label)).Append("</text>");
+                if (!string.IsNullOrEmpty(label))
+                {
+                    sb.Append("<text x=\"").Append(pad).Append("\" y=\"").Append(canvasH - 16)
+                      .Append("\" fill=\"#eaf2fb\" fill-opacity=\"0.85\" font-size=\"22\" font-family=\"sans-serif\">")
+                      .Append(EscapeSvgText(label)).Append("</text>");
+                }
+                sb.Append("<text x=\"").Append(pad).Append("\" y=\"26").Append("\" fill=\"#eaf2fb\" fill-opacity=\"0.85\"")
+                  .Append(" font-size=\"20\" font-family=\"sans-serif\">")
+                  .Append(u.ToString("N0", CultureInfo.InvariantCulture)).Append("u</text>");
             }
-            sb.Append("<text x=\"").Append(pad).Append("\" y=\"26").Append("\" fill=\"#eaf2fb\" fill-opacity=\"0.85\"")
-              .Append(" font-size=\"20\" font-family=\"sans-serif\">")
-              .Append(u.ToString("N0", CultureInfo.InvariantCulture)).Append("u</text>");
             sb.Append("</svg>");
             return sb.ToString();
         }

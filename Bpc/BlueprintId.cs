@@ -132,13 +132,22 @@ namespace BlueprintHub.Bpc
             }
         }
 
-        /// <summary>随机作者名（需求 5：首次进入模组默认分配一串随机数字，可随时改）。</summary>
+        /// <summary>
+        /// 随机署名（需求 5：第一次进模组没有名字时给一个，之后可以随时改）。
+        /// 0.8.0 需求 8 换了形状：**两个字母 + 六位数字**（例：kq483920）。
+        /// 为什么开头要字母：默认头像是「纯色底 + 名字首字母大写」，一串纯数字的名字会让头像变成一个数字块，
+        /// 而昵称规则现在只收英文（见 UploadService.SanitizeNick），这里必须自己先合规。
+        /// </summary>
         public static string RandomAuthorName(Random rnd)
         {
             Random r = rnd ?? new Random();
-            long n;
-            do { n = (long)(r.NextDouble() * 9000000000L) + 1000000000L; } while (false);
-            return n.ToString(CultureInfo.InvariantCulture);
+            const string LETTERS = "abcdefghijkmnpqrstuvwxyz";      // 去掉 l/o：手抄的时候不容易看错
+            const string DIGITS = "0123456789";
+            System.Text.StringBuilder sb = new System.Text.StringBuilder(8);
+            sb.Append(LETTERS[r.Next(LETTERS.Length)]);
+            sb.Append(LETTERS[r.Next(LETTERS.Length)]);
+            for (int i = 0; i < 6; i++) sb.Append(DIGITS[r.Next(DIGITS.Length)]);
+            return sb.ToString();
         }
     }
 }

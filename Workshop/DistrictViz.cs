@@ -76,6 +76,11 @@ namespace BlueprintHub.Workshop
             Url = string.Empty;
             FilePath = string.Empty;
             State = "wait";
+            // v0.10.0 B5：旧图文件此刻已经没人引用，连同上次会话的残留一起收走
+            // （Request 由玩家点击触发，频率极低；此刻没有别的线程在写新文件，
+            //   在飞线程自己的过期产物由它自己删）。前端 <img> 配了 onError，
+            //   万一有一张还在加载就被删，界面退回「重新生成」而不是碎图。
+            PruneOld();
         }
 
         /// <summary>换一幅（界面上那颗「换一幅」）：同一个区，换个种子重画。</summary>
@@ -204,7 +209,8 @@ namespace BlueprintHub.Workshop
             State = "none";
         }
 
-        /// <summary>把临时目录里上一轮留下的 viz-*.svg 删掉（别让 %TEMP% 一天天涨）。</summary>
+        /// <summary>把临时目录里上一轮留下的 viz-*.svg 删掉（别让 %TEMP% 一天天涨）。
+        /// 调用点：<see cref="Request"/>（新请求发出时旧图与残留一并收走）与 UISystem 开机 PurgeTemp。</summary>
         public static void PruneOld()
         {
             try

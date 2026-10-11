@@ -24,3 +24,6 @@ releases/
 
 # Qoder 会话画布记录（AI 工具残留），绝不入库
 .qoder-credits/
+
+# 配套数据面仓库已迁入本目录（自带 .git，外层仓库不收）
+blueprinthub-workshop/

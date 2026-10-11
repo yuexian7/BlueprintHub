@@ -13,7 +13,7 @@
  *
  * 它**只往工坊仓库里写**，且只写五类路径（blueprints/ blob/ stats/ catalog/ profiles/）；
  * 不 git add / commit / push（提交与发布是人的决定）。
- * 环境变量 BLUEPRINTHUB_WORKSHOP 指工坊仓库位置（默认 ../blueprinthub-workshop）。
+ * 环境变量 BLUEPRINTHUB_WORKSHOP 指工坊仓库位置（默认 <模组根>/blueprinthub-workshop，仓库已迁入模组目录内）。
  */
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -26,7 +26,7 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const MOD_ROOT = path.join(HERE, "..");
 // path.resolve 过一遍：环境变量里常混着 / 与 \（Git Bash 传出来的就是混合分隔符），
 // 不归一化的话下面那句「目标必须在仓库内」的前缀比对会假报警，把合法路径当成越界。
-const WS = path.resolve(process.env.BLUEPRINTHUB_WORKSHOP || path.resolve(MOD_ROOT, "..", "blueprinthub-workshop"));
+const WS = path.resolve(process.env.BLUEPRINTHUB_WORKSHOP || path.resolve(MOD_ROOT, "blueprinthub-workshop"));
 const DRAFTS = path.resolve(process.env.BPH_DRAFTS || path.join(
   os.homedir(), "AppData", "LocalLow", "Colossal Order", "Cities Skylines II",
   "ModsData", "BlueprintHub", "drafts"));

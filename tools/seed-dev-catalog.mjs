@@ -16,7 +16,7 @@
  * 0.3.0 起必须带 --yes-dev-data：工坊里的真蓝图由玩家自己上传，
  * 任何「面板里凭空多出一堆模板」的状态都只允许是开发者显式按开关造出来的。
  * 面板在这种情况下会在顶栏挂 DEV_TAG（测试数据）标签，绝不会与真实条目混淆。
- * 环境变量 BLUEPRINTHUB_WORKSHOP 可指 workshop 仓库位置（默认 ../blueprinthub-workshop）。
+ * 环境变量 BLUEPRINTHUB_WORKSHOP 可指 workshop 仓库位置（默认 <模组根>/blueprinthub-workshop，仓库已迁入模组目录内）。
  */
 import { spawnSync } from "node:child_process";
 import crypto from "node:crypto";
@@ -28,7 +28,7 @@ import { fileURLToPath } from "node:url";
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const MOD_ROOT = path.join(HERE, "..");
 const WS = process.env.BLUEPRINTHUB_WORKSHOP
-  || path.resolve(MOD_ROOT, "..", "blueprinthub-workshop");
+  || path.resolve(MOD_ROOT, "blueprinthub-workshop");
 const GAME_DATA = path.join(
   os.homedir(), "AppData", "LocalLow", "Colossal Order", "Cities Skylines II",
   "ModsData", "BlueprintHub");

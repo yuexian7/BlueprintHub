@@ -45,13 +45,17 @@ function shotErrSlug(err: string): string {
 const VizCanvas = (p: { uv: UploadViewState }) => {
   const t = useT();
   const v = p.uv.viz || { url: "", state: "none", seed: 0 };
-  const ready = v.state === "ready" && !!v.url;
+  // v0.10.0 B2：临时目录里的 viz 文件可能在新请求发出时被收走（DistrictViz.PruneOld），
+  // 若 <img> 恰好还在加载就 404 —— 不能留一块碎图，退回占位面板并保留「换一幅」重试。
+  const [broken, setBroken] = React.useState(false);
+  React.useEffect(() => { setBroken(false); }, [v.url, v.seed]);
+  const ready = v.state === "ready" && !!v.url && !broken;
   return (
     <div className="bph-up-canvas">
       {ready
         ? <>
           <img className="bph-up-viz" src={v.url + "?s=" + v.seed} alt=""
-            title={t("VIZ_TITLE")} />
+            title={t("VIZ_TITLE")} onError={() => setBroken(true)} />
           {/* 「换一幅」：种子换一个，同一块地重画。种子每换一次相机方位/楼高/光照都跟着换 */}
           <button type="button" className="bph-up-viz-regen" title={t("VIZ_REGEN")}
             onClick={() => cmd("vizregen")}>
@@ -60,6 +64,12 @@ const VizCanvas = (p: { uv: UploadViewState }) => {
         </>
         : <div className="bph-up-viz-wait">
           <span>{v.state === "wait" ? t("VIZ_WAIT") : t("VIZ_NONE")}</span>
+          {broken
+            ? <button type="button" className="bph-up-viz-regen" title={t("VIZ_REGEN")}
+                onClick={() => cmd("vizregen")}>
+              <IconRefresh size={13} />
+            </button>
+            : null}
         </div>}
     </div>
   );

@@ -53,7 +53,7 @@ const CASES = [
   { name: "超大那一档真能筛到东西（0.8.0 需求 7）", q: "?area=xlarge&demo=24", has: ["42000u"], not: ["3200u", "820u"] },
   {
     name: "排序 8 项（需求 7）", q: "?act=clickN:.bph-drop-btn=1",
-    has: ["最热门", "最近更新", "最晚创建", "最早创建", "面积最大", "面积最小", "名称 A→Z", "名称 Z→A"],
+    has: ["最热门", "最近更新", "最晚创建", "最早创建", "面积最大", "面积最小", "名称 A-Z", "名称 Z-A"],
   },
   { name: "两个下拉互斥（需求 5）", q: "?act=click:.bph-drop-btn;wait:200;clickN:.bph-drop-btn=1", counts: [["bph-drop-menu", 1]], has: ["最晚创建"] },
   { name: "点外面收起（需求 5）", q: "?act=click:.bph-drop-btn;wait:200;click:.bph-drop-scrim", counts: [["bph-drop-menu", 0]] },
@@ -122,7 +122,7 @@ const CASES = [
   {
     // 0.9.0 需求 10：左边那块从「2D 区界轮廓」换成了「3D 面貌图」，类名跟着换（bph-up-svg → bph-up-viz）
     name: "上传视图：3D 面貌图 + 表单 + 规格（0.9.0 需求 10）", q: "?view=upload&logged=1&demo=24",
-    has: ["bph-upload", "bph-up-viz", "采集这块地", "封面与截图", "封面 · 2048 KB", "截图 · 6 · 6144 KB", "图片按 16:9 拍", "保存至草稿箱", "上传工坊"],
+    has: ["bph-upload", "bph-up-viz", "采集这块地", "封面与截图", "封面 · 2048 KB", "截图 · 7 · 6144 KB", "图片按 16:9 拍", "保存至草稿箱", "上传工坊"],
     not: ["bph-grid", "SPEC_", "DUPLOAD_", "SHOT_"],
   },
   // ---- 0.9.0 需求 10：3D 面貌图 ----
@@ -181,11 +181,11 @@ const CASES = [
     counts: [['bph-shot-add"', 2], ['bph-shot-add-viz"', 1], ['class="bph-shots"', 2]],
   },
   {
-    // 0.9.0 需求 8：点封面那颗不再直接收图（那走的是外部文件浏览器），而是先打开面板内截图选择器
-    name: "点选封面先打开面板内截图选择器（0.9.0 需求 8）",
-    q: "?view=upload&logged=1&fresh=1&act=click:.bph-shot-add;wait:500",
-    has: ["bph-pick", "从游戏截图里选", "Screenshot 2026-10-09 12.00.00.png"],
-    counts: [["bph-pick-row", 4]], budget: 4600,
+    // v0.10.0 需求 12：点封面那颗 = 让 C# 弹一次 Windows 资源管理器（台子里用 ?dialog=N 给同样的结果）。
+    // 0.9.0 那层「面板内截图选择器」（bph-pick）不许再出现 —— 它正是作者点名不要的那种「游戏内部的文件选择器」。
+    name: "点「选择封面」= 收进那一张封面（需求 12）",
+    q: "?view=upload&logged=1&fresh=1&dialog=1&act=click:.bph-shot-add;wait:600",
+    has: ["bph-shot-tag", "封面"], counts: [["class=\"bph-shot\"", 1], ["bph-pick", 0]], budget: 5200,
   },
   {
     name: "截图缩略能删能左右移（0.8.0 需求 5）", q: "?view=upload&logged=1&shot=1&act=clickN:.bph-shot-mv=1;wait:600",
@@ -373,25 +373,95 @@ const CASES = [
     q: "?view=upload&logged=1", has: ["bph-form-foot", "<span>返回</span>"], not: ["bph-btn\">返回<"],
   },
 
-  // ---------------- 0.9.0 需求 8：面板内截图选择器 ----------------
+  // ---------------- v0.10.0 需求 12：收件走 Windows 资源管理器 ----------------
   // fresh=1：每一条都在干净的表单状态上跑（点出来的封面/截图不带到下一条）
   {
-    name: "选择器里点一行 = 收成封面（0.9.0 需求 8）",
-    q: "?view=upload&logged=1&fresh=1&act=click:.bph-shot-add;wait:400;clickN:.bph-pick-row=0;wait:600",
-    has: ["bph-shot-tag", "封面"], counts: [["class=\"bph-shot\"", 1]], budget: 5200,
+    // ?dialog=3 = 假对话框一次交回三个文件。需求原话是「一次多张」，所以这里判的是**连着进三格**。
+    name: "一次多选 = 截图连着收三张（需求 12）",
+    q: "?view=upload&logged=1&fresh=1&dialog=3&act=clickN:.bph-shot-add=2;wait:800",
+    has: ["3/3"], counts: [["class=\"bph-shot\"", 3], ["bph-pick", 0]], budget: 6200,
   },
   {
-    // 点第二个收件口。0.9.0 需求 10 之后收件口变成三个（封面 / 和3D面貌图一样 / 截图），
-    // 「选截图」那颗从下标 1 挪到了 2 —— 需求 3 的「不许有高矮不一的按钮」要求它们并排，
-    // 顺序也就只能是这个顺序。
-    name: "选择器里点一行 = 收成截图（0.9.0 需求 8）",
-    q: "?view=upload&logged=1&fresh=1&act=clickN:.bph-shot-add=2;wait:400;clickN:.bph-pick-row=1;wait:600",
-    has: ["bph-shot-tag", "1/1"], counts: [["class=\"bph-shot\"", 1]], budget: 5200,
+    // 上限 7 张（= UploadService.MAX_THUMBS，预览台从 C# 现读那个常量）。
+    // 判据不是「有没有一句警告」，而是**画面上只有 7 格**且第 7 格写着 7/7 —— 多塞的第 8、9 张进不了仓库。
+    name: "一次选 9 个只收 7 张（需求 12 的上限）",
+    q: "?view=upload&logged=1&fresh=1&dialog=9&act=clickN:.bph-shot-add=2;wait:1000",
+    has: ["7/7"], not: ["8/7"], counts: [["class=\"bph-shot\"", 7]], budget: 7000,
+  },
+  {
+    // 对话框失败（C# 那边返回 null）：只说一句「这张图没能读进来」，表单其余部分原样不动 ——
+    // 这条是需求 9 的口径：失败的入口不许把玩家填好的东西一起带走。
+    name: "对话框失败只说一句，表单不动（需求 12 的兜底）",
+    q: "?view=upload&logged=1&fresh=1&dialogfail=1&act=click:.bph-shot-add;wait:600",
+    has: ["这张图没能读进来。", "bph-upload", "bph-input"], not: ["bph-shot-tag"], budget: 5600,
   },
   {
     name: "截图的顺序可以左右移（0.9.0 需求 8）",
     q: "?view=upload&logged=1&fresh=1&shot=1&act=clickN:.bph-shot-mv=1;wait:500",
     has: ["bph-shot-bar"], counts: [["bph-shot-mv", 4]], budget: 4600,
+  },
+
+  // ---------------- v0.10.0 需求 13 / 审查 C2：详情页那颗「已下载的蓝图」 ----------------
+  {
+    // 0.9.0 承诺的「点它直接进本机下载页」当时没达成：那颗发的是 cmd("lib")，而 lib 只换数据源不改视图，
+    // 人就停在详情页上，看起来就是「点不进去」。现在它发 libgo = 数据源 + 视图一起动。
+    name: "详情页那颗真的进本机库那一屏（需求 13）",
+    q: "?view=detail&demo=24&dl=demo-12-transit&did=demo-12-transit&fresh=1&act=click:.bph-btn-lib;wait:800",
+    has: ["bph-grid", "返回社区工坊"], not: ["bph-detail", "bph-dleft"], budget: 6200,
+  },
+  {
+    // 左栏那颗的语义**没变**：人在列表页，它还是工坊 ↔ 本机来回切（toggle），别把这条一起改坏。
+    name: "左栏那颗仍是来回切（需求 13 只动详情页那颗）",
+    q: "?demo=24&dl=demo-12-transit&fresh=1&act=click:.bph-lib;wait:500;click:.bph-lib;wait:600",
+    has: ["bph-grid"], counts: [["bph-card", 20]], budget: 6200,
+  },
+
+  // ---------------- v0.10.0 需求 15：面貌图不自动重渲染 ----------------
+  {
+    // 作者点名「渲染后不要自动重新渲染」「草稿箱点击不重新生成」。
+    // 判据用种子：同一块地重开上传视图，图上挂的 cache-buster 必须还是同一颗（viz-2.svg）。
+    name: "同一块地重开上传视图 = 面貌图不换（需求 15）",
+    q: "?dpanel=1&logged=1&fresh=1&vizseed=2&act=click:.bph-act-btn;wait:700;clickN:.bph-form-foot .bph-btn=0;wait:600;click:.bph-act-btn;wait:700",
+    has: ["viz-2.svg", "bph-up-canvas"], not: ["viz-3.svg"], budget: 7000,
+  },
+  {
+    // 反面对照：**换了区**就必须重画（种子换掉），否则「按需」会变成「永远不更新」。
+    // 「换一幅」那颗按钮走的是另一条命令（vizregen），那边永远换种子，不受这条影响。
+    name: "换一块地才重画面貌图（需求 15 的另一半）",
+    q: "?view=upload&logged=1&fresh=1&vizseed=2&act=click:.bph-dpick .bph-btn;wait:400;clickN:.bph-dpick-item=1;wait:700",
+    has: ["viz-3.svg", "旧城中心"], not: ["viz-2.svg"], budget: 6200,
+  },
+
+  // ---------------- v0.10.0 需求 10：蓝图名默认跟着区域名称 ----------------
+  {
+    name: "新建表单的名字默认就是区名（需求 10）",
+    q: "?view=upload&logged=1&fresh=1",
+    has: ["value=\"滨江新区\""], budget: 4200,
+  },
+  {
+    // 没动过名字 → 换区时名字跟着换（第 2 块地是「湖东新区」）。
+    // blur 那一步是让 React 的 onBlur 真的把值交回 C#（等价于玩家点了一下别处）。
+    name: "没改过名字时换区 = 名字跟着换（需求 10）",
+    q: "?view=upload&logged=1&fresh=1&act=click:.bph-dpick .bph-btn;wait:400;clickN:.bph-dpick-item=2;wait:700",
+    has: ["value=\"湖东新区\""], budget: 6200,
+  },
+  {
+    // 改过名字之后换区**不许**再顶掉它 —— 判据是 FormNameTouched（值变了才算改过，见 C# SubmitForm 的 "form" 分支）。
+    name: "改过名字之后换区不再被区名顶掉（需求 10）",
+    q: "?view=upload&logged=1&fresh=1&act=text:.bph-input=我起的城名;blur:.bph-input;wait:500;click:.bph-dpick .bph-btn;wait:400;clickN:.bph-dpick-item=2;wait:700",
+    has: ["value=\"我起的城名\"", "湖东新区"], not: ["value=\"滨江新区\""], budget: 7000,
+  },
+
+  // ---------------- v0.10.0 需求 8：列表右边不许空一截（几何判据） ----------------
+  {
+    // 0.9.0 那句「4 列正好填满整行」其实是算错的：4 × (309 + 12) = 1284 > 主区可用的 1087，
+    // 每行只排得下 3 张，右边恒空 ≈124rem。面板加宽到 1520rem、卡片间距收到 5rem 之后，
+    // grid 实测 1288 ≥ 4 × 319 = 1276 ⇒ 正好排满 4 张（那 15rem 是纵向滚动条自己占的宽，纸面算术最容易漏的一项）。
+    // 这条断言把「排了几个」变成数出来的量（?act=geom 由预览台算好写进 DOM），
+    // 以后谁再动卡片宽度或面板宽度，这一条会先红，不用再靠人眼看出「咦右边怎么空一块」。
+    name: "一排正好 4 张、右边不留成片空白（需求 8）",
+    q: "?demo=28&act=geom:.bph-grid",
+    has: ["perRow=4"], budget: 4600,
   },
 ];
 

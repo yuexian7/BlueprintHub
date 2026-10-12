@@ -93,6 +93,22 @@ const SHOTS = [
   { name: "38-avatar", q: "?logged=1&nick=yuexian7", note: "需求 8：顶栏那颗 = 纯色底 + 首字母大写" },
   { name: "39-zh-tw", q: "?lang=zh-HANT&view=profile&demo=24", note: "繁体个人页" },
   { name: "40-fallback-btn", q: "?native=0", note: "cs2/ui 拿不到时的降级入口方块" },
+
+  // ---------------- v0.10.0：作者 9 条里的界面与上传链 ----------------
+  // 需求 8 的几何判据（verify-ui 已经在数「一排几个」，这里出图给人眼复核间距与封面大小）
+  { name: "41-grid-geom", q: "?demo=28&act=geom:.bph-grid", note: "需求 8：一排正好 4 张、右边不空一截（面板加宽到 1520rem 之后）" },
+  // 需求 12：一次多选 —— ?dialog=3 让假对话框一次交回三个文件（真机是资源管理器的多选）
+  { name: "42-shot-multi", q: "?view=upload&logged=1&fresh=1&dialog=3&act=clickN:.bph-shot-add=2;wait:900", note: "需求 12：一次选多张，连着进三格", budget: 5200 },
+  { name: "43-shot-full", q: "?view=upload&logged=1&fresh=1&dialog=9&act=clickN:.bph-shot-add=2;wait:1100", note: "需求 12：一次 9 个只收 7 个，加号那一格随之消失", budget: 6200 },
+  // 需求 10：默认名跟区名，改过就不跟
+  { name: "44-name-follow", q: "?view=upload&logged=1&fresh=1&act=click:.bph-dpick .bph-btn;wait:400;clickN:.bph-dpick-item=2;wait:700", note: "需求 10：没改过名字时换区，名字跟着区名走", budget: 5200 },
+  { name: "45-name-kept", q: "?view=upload&logged=1&fresh=1&act=text:.bph-input=我起的城名;blur:.bph-input;wait:500;click:.bph-dpick .bph-btn;wait:400;clickN:.bph-dpick-item=2;wait:700", note: "需求 10：自己起过名字之后换区，不许再被区名顶掉", budget: 6200 },
+  // 需求 13：详情页那颗真的进本机库那一屏
+  { name: "46-detail-lib", q: "?view=detail&demo=24&dl=demo-12-transit&did=demo-12-transit&fresh=1&act=click:.bph-btn-lib;wait:800", note: "需求 13：详情页那颗「已下载的蓝图」= 真的进本机库那一屏", budget: 6200 },
+  // 需求 9：控件高度统一成 34rem（个人页那一行「输入框 + 按钮」原来差 6rem）
+  { name: "47-nick-align", q: "?view=profile&logged=1&demo=24&act=click:.bph-nick-btn;wait:500", note: "需求 9：输入框与按钮同高，那一排不再有错边", budget: 4200 },
+  // 需求 15：同一块地重开上传视图不重画面貌图（看图与上一张是不是同一颗种子）
+  { name: "48-viz-reuse", q: "?dpanel=1&logged=1&fresh=1&vizseed=2&act=click:.bph-act-btn;wait:700;clickN:.bph-form-foot .bph-btn=0;wait:600;click:.bph-act-btn;wait:700", note: "需求 15：重开表单还是那一幅（viz-2.svg），没有自动重渲染", budget: 7200 },
 ];
 
 const only = opt("only", "");

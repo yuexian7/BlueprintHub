@@ -52,6 +52,7 @@ namespace BlueprintHub.Tests
             DecodeRoundTrip();
             TerrainPreview();
             VizPreview();
+            GateChecks.Run(Check);        // v0.10.0：登录态 / 面貌图调度 / 选图收口三条判据（见 GateChecks.cs 文件头）
             MetaAndCover();
             BridgeDataAndKeys();
             CrossCheckAgainstBuilder();
@@ -442,29 +443,116 @@ namespace BlueprintHub.Tests
             Check(Regex.IsMatch(a, "stroke=\"#(e6edf5|fbf3d2)\""), "3D 面貌图：真实路网画出来了");
             Check(a.Contains("rgb("), "3D 面貌图：地形按高程上色");
 
-            // 4b) **地形必须按区界裁剪**：栅格远大于区界时，落在区外的格子一个都不该画，
-            //     而且区内要**画满**。区界刻意用一个 z 递减的**斜**多边形：
-            //     边有一半是 z 递减的，点在多边形测试最容易被那个符号坑掉，
-            //     用正方形区界会「碰巧对」—— 0.9.0 就是这样漏过去的。
+            // 4b) **连续网格（§3.2 ①）：面片必须共用节点、不许描边、明暗来自法线**
+            //     「像素块」的两半来源都在这里钉住：逐格独立的几何（缝）与逐格描边（缝画回来）。
             {
-                CaptureModel clip = new CaptureModel();
-                clip.TerrainNx = 40; clip.TerrainNy = 40;
-                clip.TerrainOriginX = 0d; clip.TerrainOriginZ = 0d;
-                clip.TerrainStepM = 25d;                    // 1000m × 1000m 的栅格
-                for (int k = 0; k < 1600; k++) clip.TerrainDeltasCm.Add(0);
-                // 斜着的区界：x 0..600，z 从 900 一路降到 0（每条边都在 z 上递减）
-                clip.RingX = new double[] { 0d, 600d, 600d, 0d, 0d };
-                clip.RingZ = new double[] { 900d, 300d, 0d, 0d, 900d };
-                clip.RingY = new double[] { 0d, 0d, 0d, 0d, 0d };
-                clip.RingClosed = true;
-                clip.GrowFirst(0d, 0d); clip.Grow(1000d, 1000d);
+                CaptureModel t = VizRidgeModel();
+                string ts = VizSvg.Build(t, 0UL);
+                var quads = VizShapesOf(ts, 4, true);                                   // 只有地形：无描边、无半透明、rgb 实心
+                Check(quads.Count == 100, "连续网格：10×10 高程采样 ⇒ 10×10=100 个面片（实得 " + quads.Count + "）");
+                var corners = new HashSet<string>();
+                foreach (VizShape q in quads) foreach (double[] p in q.Pts) corners.Add(N2(p[0]) + "," + N2(p[1]));
+                Check(corners.Count == 121, "连续网格：相邻面片严格共用顶点（11×11=121 个节点，实得 " + corners.Count + "）⇒ 面与面之间没有缝");
+                Check(VizStrokedQuads(ts) == 0, "连续网格：地形面片一个都不描边（描边就是把刚省下来的栅格缝画回来）");
+                var fills = new HashSet<string>();
+                foreach (VizShape q in quads) fills.Add(q.Fill);
+                Check(fills.Count > 5, "连续网格：色带是连续插值，不是 5 个离散色阶（实得 " + fills.Count + " 种颜色）");
+
+                // 法线着色的判据：山脊沿视线方向摆，两道山坡的高程分布与雾化都一样，
+                // 于是「屏幕左右哪一边更亮」只可能由光照方向决定 —— 把光照转 180°（seed 0 → seed 16，
+                // 相机偏航不变）就必须看到明暗对调。只按高程上色（0.9.0 那种每格一个纯色）不会翻转。
+                double l0 = 0d, r0 = 0d, l16 = 0d, r16 = 0d;
+                bool ok = VizSideBrightness(VizSvg.Build(t, 0UL), out l0, out r0)
+                       && VizSideBrightness(VizSvg.Build(t, 16UL), out l16, out r16);
+                Check(ok && l0 - r0 > 2d && l16 - r16 < -2d,
+                    "连续网格：明暗由面片法线给（转 180° 光照后左右山坡的亮度差从 " + (l0 - r0).ToString("0.#")
+                    + " 翻成 " + (l16 - r16).ToString("0.#") + "）");
+            }
+
+            // 4c) **区界裁剪（血泪教训那条）**：斜区界下「一格都没多画」要逐格对上，
+            //     并且把区界放大到罩住整张栅格时**一格都不能少**。区界刻意用 z 递减的斜多边形：
+            //     边有一半是 z 递减的，点在多边形测试最容易被那个符号坑掉，用正方形区界会「碰巧对」——
+            //     0.9.0 就是这样漏过去的（除数被 Math.Max(eps,dz) 顶成正数，判反了一半）。
+            {
+                CaptureModel clip = VizClipModel(false);
                 string cs = VizSvg.Build(clip, 0UL);
-                int tops = Regex.Matches(cs, "<polygon").Count;
-                // 栅格 40×40 全画 = 1600 块；区界内是 24×24 的格子 → 约 576 块，每块 1 顶面 + 2 侧面 = 1728
-                // 不夹紧时：区内画满、区外一张都不画
-                Check(tops >= 1600 && tops <= 2100,
-                    "3D 面貌图：地形按区界裁剪且区内画满（" + tops + " 个多边形，区内约 1728）");
+                int drawn = VizShapesOf(cs, 4, true).Count;
+                int want = VizExpectQuads(clip, 40, 40, 25d);
+                Check(drawn == want, "3D 面貌图：地形按区界逐格裁剪（画了 " + drawn + " 格，判据算出 " + want + " 格）");
+                Check(drawn >= 480 && drawn <= 620, "3D 面貌图：斜区界的几何范围（" + drawn + "，鞋带公式给约 576）");
+                Check(drawn < 1728, "3D 面貌图：连续网格比 0.9.0 的体素省节点（同一块地体素要 1728 个多边形）");
                 Check(Regex.IsMatch(cs, "stroke=\"#4bc3f1\""), "3D 面貌图：区界描边画出来了");
+                Check(!cs.Contains("stroke=\"#8fd0e8\""), "3D 面貌图：全平的地不推断出水（高程没洼地就一片水都不许有）");
+
+                CaptureModel full = VizClipModel(true);
+                int fullDrawn = VizShapesOf(VizSvg.Build(full, 0UL), 4, true).Count;
+                Check(fullDrawn == 1600, "3D 面貌图：区界罩住整张栅格时 40×40=1600 格一格不缺（实得 " + fullDrawn + "）");
+            }
+
+            // 4d) **真实占地与真实楼高（§3.2 ②）**：字段有值就按米画，为 0 / 缺失 / 离谱都退回老算法，
+            //     并且**绝不能因为没填就画出一栋零高度的楼**。另外它们一个都不许进 BPC1 编码格式。
+            {
+                string zero = VizSvg.Build(VizTowerModel(0d, 0d, 0d), 3UL);
+                string real = VizSvg.Build(VizTowerModel(60d, 40d, 120d), 3UL);
+                string tall = VizSvg.Build(VizTowerModel(0d, 0d, 90d), 3UL);
+                string huge = VizSvg.Build(VizTowerModel(9000d, 9000d, 99999d), 3UL);
+                double zw, zh, rw, rh, tw, th, hw, hh;
+                Check(VizExtent(zero, out zw, out zh) && zh > 4d && zh < 60d && zw > 2d,
+                    "真实尺寸全为 0：退回视觉高度（屏幕上仍有 " + zh.ToString("0.#") + "px 高、" + zw.ToString("0.#") + "px 宽的楼）");
+                Check(VizExtent(real, out rw, out rh) && rh > zh * 2d && rw > zw * 2d,
+                    "真实尺寸有值：按真实米数画（60×40×120m 比兜底楼大 " + (rh / Math.Max(1e-6, zh)).ToString("0.#") + " 倍）");
+                Check(VizExtent(tall, out tw, out th) && th > zh, "只有楼高没有占地：楼高照样按真实米数走");
+                Check(VizExtent(huge, out hw, out hh) && hh < VizSvg.kHeight && hw < VizSvg.kWidth,
+                    "离谱尺寸被夹住：不至于画出一栋顶穿画布的楼");
+                Check(Regex.Matches(real, "fill=\"#ffe6a2\"").Count > 0, "亮窗存在且格数按真实占地算（大楼上有窗）");
+                Check(Regex.Matches(zero, "fill=\"#ffe6a2\"").Count <= Regex.Matches(real, "fill=\"#ffe6a2\"").Count,
+                    "兜底小楼的窗不多于真实大楼（窗数跟着占地走，不是固定值）");
+
+                SectionResult[] ez = BpcCodec.Encode(VizTowerModel(0d, 0d, 0d));
+                SectionResult[] er = BpcCodec.Encode(VizTowerModel(60d, 40d, 120d));
+                bool sameLen = ez.Length == er.Length;
+                bool sameHash = sameLen;
+                for (int i = 0; i + 1 < ez.Length && i + 1 < er.Length; i++)
+                    if (ez[i].Sha16 != er[i].Sha16 || ez[i].Length != er[i].Length) sameHash = false;
+                Check(sameHash && sameLen,
+                    "渲染用的三个字段**不进 BPC1**：加不加 SizeXM/SizeZM/HeightM，五节哈希逐字节相同");
+
+                // 朝向：占地按 prefab 的旋转画（不是永远轴对齐的方盒）。相机偏航 45° 时把长边转 45°，
+                // 长边正好垂直于屏幕横轴 ⇒ 横向跨度该缩掉一大截。
+                double aw = 0d, ah = 0d, bw = 0d, bh = 0d;
+                Check(VizExtent(VizSvg.Build(VizRotatedTower(160d, 20d, 30d, 0d), 4UL), out aw, out ah)
+                   && VizExtent(VizSvg.Build(VizRotatedTower(160d, 20d, 30d, 45d), 4UL), out bw, out bh)
+                   && bw < aw * 0.6d,
+                      "真实占地按 prefab 朝向旋转（同一栋 160×20m 的楼转 45°，横向跨度 " + aw.ToString("0.#")
+                      + "px → " + bw.ToString("0.#") + "px）");
+
+                double xw, xh;
+                Check(VizExtent(VizSvg.Build(VizTowerModel(-40d, -20d, -8d), 9UL), out xw, out xh) && xh > 4d,
+                      "负数尺寸按「没采到」处理：退回视觉算法，不崩也不画成零高度的楼");
+                Check(VizExtent(VizSvg.Build(VizTowerModel(double.NaN, 30d, 30d), 9UL), out xw, out xh) && xh > 4d,
+                      "NaN 的占地不抛也不画歪（渲染侧一律先夹住再用）");
+
+                // 功能区的真实占地（SizeX/SizeZ 单位 u + DirX/DirY）：没填就干脆不画，不许猜一个方块
+                CaptureModel zn = VizTowerModel(0d, 0d, 0d);
+                zn.Blocks.Add(new CaptureZoneBlock { X = 0d, Z = 0d, DirX = 1d, DirY = 0d, SizeX = 0, SizeZ = 0 });
+                Check(VizSvg.Build(zn, 3UL) == zero, "功能区 SizeX/SizeZ 为 0 ⇒ 不铺占地色块（画面与没有功能区时一模一样）");
+                CaptureModel zp = VizTowerModel(0d, 0d, 0d);
+                zp.Blocks.Add(new CaptureZoneBlock { X = 0d, Z = 0d, DirX = 1d, DirY = 0d, SizeX = 6, SizeZ = 4 });
+                Check(VizSvg.Build(zp, 3UL) != zero, "功能区 SizeX/SizeZ 有值 ⇒ 按 1u=8m 铺出真实占地");
+            }
+
+            // 4e) 水面这一版**不画**（判据与理由在 Bpc/VizSvg.cs 的 kDrawWater 那条注释里：
+            //     只能按地形洼猜，而猜出来的湖上站着一排排楼，比没水更像假图）。
+            //     断言跟着翻过来钉住这个决定：连"真洼地"那份输入也不许出现水体描边 ——
+            //     哪天有人把开关拨回 true，这里必须变红，逼他重新看一遍样张，而不是顺手改回去。
+            {
+                string basin = VizSvg.Build(VizBasinModel(), 0UL);
+                int lakes = Regex.Matches(basin, "stroke=\"#8fd0e8\"").Count;
+                Check(lakes == 0, "3D 面貌图：这一版不画水（真洼地也不画，实得 " + lakes + " 个水体）");
+                Check(!VizSvg.Build(VizClipModel(true), 0UL).Contains("stroke=\"#8fd0e8\""),
+                    "3D 面貌图：全平 ⇒ 一片水都不画（不许凭空造湖）");
+                Check(Regex.Matches(VizSvg.Build(VizBasinModel(), 0UL), "stroke=\"#8fd0e8\"").Count == lakes,
+                    "3D 面貌图：同一份输入同一个结论（渲染是纯函数）");
             }
 
             // 5) 节点数上限（大区不至于把面板拖死）
@@ -476,9 +564,34 @@ namespace BlueprintHub.Tests
             // 6) 体积封顶：一张 SVG 不该是几 MB
             Check(a.Length < 6 * 1024 * 1024, "3D 面貌图：体积封顶（" + (a.Length / 1024) + " KB < 6 MB）");
 
-            // 7) **投影本身的几何**：这四条是「等距图画歪了」的唯一防线。
-            //    一格地形在屏幕上必须是一个菱形（两轴等长、互成 ±45°），且左右最宽处与中心同列。
-            VizGeometry("MiniModel");
+            // 6a) **图里一个玩家字符都没有**：面貌图同样是以 <img> 的 SVG 被 Cohtml 栅格化的，
+            //     泛称字体落到哪份字没有凭据（需求 9「文字方块」的同一条判据，见 CoverSvg.Build 的注释）。
+            //     这条断言的意义是"以后谁想把名字/区名印进图里，必须先带回字体证据"。
+            {
+                int bad = -1;
+                for (int i = 0; i < a.Length; i++) if (a[i] > 127) { bad = i; break; }
+                Check(bad < 0, "3D 面貌图：整张 SVG 逐字符 ASCII（不往图里塞任何玩家文本）"
+                               + (bad < 0 ? "" : "，第 " + bad + " 个字符越界"));
+            }
+
+            // 6b) **刻意撑满所有硬闸的压力样本**：连续网格让面片数上去了，超限必须降采样而不是无限画
+            {
+                CaptureModel big = VizStressModel();
+                string bs = VizSvg.Build(big, 77UL);
+                int nodes = Regex.Matches(bs, "<polygon").Count + Regex.Matches(bs, "<path").Count;
+                Check(nodes < 12000, "3D 面貌图·压力样本：200×200 高程 + 2600 栋楼（一半带真实尺寸）+ 1200 棵树 + 900 条路"
+                                    + " + 3000 个功能区块，节点数仍在封顶内（" + nodes + " < 12000）");
+                Check(bs.Length < 6 * 1024 * 1024, "3D 面貌图·压力样本：体积封顶（" + (bs.Length / 1024) + " KB < 6 MB）");
+                Check(VizSvg.Build(big, 77UL) == bs, "3D 面貌图·压力样本：大输入也照样同种子逐字节相同");
+
+                CaptureModel dem = VizDemModel();                     // 只有地形：面片数能一格一格数清楚
+                int tq = VizShapesOf(VizSvg.Build(dem, 0UL), 4, true).Count;
+                Check(tq == 1600, "3D 面貌图·降采样：200×200 的高程栅格被整倍数降成 40×40=1600 个面片（实得 " + tq + "）");
+            }
+
+            // 7) **透视投影本身的几何**（§3.2 ③）：正交等距改成真相机之后，「画歪了」的判据跟着换 ——
+            //    再也不是 2:1 的菱形，而是**同一条线上近处那格明显比远处那格宽**（正交版三格一样宽）。
+            VizGeometry();
 
             // 样张落盘：人眼复核等距投影有没有画歪（DOM 断言看不出这个）
             try
@@ -495,69 +608,362 @@ namespace BlueprintHub.Tests
         }
 
         /// <summary>
-        /// 等距投影的几何自检（不依赖人眼）。
+        /// 透视相机的几何自检（不依赖人眼）—— 「投影画歪了」的唯一防线。
         ///
-        /// 怎么钉：取一块**只有一格地形、没有任何路与建筑**的模型，把那格顶面的四个角解出来，
-        /// 按 45° 等距的手算值比对 —— 菱形的两条半轴必须等长、右下角必须比左上角低、
-        /// 两侧最宽处必须与菱形中心同列。四条都过 = 投影没歪、没翻转、没被压缩成一条线。
+        /// 怎么钉：一块**只有一排三格地形、没有路也没有楼、也没有区界**的模型。正交等距下三格在屏幕上
+        /// 一样宽；真透视下画家序里第一格最远、最后一格最近，**最近那格必须明显更宽**（近大远小），
+        /// 同时每格仍是个有面积的四边形、整块地落在画布内、没被压成一条线。
+        /// 这条断言就是 §3.2 ③「只改投影函数」的验收口径：它换掉了 0.9.0 那条「菱形必须是 2:1」。
         /// </summary>
-        private static void VizGeometry(string name)
+        private static void VizGeometry()
         {
             CaptureModel m = new CaptureModel();
-            // 单格：1u = 8m，四个角刚好是这一格
-            m.TerrainNx = 1; m.TerrainNy = 1;
+            m.TerrainNx = 4; m.TerrainNy = 1;                 // 4 个节点 ⇒ 沿 x 排开 3 格
             m.TerrainOriginX = 0d; m.TerrainOriginZ = 0d;
-            m.TerrainStepM = 8d;
-            m.TerrainDeltasCm.Add(0);           // 完全平的：只验形状，不掺高度
-            m.GrowFirst(0d, 0d); m.Grow(8d, 8d);
+            m.TerrainStepM = 25d;
+            for (int i = 0; i < 4; i++) m.TerrainDeltasCm.Add(0);     // 全平：只验投影，不掺高程
+            m.GrowFirst(0d, 0d); m.Grow(75d, 25d);
 
             string svg = VizSvg.Build(m, 0UL);
-            var pts = VizTopFace(svg);
-            if (pts == null || pts.Count < 4)
+            var quads = VizShapesOf(svg, 4, true);
+            if (quads.Count < 2)
             {
-                Check(false, "3D 面貌图几何（" + name + "）：能从 SVG 里解出那一格的顶面");
+                Check(false, "3D 面貌图几何：能从 SVG 里解出那一排三格地形");
                 return;
             }
-            double minX = double.MaxValue, maxX = double.MinValue, minY = double.MaxValue, maxY = double.MinValue;
-            double sx = 0d, sy = 0d;
-            for (int i = 0; i < 4; i++)
-            {
-                minX = Math.Min(minX, pts[i][0]); maxX = Math.Max(maxX, pts[i][0]);
-                minY = Math.Min(minY, pts[i][1]); maxY = Math.Max(maxY, pts[i][1]);
-                sx += pts[i][0]; sy += pts[i][1];
-            }
-            sx /= 4d; sy /= 4d;
-            double w = maxX - minX, h = maxY - minY;
+            Check(quads.Count == 4, "3D 面貌图几何：4×1 高程采样 ⇒ 4 个面片（实得 " + quads.Count + "）");
 
-            Check(w > 1d && h > 1d, "3D 面貌图几何：" + name + " 顶面有面积（" + w.ToString("0.#") + "×" + h.ToString("0.#") + "）");
-            // 45° 等距 + kTilt=0.5 ⇒ 半轴等长、整块 2:1
-            Check(Math.Abs(w / h - 2.0d) < 0.06,
-                "3D 面貌图几何：" + name + " 菱形是 2:1（实测 " + (w / Math.Max(1e-9, h)).ToString("0.###") + "）");
-            Check(Math.Abs((minX + maxX) * 0.5d - sx) < 0.06 && Math.Abs((minY + maxY) * 0.5d - sy) < 0.06,
-                "3D 面貌图几何：" + name + " 四角对称（没歪）");
-            Check(sy > 0d && sx > 0d && sx < VizSvg.kWidth && sy < VizSvg.kHeight,
-                "3D 面貌图几何：" + name + " 落在画布内");
+            double wFar = quads[0].MaxX - quads[0].MinX;                // 画家序：先画的是最远的那格
+            double wNear = quads[quads.Count - 1].MaxX - quads[quads.Count - 1].MinX;
+            Check(wNear > wFar * 1.04d, "3D 面貌图几何：真透视近大远小（最近一格 " + wNear.ToString("0.##")
+                  + "px 宽 vs 最远 " + wFar.ToString("0.##") + "px；正交等距下两者会一模一样）");
+
+            double hFar = quads[0].MaxY - quads[0].MinY;
+            Check(wFar > 1d && hFar > 1d && wNear > 1d,
+                "3D 面貌图几何：每格都有面积（" + wFar.ToString("0.#") + "×" + hFar.ToString("0.#") + "）");
+            double ratio = hFar / Math.Max(1e-9, wFar);
+            Check(ratio > 0.25d && ratio < 1.6d,
+                "3D 面貌图几何：55° 俯仰没把地面压成一条线（宽高比 " + ratio.ToString("0.###") + "）");
+            bool inside = true;
+            foreach (VizShape q in quads)
+                if (q.MinX < -1d || q.MaxX > VizSvg.kWidth + 1d || q.MinY < -1d || q.MaxY > VizSvg.kHeight + 1d) inside = false;
+            Check(inside, "3D 面貌图几何：定标把整块地留在画布内（没顶出边）");
         }
 
-        /// <summary>从 SVG 里抠出**第一个**顶面多边形的四个点（地形那一块画在路网之前）。</summary>
-        private static List<double[]> VizTopFace(string svg)
+        // ---------------- 面貌图（VizSvg）的读数小工具：把 SVG 里的图元解回来做体检 ----------------
+
+        /// <summary>一个多边形图元：顶点、填色、有没有描边/半透明，加上屏幕包围盒。</summary>
+        private sealed class VizShape
         {
-            var outp = new List<double[]>();
-            foreach (Match m in Regex.Matches(svg, "<polygon points=\"([^\"]+)\""))
+            public List<double[]> Pts = new List<double[]>();
+            public string Fill = string.Empty;
+            public bool Stroked;
+            public bool Semi;
+            public double MinX, MaxX, MinY, MaxY;
+        }
+
+        /// <summary>
+        /// 抠出 SVG 里的多边形。<paramref name="verts"/> 是要求的顶点数（4 = 一格面片 / 一个楼侧面）；
+        /// <paramref name="plainFillOnly"/> 只要「rgb() 实心、无描边、无半透明」的那些 —— 地形面片正好是这一类，
+        /// 而区界（fill=none）、水与功能区色块（fill-opacity）、屋顶（带分隔线的描边）都会被筛掉。
+        /// </summary>
+        private static List<VizShape> VizShapesOf(string svg, int verts, bool plainFillOnly)
+        {
+            var all = new List<VizShape>();
+            foreach (Match m in Regex.Matches(svg, "<polygon points=\"([^\"]*)\"([^>]*)/>"))
             {
-                var one = new List<double[]>();
+                var s = new VizShape();
+                bool bad = false;
                 foreach (string tok in m.Groups[1].Value.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries))
                 {
                     string[] xy = tok.Split(',');
-                    if (xy.Length != 2) { one.Clear(); break; }
+                    if (xy.Length != 2) { bad = true; break; }
                     double px, py;
                     if (!double.TryParse(xy[0], NumberStyles.Float, CultureInfo.InvariantCulture, out px) ||
-                        !double.TryParse(xy[1], NumberStyles.Float, CultureInfo.InvariantCulture, out py)) { one.Clear(); break; }
-                    one.Add(new double[] { px, py });
+                        !double.TryParse(xy[1], NumberStyles.Float, CultureInfo.InvariantCulture, out py)) { bad = true; break; }
+                    s.Pts.Add(new double[] { px, py });
                 }
-                if (one.Count == 4) { outp.AddRange(one); return outp; }
+                if (bad) continue;
+                string attrs = m.Groups[2].Value;
+                Match f = Regex.Match(attrs, "fill=\"([^\"]*)\"");
+                s.Fill = f.Success ? f.Groups[1].Value : string.Empty;
+                s.Stroked = attrs.Contains("stroke=\"");
+                s.Semi = attrs.Contains("fill-opacity=");
+                s.MinX = s.MaxX = s.Pts.Count > 0 ? s.Pts[0][0] : 0d;
+                s.MinY = s.MaxY = s.Pts.Count > 0 ? s.Pts[0][1] : 0d;
+                foreach (double[] p in s.Pts)
+                {
+                    if (p[0] < s.MinX) s.MinX = p[0];
+                    if (p[0] > s.MaxX) s.MaxX = p[0];
+                    if (p[1] < s.MinY) s.MinY = p[1];
+                    if (p[1] > s.MaxY) s.MaxY = p[1];
+                }
+                all.Add(s);
             }
-            return null;
+            var picked = new List<VizShape>();
+            foreach (VizShape s in all)
+            {
+                if (s.Pts.Count != verts) continue;
+                if (plainFillOnly && (s.Stroked || s.Semi || !s.Fill.StartsWith("rgb(", StringComparison.Ordinal))) continue;
+                picked.Add(s);
+            }
+            return picked;
+        }
+
+        /// <summary>带描边的四边形面片数（地形要的是 0：描边 = 栅格缝画回来）。</summary>
+        private static int VizStrokedQuads(string svg)
+        {
+            int n = 0;
+            foreach (VizShape s in VizShapesOf(svg, 4, false))
+                if (s.Stroked && s.Fill.StartsWith("rgb(", StringComparison.Ordinal) && !s.Semi) n++;
+            return n;
+        }
+
+        /// <summary>整幅图里所有多边形点的包围盒（用来量「这栋楼在屏幕上有多大」）。</summary>
+        private static bool VizExtent(string svg, out double w, out double h)
+        {
+            double minX = double.MaxValue, maxX = double.MinValue, minY = double.MaxValue, maxY = double.MinValue;
+            int seen = 0;
+            foreach (Match m in Regex.Matches(svg, "<polygon points=\"([^\"]*)\""))
+            {
+                foreach (string tok in m.Groups[1].Value.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries))
+                {
+                    string[] xy = tok.Split(',');
+                    if (xy.Length != 2) continue;
+                    double px, py;
+                    if (!double.TryParse(xy[0], NumberStyles.Float, CultureInfo.InvariantCulture, out px) ||
+                        !double.TryParse(xy[1], NumberStyles.Float, CultureInfo.InvariantCulture, out py)) continue;
+                    seen++;
+                    if (px < minX) minX = px;
+                    if (px > maxX) maxX = px;
+                    if (py < minY) minY = py;
+                    if (py > maxY) maxY = py;
+                }
+            }
+            w = maxX - minX; h = maxY - minY;
+            return seen > 0;
+        }
+
+        /// <summary>最大水体的顶点数（水是描一圈轮廓出来的多边形，不该是逐格铺的一堆四边形）。</summary>
+        private static int VizLargestRing(string svg)
+        {
+            int best = 0;
+            foreach (Match m in Regex.Matches(svg, "<polygon points=\"([^\"]*)\"[^>]*stroke=\"#8fd0e8\""))
+            {
+                int n = m.Groups[1].Value.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries).Length;
+                if (n > best) best = n;
+            }
+            return best;
+        }
+
+        private static string N2(double v) { return v.ToString("0.###", CultureInfo.InvariantCulture); }
+
+        /// <summary>山脊夹具：脊线沿视线方向（h = 400·|i−j|），两道山坡的高程分布与雾化都一样，只差朝向。</summary>
+        private static CaptureModel VizRidgeModel()
+        {
+            const int N = 10;
+            CaptureModel c = new CaptureModel();
+            c.TerrainNx = N; c.TerrainNy = N;
+            c.TerrainOriginX = 0d; c.TerrainOriginZ = 0d;
+            c.TerrainStepM = 16d;
+            for (int j = 0; j < N; j++)
+                for (int i = 0; i < N; i++)
+                    c.TerrainDeltasCm.Add((short)(400 * Math.Abs(i - j)));
+            c.GrowFirst(0d, 0d); c.Grow((N - 1) * 16d, (N - 1) * 16d);
+            return c;
+        }
+
+        /// <summary>地形面片按屏幕左右两分后的平均亮度（r+g+b）；没有面片返回 false。</summary>
+        private static bool VizSideBrightness(string svg, out double left, out double right)
+        {
+            left = right = 0d;
+            int nl = 0, nr = 0;
+            double mid = VizSvg.kWidth * 0.5d;
+            foreach (VizShape s in VizShapesOf(svg, 4, true))
+            {
+                double cx = (s.MinX + s.MaxX) * 0.5d;
+                int r, g, b;
+                if (!VizRgb(s.Fill, out r, out g, out b)) continue;
+                double lum = r + g + b;
+                if (cx < mid) { left += lum; nl++; } else { right += lum; nr++; }
+            }
+            if (nl == 0 || nr == 0) return false;
+            left /= nl; right /= nr;
+            return true;
+        }
+
+        private static bool VizRgb(string fill, out int r, out int g, out int b)
+        {
+            r = g = b = 0;
+            Match m = Regex.Match(fill ?? string.Empty, @"rgb\((\d+),(\d+),(\d+)\)");
+            if (!m.Success) return false;
+            r = int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture);
+            g = int.Parse(m.Groups[2].Value, CultureInfo.InvariantCulture);
+            b = int.Parse(m.Groups[3].Value, CultureInfo.InvariantCulture);
+            return true;
+        }
+
+        /// <summary>自己的点在多边形内判据（独立于 VizSvg 的实现，否则「判反了」会被两边一起错掉）。</summary>
+        private static bool VizPointInRing(double[] rx, double[] rz, double x, double z)
+        {
+            bool inside = false;
+            int n = rx.Length;
+            for (int i = 0, j = n - 1; i < n; j = i++)
+            {
+                if ((rz[i] > z) == (rz[j] > z)) continue;
+                double dz = rz[j] - rz[i];
+                if (Math.Abs(dz) < 1e-12) continue;
+                double xc = (rx[j] - rx[i]) * (z - rz[i]) / dz + rx[i];
+                if (x < xc) inside = !inside;
+            }
+            return inside;
+        }
+
+        /// <summary>
+        /// 裁剪夹具：40×40 的平地栅格（1000m×1000m，25m/格）。
+        /// <paramref name="coverAll"/>=false 时区界是个**每条边都在 z 上递减**的斜多边形（把符号坑暴露出来），
+        /// =true 时区界罩住整张栅格（这时候必须一格不缺地画满 1600 格）。
+        /// </summary>
+        private static CaptureModel VizClipModel(bool coverAll)
+        {
+            CaptureModel c = new CaptureModel();
+            c.TerrainNx = 40; c.TerrainNy = 40;
+            c.TerrainOriginX = 0d; c.TerrainOriginZ = 0d;
+            c.TerrainStepM = 25d;
+            for (int k = 0; k < 1600; k++) c.TerrainDeltasCm.Add(0);
+            if (coverAll)
+            {
+                c.RingX = new double[] { -60d, 1060d, 1060d, -60d, -60d };
+                c.RingZ = new double[] { -60d, -60d, 1060d, 1060d, -60d };
+            }
+            else
+            {
+                c.RingX = new double[] { 0d, 600d, 600d, 0d, 0d };
+                c.RingZ = new double[] { 900d, 300d, 0d, 0d, 900d };
+            }
+            c.RingY = new double[] { 0d, 0d, 0d, 0d, 0d };
+            c.RingClosed = true;
+            c.GrowFirst(0d, 0d); c.Grow(1000d, 1000d);
+            c.FinishPolygon();
+            return c;
+        }
+
+        /// <summary>按 VizSvg 的降采样规则（每边最多 kMaxTerrainCells 个节点）算出「中心在区界内的面片数」。</summary>
+        private static int VizExpectQuads(CaptureModel m, int nx, int ny, double stepM)
+        {
+            int step = Math.Max(1, (int)Math.Ceiling(Math.Max(nx, ny) / (double)VizSvg.kMaxTerrainCells));
+            int cols = Math.Max(1, nx / step), rows = Math.Max(1, ny / step);
+            double cell = stepM * step;
+            int n = 0;
+            for (int j = 0; j < rows; j++)
+                for (int i = 0; i < cols; i++)
+                    if (VizPointInRing(m.RingX, m.RingZ, m.TerrainOriginX + (i + 0.5d) * cell, m.TerrainOriginZ + (j + 0.5d) * cell)) n++;
+            return n;
+        }
+
+        /// <summary>
+        /// 单栋楼的夹具：**没有地形、没有区界、没有路与功能区** ——
+        /// 这样整幅图里除底板外只有这一栋楼的图元，屏幕包围盒就量得干净。
+        /// </summary>
+        private static CaptureModel VizTowerModel(double sizeXM, double sizeZM, double heightM)
+        {
+            CaptureModel c = new CaptureModel();
+            c.GrowFirst(-250d, -250d); c.Grow(250d, 250d);
+            int bld = c.Asset("Building", "RowHouse", "building", 0, null);
+            c.Objects.Add(new CaptureObject
+            {
+                X = 0d, Z = 0d, GroundY = 0d, Asset = bld, Kind = "building",
+                SizeXM = sizeXM, SizeZM = sizeZM, HeightM = heightM,
+            });
+            return c;
+        }
+
+        /// <summary>一个旋转过的真实尺寸楼（验 footprint 是按 prefab 朝向画的，不是轴对齐的方盒）。</summary>
+        private static CaptureModel VizRotatedTower(double sizeXM, double sizeZM, double heightM, double yawDeg)
+        {
+            CaptureModel c = VizTowerModel(sizeXM, sizeZM, heightM);
+            double a = yawDeg * Math.PI / 360d;                      // 半角：四元数里存的是 yaw/2
+            CaptureObject o = c.Objects[0];
+            o.Qy = (float)Math.Sin(a); o.Qw = (float)Math.Cos(a);
+            return c;
+        }
+
+        /// <summary>一张大栅格的高程夹具（只有地形）：用来单独数清降采样后的面片数。</summary>
+        private static CaptureModel VizDemModel()
+        {
+            const int N = 200;
+            CaptureModel c = new CaptureModel();
+            c.TerrainNx = N; c.TerrainNy = N;
+            c.TerrainOriginX = 0d; c.TerrainOriginZ = 0d;
+            c.TerrainStepM = 5d;                                   // 1000m × 1000m
+            for (int j = 0; j < N; j++)
+                for (int i = 0; i < N; i++)
+                    c.TerrainDeltasCm.Add((short)(500 * Math.Sin(i * 0.06) * Math.Cos(j * 0.05)));
+            c.GrowFirst(0d, 0d); c.Grow((N - 1) * 5d, (N - 1) * 5d);
+            return c;
+        }
+
+        /// <summary>一个真洼地（旋转抛物面）：低地约占两成，够连片，才该推断出水。</summary>
+        private static CaptureModel VizBasinModel()
+        {
+            const int N = 30;
+            CaptureModel c = new CaptureModel();
+            c.TerrainNx = N; c.TerrainNy = N;
+            c.TerrainOriginX = 0d; c.TerrainOriginZ = 0d;
+            c.TerrainStepM = 20d;
+            double r = (N - 1) * 0.5d;
+            for (int j = 0; j < N; j++)
+            {
+                for (int i = 0; i < N; i++)
+                {
+                    double dx = (i - r) / r, dy = (j - r) / r;
+                    double q = Math.Min(1d, Math.Sqrt(dx * dx + dy * dy));
+                    c.TerrainDeltasCm.Add((short)Math.Round(1200d * q * q - 900d));   // 中心 -9m、边缘 +3m
+                }
+            }
+            c.GrowFirst(0d, 0d); c.Grow((N - 1) * 20d, (N - 1) * 20d);
+            return c;
+        }
+
+        /// <summary>
+        /// 压力夹具：把每一条硬闸都顶到头（200×200 高程、2600 栋楼其中一半带真实尺寸、1200 棵树、
+        /// 900 条路、3000 个功能区块）。存在的理由只有一个：证明「连续网格 + 质感」没有把节点数与体积顶爆。
+        /// </summary>
+        private static CaptureModel VizStressModel()
+        {
+            const int N = 200;
+            CaptureModel c = new CaptureModel();
+            c.TerrainNx = N; c.TerrainNy = N;
+            c.TerrainOriginX = 0d; c.TerrainOriginZ = 0d;
+            c.TerrainStepM = 5d;                                   // 1000m × 1000m
+            for (int j = 0; j < N; j++)
+                for (int i = 0; i < N; i++)
+                    c.TerrainDeltasCm.Add((short)(600 * Math.Sin(i * 0.09) * Math.Cos(j * 0.07) + 200 * Math.Cos(i * 0.21)));
+            c.GrowFirst(0d, 0d); c.Grow((N - 1) * 5d, (N - 1) * 5d);
+
+            int bld = c.Asset("Building", "TowerHouse", "building", 0, null);
+            for (int i = 0; i < 2600; i++)
+            {
+                double x = 20d + (i % 52) * 18d, z = 20d + (i / 52) * 19d;
+                CaptureObject o = new CaptureObject { X = x, Z = z, GroundY = 0d, Asset = bld, Kind = "building" };
+                if (i % 2 == 0) { o.SizeXM = 12d + (i % 9) * 4d; o.SizeZM = 10d + (i % 5) * 6d; o.HeightM = 9d + (i % 22) * 5d; }
+                c.Objects.Add(o);                                   // 另一半三个字段全 0 ⇒ 一起验兜底分支
+            }
+            int tree = c.Asset("Prop", "Tree01", "tree", 0, null);
+            for (int i = 0; i < 1200; i++)
+                c.Objects.Add(new CaptureObject { X = 30d + (i % 60) * 16d, Z = 30d + (i / 60) * 16d, Asset = tree, Kind = "tree" });
+
+            int road = c.Asset("Net", "BasicRoad", "net", 0, null);
+            for (int i = 0; i < 900; i++)
+            {
+                int a = c.Nodes.Count;
+                c.Nodes.Add(new CaptureNode { X = 10d + (i % 30) * 33d, Z = 10d + (i / 30) * 33d });
+                c.Nodes.Add(new CaptureNode { X = 30d + (i % 30) * 33d, Z = 24d + (i / 30) * 33d });
+                c.Edges.Add(new CaptureEdge { StartNode = a, EndNode = a + 1, Asset = road, LengthM = 20d + (i % 40) * 22d });
+            }
+            for (int i = 0; i < 3000; i++)
+                c.Blocks.Add(new CaptureZoneBlock { X = 15d + (i % 60) * 16d, Z = 15d + (i / 60) * 16d, DirX = 1d, DirY = 0d, SizeX = 2, SizeZ = 2 });
+            return c;
         }
 
         /// <summary>
@@ -617,7 +1023,8 @@ namespace BlueprintHub.Tests
                 c.Edges.Add(new CaptureEdge { StartNode = n1, EndNode = n2, Asset = road, LengthM = 860d, Bezier = bz });
             }
 
-            // 建筑：住宅片（密）与一片空地，位置真、高度随机
+            // 建筑：住宅片（密）与一片空地。一半给**真实占地与真实楼高**（§3.2 ② 的那条分支），
+            // 另一半三个字段留 0 —— 样张里同一块地同时看得见「按米画的楼」和「退回视觉算法的楼」。
             int bld = c.Asset("Building", "RowHouse", "building", 0, null);
             int rng = 12345;
             for (int k = 0; k < 420; k++)
@@ -627,8 +1034,25 @@ namespace BlueprintHub.Tests
                 rng = (rng * 1103515245 + 12345) & 0x7fffffff;
                 double bz2 = 40d + (rng % 6200) / 10.0d;
                 if (bx > 380d && bx < 520d && bz2 > 300d && bz2 < 470d) continue;    // 中间留块空地
-                c.Objects.Add(new CaptureObject { X = bx, Z = bz2, GroundY = 5d, Asset = bld, Kind = "building" });
+                CaptureObject o = new CaptureObject { X = bx, Z = bz2, GroundY = 5d, Asset = bld, Kind = "building" };
+                if (k % 2 == 0)
+                {
+                    rng = (rng * 1103515245 + 12345) & 0x7fffffff;
+                    int pick = rng % 100;
+                    // 街区感：临街的窄长条、块内的方盒子、偶尔一栋高的
+                    o.SizeXM = pick < 55 ? 14d + (pick % 7) * 3d : 26d + (pick % 5) * 4d;
+                    o.SizeZM = pick < 55 ? 11d + (pick % 5) * 2d : 24d + (pick % 3) * 5d;
+                    o.HeightM = pick < 78 ? 8d + (pick % 4) * 3d : 24d + (pick % 9) * 6d;
+                    o.Qy = (float)Math.Sin((pick % 4) * 0.19635);                    // 0°/45°/90°/135° 的朝向抖动
+                    o.Qw = (float)Math.Cos((pick % 4) * 0.19635);
+                }
+                c.Objects.Add(o);
             }
+            // 地标：两栋真正高大的楼（给真实尺寸，画面上要有尺度对比）
+            c.Objects.Add(new CaptureObject { X = 300d, Z = 200d, GroundY = 5d, Asset = bld, Kind = "building",
+                SizeXM = 46d, SizeZM = 46d, HeightM = 96d });
+            c.Objects.Add(new CaptureObject { X = 620d, Z = 520d, GroundY = 5d, Asset = bld, Kind = "building",
+                SizeXM = 70d, SizeZM = 34d, HeightM = 58d, Qy = 0.3827f, Qw = 0.9239f });
             int tree = c.Asset("Prop", "Tree01", "tree", 0, null);
             for (int k = 0; k < 260; k++)
             {
@@ -638,6 +1062,19 @@ namespace BlueprintHub.Tests
                 double tz = 30d + (rng % 6400) / 10.0d;
                 c.Objects.Add(new CaptureObject { X = tx, Z = tz, GroundY = 5d, Asset = tree, Kind = "tree" });
             }
+
+            // 功能区：真实占地用 SizeX/SizeZ（单位 u，1u=8m）+ DirX/DirY 画成贴地的色块。
+            // 两片小区（低密度 2×2 / 中密度 3×2）+ 一块工业 4×4，朝向跟着路网的方向摆。
+            for (int i = 0; i < 5; i++)
+                for (int j = 0; j < 4; j++)
+                    c.Blocks.Add(new CaptureZoneBlock { X = 90d + i * 48d, Z = 80d + j * 48d, GroundY = 5d,
+                        DirX = 1d, DirY = 0d, SizeX = 3, SizeZ = 2 });
+            for (int i = 0; i < 4; i++)
+                for (int j = 0; j < 3; j++)
+                    c.Blocks.Add(new CaptureZoneBlock { X = 560d + i * 64d, Z = 120d + j * 40d, GroundY = 6d,
+                        DirX = 0.7071d, DirY = 0.7071d, SizeX = 2, SizeZ = 2 });
+            c.Blocks.Add(new CaptureZoneBlock { X = 430d, Z = 600d, GroundY = 7d, DirX = 1d, DirY = 0d, SizeX = 6, SizeZ = 4 });
+            c.Blocks.Add(new CaptureZoneBlock { X = 180d, Z = 430d, GroundY = 4d, DirX = 1d, DirY = 0d, SizeX = 0, SizeZ = 0 });
 
             c.FinishPolygon();
             return c;
@@ -680,8 +1117,13 @@ namespace BlueprintHub.Tests
             string cover = CoverSvg.Build(c, "transit", "标题 <尖括号> 与 &符号");
             Check(cover.StartsWith("<svg ") && cover.TrimEnd().EndsWith("</svg>"), "预览是一张 SVG 而不是一段文本");
             Check(cover.Contains("viewBox"), "SVG 带 viewBox：面板按容器缩放");
-            Check(cover.Contains("&lt;") && !cover.Contains("<text>尖括号 <"),
-                "写进 SVG 的文字做了转义（不转义会让整张图解析失败）");
+            // v0.10.0 需求 9（作者点名的「文字方块」）：封面是 <img> 里的一张 SVG，Cohtml 的栅格化器给
+            // font-family="sans-serif" 落到哪份字体**没有机器凭据**，而蓝图名十有八九是中文 —— 所以名字整条不画。
+            // 判据取最强的一条：整张 SVG 逐字符 ASCII（比"转义做对了"更硬，也顺带堵死玩家文本注入标签）。
+            Check(!cover.Contains("尖括号") && !cover.Contains("标题"), "封面 SVG 里不出现玩家起的名字（中文标题不再进图）");
+            int firstBad = -1;
+            for (int i = 0; i < cover.Length; i++) if (cover[i] > 127) { firstBad = i; break; }
+            Check(firstBad < 0, "封面 SVG 逐字符都是 ASCII" + (firstBad < 0 ? "" : "（第 " + firstBad + " 个越界）"));
             Check(cover.Contains("2,000u") && !cover.Contains("㎡") && !cover.Contains("km"), "封面角标只按 u 讲面积（需求 6：㎡/km² 从界面上撤干净）");
             Check(CoverSvg.ColorFor("transit") != CoverSvg.ColorFor("public_service")
                   && CoverSvg.ColorFor("bogus") == "#8e9aab",

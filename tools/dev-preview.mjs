@@ -33,10 +33,13 @@
  *   ?nick=<本机署名>  ?servernick=<工坊上那份>（给了就算已发布）  ?nickpend=1 待搬运档还在 —— 0.6.0 昵称四态
  *   ?uphase=busy|done|failed 采集某一态    ?upmissing=1 带缺采提示    ?upname=<草稿名> ?upqueued=1 已排投递
  *   ?shot=1 上传视图已经收进封面 + 两张截图    ?shoterr=too-big|full|io 拍收件失败那一行
+ *   ?dialog=N 假「资源管理器」一次交回 N 个文件（需求 12：台子弹不出系统窗口，只能给同样的结果）
+ *   ?dialogfail=1 对话框失败（C# 返回 null）→ 界面给 SHOT_FAIL
  *   ?confirm=logout 直接摊开二次确认那一层（需求 9）
  *   ?viz=none|wait|fail|ready 左边那块 3D 面貌图的四态（0.9.0 需求 10）
  *   ?vizseed=N 换一幅（对应那颗「换一幅」）   ?coverviz=1 封面已经用上 3D 面貌图
- *   ?act=click:<css>;clickN:<css>=<n>;text:<css>=<值>;wait:<ms> —— 页面自己把动作跑一遍，配 tools/shot.mjs 拍「点下去之后」
+ *   ?act=click:<css>;clickN:<css>=<n>;text:<css>=<值>;wait:<ms>;geom:<css> —— 页面自己把动作跑一遍，
+ *     配 tools/shot.mjs 拍「点下去之后」；geom 量的是「第一行排了几个、右边还剩多少」（需求 8 的几何判据）
  */
 import fs from "node:fs";
 import http from "node:http";
@@ -103,12 +106,14 @@ const MODVER = modVersion();
  * 面板样式：0.5.5 起游戏里走官方 hasCSS + <link>，模组 bundle 不再往 <head> 注 <style>。
  * 预览台是浏览器，直接读 styles.ts 里那份 PANEL_CSS 塞进页面 —— 与 emit-css.mjs 同一条来源，
  * 保证「拍到的版面」和「游戏里加载的 .css」是同一份字节。
+ * **每次请求现读**（v0.10.0 改）：原先在服务启动时读一次，于是「改了 CSS 没重启服务」会拿到旧字节，
+ * 而几何断言照样跑得出数 —— 这次排查需求 8 就被这个坑绕了一圈（纸面 1287 实测 1272 对不上）。
  */
-const PANEL_CSS = (() => {
+const panelCss = () => {
   const src = readIf(path.join(ROOT, "UI/src/styles.ts")) || "";
   const m = src.match(/PANEL_CSS = `([\s\S]*?)`;/);
   return m ? m[1] : "";
-})();
+};
 
 // ---------------- 词典：从 Locale.cs 现读，杜绝两份文案漂移 ----------------
 // 12 个官方语言 → Locale.cs 里那 12 份表的方法名（需求 5）。预览台按同一份路由取词，
@@ -272,12 +277,19 @@ const session = {
   picked: 0,
   // 上传视图那张表单（需求 3：值归 C# 存，前端不留第二份）+ 收件进来的图（需求 5）
   form: { editing: false, bpId: "", name: "", cat: "", desc: "", created: "" },
+  // 需求 10：玩家有没有自己动过蓝图名字（= UploadService.FormNameTouched）。
+  // 判据与 C# 完全一致：只有 submit("form") 交回来的名字**与存的这份不一样**才置真，置真之后换区不再覆盖。
+  formTouched: false,
   cover: "", shots: [], shotErr: "",
-  // 0.9.0 需求 8：面板内截图选择器（列 persistentDataPath/Screenshots 的假数据）
-  picks: [], pickErr: "", pickScan: false,
+  // v0.10.0 需求 12：预览台弹不出真的资源管理器，所以「对话框交回来几个文件」做成 URL 可驱动的：
+  // ?dialog=N（默认封面 1 张 / 截图 3 张）；?dialogfail=1 = 对话框失败（C# 那边返回 null）。
+  // 0.9.0 那三份 picks / pickErr / pickScan（面板内列表）跟着那条命令一起从台子里退掉。
+  dialog: 0, dialogFail: false,
   // 0.9.0 需求 10：左边那块 3D 面貌图。vizState 用 ?viz=none|wait|fail 逼出另外三态，
   // vizSeed 换一次 = 「换一幅」换一张图（真机上由 C# 的 DistrictViz 换种子）。
-  vizState: "ready", vizSeed: 1,
+  // v0.10.0 需求 15：vizFor = 手上这张图是为**哪一块地**画的（-1 = 没有图）。
+  // 台子用它复现 DistrictViz.Ensure 的按需语义：同一块地重开表单不重画，换区才重画。
+  vizState: "ready", vizSeed: 1, vizFor: -1,
   // 个人页草稿箱：?drafts=N 造 N 张合成草稿（两栏各 50% 的版面要能拍到「一排两张」）；
   // savedDrafts 是这台「假机器」按过保存至草稿箱之后真攒下来的那几张
   draftCount: 0, savedDrafts: [],
@@ -473,8 +485,8 @@ function uploadViewPayload(src) {
     cover: session.cover, shots: session.shots.map((s) => ({ url: s.url, bytes: s.bytes })),
     shotMax: UP.shotMax, coverMaxKb: UP.coverMaxKb, shotMaxKb: UP.shotMaxKb,
     shotErr: session.shotErr,
-    pickErr: session.pickErr, pickScan: session.pickScan, pickTotal: session.pickTotal || 0,
-    picks: session.picks.map((p) => ({ i: p.i, name: p.name, kb: p.kb, days: p.days })),
+    // v0.10.0 需求 12：pickErr / pickScan / pickTotal / picks 四条跟着面板内选择器一起退场
+    //（与 C# 的 WriteUpload 同一口径：那边不发，这里也不能发 —— 少一边就是「预览台能跑、游戏里画不出来」）。
     loggedIn: session.loggedIn ? "1" : "0",
     bytes: String(session.upload.bytes || 0), missing: String(session.upload.missing || 0),
   };
@@ -647,6 +659,9 @@ async function onCmd(raw) {
   }
   // 需求 6：左栏最下面那颗 = 换数据源（工坊 ↔ 本机已下载），不是换一个筛选
   else if (kind === "lib") { session.lib = !session.lib; session.page = 1; }
+  // v0.10.0 需求 13 / 审查 C2：详情页那颗 = **进本机库那一屏**（数据源 + 视图两条一起动，不 toggle）。
+  // 与 C# 的 OpenLibrary 一一对应；还留在列表页的人点左栏那颗才是上面那条 toggle。
+  else if (kind === "libgo") { session.lib = true; session.view = "list"; session.page = 1; session.detail = { open: false, loading: false, error: "", bpId: "" }; }
   // 0.5.0 需求 7：点卡片 = 进详情页。真实现里 C# 会去拉 blueprints/<作者>/<bpId>/meta.json；
   // 预览台用「一次状态刷新 = 一格」的口径模拟在飞状态（?detailbusy=1 时先显示加载态，好截图）。
   else if (kind === "detail") {
@@ -691,7 +706,8 @@ async function onCmd(raw) {
       session.toast = { id: ++toastId, slug: "NICK_SAVED", kind: "ok" };
     }
   }
-  else if (kind === "nickcancel") { /* C# 那边是 UploadService.Reset()：撤销待发布的那份改动，台子里没有暂存层 */ }
+  // v0.10.0：C# 侧的 "nickcancel" 分支已删（前端从不发它，而它写的是 UploadService.Reset()，
+  // 接上哪天就会把玩家正在填的表单整个清空）。昵称的编辑态是纯前端状态，取消只在前端收。
 
   // 需求 2：「重新选择区域」那一列。真机在这里扫一次存档（Rescan），台子里那份清单本来就是现成的，
   // 所以这条命令只当作「点开下拉」的回执；换块地靠 pick，面积与轮廓立刻按挑中的那块重算。
@@ -702,28 +718,42 @@ async function onCmd(raw) {
       session.picked = Math.max(0, Math.min(session.districts.length - 1, n));
       const d = pickedDistrict();
       session.district = { selected: true, name: d.name, areaU: d.areaU };
+      // 需求 10：换区带着默认名一起换，但**只在玩家没自己起过名字的时候**（= C# ApplyDistrictName）
+      if (!session.formTouched && !session.form.editing) session.form.name = d.name;
+      // 需求 15：换一块地才重画面貌图（Ensure 的语义：这块地没有图 → 画一幅）
+      vizEnsure();
     }
   }
 
-  // 需求 5：收件进来的图。真机走游戏自己的文件浏览器（这里弹不出系统对话框），
-  // 台子就按同一个契约补一张确定名的图：封面一条路、截图另一条路、能删能调顺序。
-  else if (kind === "shotcover") { session.cover = shotUrl("cover", 0); session.shotErr = ""; session.toast = { id: ++toastId, slug: "SHOT_OK", kind: "ok" }; }
+  // 需求 5 + v0.10.0 需求 12：收件 = 让 C# 弹一次 **Windows 资源管理器**（原生多选对话框）。
+  // 台子弹不出操作系统的窗口，所以按 ?dialog=N 给同样的**结果**：一次交回 N 个文件，
+  // 走与 C# 相同的收件契约（封面只收一张、截图按剩余额度收、超上限 full、取消/失败 SHOT_FAIL）。
+  // 「对话框画不画得出来」这一条属于机器测不到、只有实机能答的那一项，已单列进计划的未验证项。
+  else if (kind === "shotfiles") {
+    const cover = arg === "1";
+    const room = cover ? 1 : Math.max(0, UP.shotMax - session.shots.length);
+    if (session.dialogFail) {
+      session.shotErr = "io"; session.toast = { id: ++toastId, slug: "SHOT_FAIL", kind: "warn" };
+    } else if (room === 0) {
+      session.shotErr = "full"; session.toast = { id: ++toastId, slug: "SHOT_FULL", kind: "warn" };
+    } else {
+      const n = session.dialog > 0 ? session.dialog : (cover ? 1 : 3);
+      let dropped = 0;
+      for (let k = 0; k < n; k++) {
+        if (cover) { session.cover = shotUrl("cover", 0); break; }        // 封面单选，多出来的没有意义
+        if (session.shots.length >= UP.shotMax) { dropped++; continue; }   // 截图按剩余额度收，超出照实丢掉
+        session.shots.push({ url: shotUrl("shot", session.shots.length), bytes: 180000 + session.shots.length * 42000 });
+      }
+      session.shotErr = dropped > 0 ? "full" : "";
+      session.toast = { id: ++toastId, slug: dropped > 0 ? "SHOT_FULL" : "SHOT_OK", kind: dropped > 0 ? "warn" : "ok" };
+    }
+  }
   // 0.9.0 需求 10：「换一幅」= 换种子；「和3D面貌图一样」= 封面直接用左边那张那个地址
-  else if (kind === "vizregen") { session.vizSeed = (session.vizSeed % 4) + 1; session.vizState = "ready"; }
+  else if (kind === "vizregen") { session.vizSeed = (session.vizSeed % 4) + 1; session.vizState = "ready"; session.vizFor = session.picked; }
   else if (kind === "coverviz") {
     const v = vizPayload();
     if (v.state === "ready" && v.url) { session.cover = v.url; session.shotErr = ""; session.toast = { id: ++toastId, slug: "SHOT_OK", kind: "ok" }; }
     else session.shotErr = "io";
-  }
-  else if (kind === "shotthumb") {
-    if (session.shots.length >= UP.shotMax) {
-      session.shotErr = "full";
-      session.toast = { id: ++toastId, slug: "SHOT_FULL", kind: "warn" };
-    } else {
-      session.shots.push({ url: shotUrl("shot", session.shots.length), bytes: 180000 + session.shots.length * 42000 });
-      session.shotErr = "";
-      session.toast = { id: ++toastId, slug: "SHOT_OK", kind: "ok" };
-    }
   }
   else if (kind === "shotdel") {
     const n = Number(arg);
@@ -736,32 +766,8 @@ async function onCmd(raw) {
       const t = session.shots[a]; session.shots[a] = session.shots[b]; session.shots[b] = t;
     }
   }
-  // 0.9.0 需求 8：面板内截图选择器。shots = 打开选择器时扫一次目录（假数据，同步给出即可）；
-  // shotpick = 点了一行，arg = 「序号|1封面 0截图」→ 复用 shotthumb/shotcover 的收件路。
-  else if (kind === "shots") {
-    if (!session.picks.length) {
-      session.pickScan = false; session.pickErr = "";
-      session.picks = [
-        { i: 0, name: "Screenshot 2026-10-09 12.00.00.png", kb: "1872 KB", days: 0 },
-        { i: 1, name: "Screenshot 2026-10-08 21.33.12.png", kb: "2048 KB", days: 1 },
-        { i: 2, name: "Screenshot 2026-10-07 09.15.44.png", kb: "1520 KB", days: 2 },
-        { i: 3, name: "Screenshot 2026-10-05 18.02.01.png", kb: "2310 KB", days: 4 },
-      ];
-      session.pickTotal = 4;
-    }
-  }
-  else if (kind === "shotpick") {
-    const [i, cov] = String(arg).split(":").map((x) => Number(x));
-    const row = session.picks[i];
-    if (row) {
-      if (cov === 1) { session.cover = shotUrl("cover", i); session.shotErr = ""; }
-      else {
-        if (session.shots.length >= UP.shotMax) { session.shotErr = "full"; }
-        else { session.shots.push({ url: shotUrl("shot", i), bytes: 180000 + i * 42000 }); session.shotErr = ""; }
-      }
-      session.toast = { id: ++toastId, slug: "SHOT_OK", kind: "ok" };
-    }
-  }
+  // v0.10.0 需求 12：0.9.0 的 "shots"（打开面板内列表 = 扫一次截图目录）与 "shotpick"（点一行收成图）
+  // 两条命令整条退场 —— 收件改走资源管理器（上面那条 "shotfiles"），台子里也就不再需要那四行假文件名。
 
   // 需求 11：套用 / 撤销。这里没有 ECS，投喂是假的，但**相位机**按 ApplyService 的次序走：
   // idle → busy（进度一格一格）→ done（带撤销数）；没选中区 = 直接被 no-anchor 挡下。
@@ -803,8 +809,11 @@ function openUpload(bpId) {
   if (d) {
     // 草稿箱那张点进来的「编辑」：带着原来的名字/类型/简介回表单（需求 5）
     session.form = { editing: true, bpId: d.bpId, name: d.name, cat: d.category, desc: d.desc || "", created: d.createdAt, pending: "" };
+    // 需求 10：编辑已有蓝图 = 名字已经被人起过了 → 之后换区都不许覆盖它
+    session.formTouched = true;
     // 截图**不**回填（与 C# 同一口径：草稿里的图片文件与本机临时目录不同源，宁可让玩家重选）
     session.cover = ""; session.shots = [];
+    vizEnsure();
     return;
   }
   session.form = {
@@ -812,7 +821,25 @@ function openUpload(bpId) {
     cat: session.category || CAT_IDS[0], desc: "", created: "",
     pending: bpId || "",        // 工坊上那一张：字段由 uploadViewPayload 从目录里那条抄回来（= C# PrepareEdit）
   };
+  // 需求 10：新建那张表单的名字跟着区名走，touched 归零（= C# OpenNew → Reset 里那句 FormNameTouched = false）；
+  // 从详情页「编辑」带 bpId 进来的那一张，名字过一会儿会被 uploadViewPayload 从目录抄回来，那就算被起过了。
+  session.formTouched = false;
   session.cover = ""; session.shots = [];
+  // 需求 15：重开这张表单**不**重画面貌图 —— 手上已经有一张属于这块地的图就沿用（= C# DistrictViz.Ensure）
+  vizEnsure();
+}
+
+/**
+ * 面貌图的按需重画（v0.10.0 需求 15，等价于 C# 的 DistrictViz.Ensure）。
+ * 台子里没有采集，所以「重画」表现为换一颗种子；判据与那边逐条对齐：
+ * 画完的（ready）+ 同一块地 + 图还在 = 什么都不做；缺任何一条就换种子重出一幅。
+ * 真机那条「同一块地不许重跑 DistrictCapture.Run」由 t3 的 VizGate 断言钉，这里只钉界面表现。
+ */
+function vizEnsure() {
+  if (session.vizState === "ready" && session.vizFor === session.picked) return;
+  session.vizSeed = (session.vizSeed % 4) + 1;
+  session.vizState = "ready";
+  session.vizFor = session.picked;
 }
 /** 台子里的「草稿」只活在内存里：个人页那张卡点的「编辑」要能带着原来的字段回表单（需求 5）。 */
 function draftById(bpId) {
@@ -834,7 +861,13 @@ function submitForm(raw) {
   const name = String(seg[1] || "").replace(/\|/g, "").trim();
   const cat = seg[2] || session.form.cat || CAT_IDS[0];
   const desc = seg.slice(3).join("|");
-  if (mode === "form") { session.form = { ...session.form, name, cat, desc }; return; }
+  // 需求 10：与 C# 的 SubmitForm 同一条判据 —— 只有**交回来的名字与存的那份不一样**才算「玩家动过手」。
+  // 「收到 form 就置真」是错的：区名回填之后输入框失焦、换类型都会把同一个值再发一遍。
+  if (mode === "form") {
+    if (name !== String(session.form.name || "")) session.formTouched = true;
+    session.form = { ...session.form, name, cat, desc };
+    return;
+  }
   if (mode === "publish" && !session.loggedIn) {
     session.toast = { id: ++toastId, slug: "NEED_LOGIN_UPLOAD", kind: "warn" };
     return;
@@ -853,6 +886,7 @@ function submitForm(raw) {
   session.upload = { ...IDLE_UPLOAD, phase: "done", bpId, name, bytes: 6 * 1048576 + 154321, missing: session.upMissing ? 3 : 0 };
   session.cover = ""; session.shots = []; session.shotErr = "";
   session.form = { editing: false, bpId: "", name: "", cat: "", desc: "", created: "" };
+  session.formTouched = false;      // 与 C# 同一句：Reset() 之后下一张表单重新跟着区名（需求 10）
   session.toast = { id: ++toastId, slug: mode === "publish" ? "SUBMIT_OK" : "SAVE_DRAFT_OK", kind: "ok" };
   session.view = mode === "publish" ? "list" : "profile";
 }
@@ -992,6 +1026,13 @@ function parseActs(raw) {
       const eq = rest.indexOf("=");
       if (eq > 0) out.push({ op, sel: rest.slice(0, eq), val: rest.slice(eq + 1) });
     }
+    // blur:<css> —— 需求 10 那条「玩家改过名字」的判据挂在输入框的**失焦**上（onBlur 才把值交回 C#），
+    // 所以台子里必须能模拟「点了一下别处」这个动作，不然那条判据在预览台里永远走不到。
+    else if (op === "blur") { if (rest) out.push({ op, sel: rest }); }
+    // v0.10.0 需求 8：geom:<选择器> = 量这个容器**第一行**排了几个子元素、右边还剩多少空白。
+    // 为什么要它：布局这一类问题原先只能靠人眼看 shot.mjs 那几十张图（DOM 断言看不见几何）。
+    // 「一排 4 张、右边不留成片空白」这条恰好是数出来的 —— 数得出来才钉得住，下次改尺寸不会悄悄退回 3 列。
+    else if (op === "geom") { if (rest) out.push({ op, sel: rest }); }
   }
   return out;
 }
@@ -1020,9 +1061,41 @@ function actScript(raw) {
       // React 受控输入必须走原生 setter，直接赋 .value 它收不到（这一条在真浏览器里也一样）
       const proto = el.tagName === "TEXTAREA" ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
       const setter = Object.getOwnPropertyDescriptor(proto, "value").set;
+      try { el.focus({ preventScroll: true }); } catch (e) { try { el.focus(); } catch (e2) { } }
       setter.call(el, a.val);
       el.dispatchEvent(new Event("input", { bubbles: true }));
       el.dispatchEvent(new Event("change", { bubbles: true }));
+    }
+    // blur:<css> —— 真焦点在失焦时 React 收到的是 focusout，所以这里必须真的 el.blur()（有焦点才有效果，
+    // 上面的 text 已经把焦点给过它了）；派发一次 focusout 是兜底：拿不到焦点的控件也能把 onBlur 走一遍。
+    else if (a.op === "blur") {
+      try { el.blur(); } catch (e) { }
+      try { el.dispatchEvent(new FocusEvent("focusout", { bubbles: true })); } catch (e) { }
+    }
+    else if (a.op === "geom") {
+      // 第一行排了几个、右边还剩多少：按子元素的 top 分行（同一个 round 值算同一行），
+      // 再拿第一行最右边那个的 right 与容器 right 比 —— 剩得多就是「右边空一截」，数得出来才拦得住回归。
+      const box = el.getBoundingClientRect();
+      const kids = Array.prototype.slice.call(el.children).filter((k) => k.getBoundingClientRect().width > 0);
+      const rows = {};
+      kids.forEach((k) => {
+        const r = k.getBoundingClientRect();
+        const key = Math.round(r.top);
+        if (!rows[key]) rows[key] = [];
+        rows[key].push(r);
+      });
+      const keys = Object.keys(rows).map(Number).sort((x, y) => x - y);
+      const first = keys.length ? rows[keys[0]] : [];
+      const right = first.length ? Math.max.apply(null, first.map((r) => r.right)) : box.left;
+      const line = "GEOM[" + a.sel + "] rows=" + keys.length + " perRow=" + first.length
+        + " leftover=" + Math.round(box.right - right) + " width=" + Math.round(box.width);
+      let out = document.getElementById("bph-geom");
+      if (!out) { out = document.createElement("div"); out.id = "bph-geom"; out.style.cssText = "position:absolute;left:-9999rem;top:0"; document.body.appendChild(out); }
+      // 换行分隔符在这里必须写成「反斜杠 + n」的双反斜杠形式：整段是被外面那个模板字符串拼出来的，
+      // 单反斜杠会在 Node 侧就变成真换行塞进浏览器那端的字符串字面量里 —— 语法当场错，
+      // 表现是**所有带 ?act= 的用例一起红**（42 条那种整齐法，别误会是界面坏了）。
+      // 同理：这段里连注释都别写反斜杠序列，注释也会被拼进浏览器那一侧。
+      out.textContent += line + "\\n";
     }
     await new Promise((r) => setTimeout(r, 60));
   }
@@ -1036,7 +1109,7 @@ const PAGE = (state, locale, native, neighbors, dpanel, acts) => {
   // 尤其 >*{margin:0 6rem 6rem 0} 这条，它就是「左上角这一排本来自动排、模组不该自己算 left」的证据本体。
   return `<!doctype html><html><head><meta charset="utf-8"><title>BlueprintHub 预览台</title>
 <style>
-${PANEL_CSS}
+${panelCss()}
 html{font-size:1px}body{margin:0;height:100vh;overflow:hidden;
   background:url('/files/preview-bg.svg') center/cover no-repeat,#0b1118;
   font:14px "Microsoft YaHei","Noto Sans CJK SC",sans-serif;color:#dfe8f0}
@@ -1367,8 +1440,10 @@ const server = http.createServer((req, res) => {
     // 不然「点一行收成封面」会把 cover 留着，「收成截图」的断言就在脏状态上数错了。
     if (url.searchParams.get("fresh") === "1") {
       session.cover = ""; session.shots = []; session.shotErr = "";
-      session.picks = []; session.pickErr = ""; session.pickScan = false;
       session.form = { editing: false, bpId: "", name: "", cat: "", desc: "", created: "" };
+      // v0.10.0：这三格也一起归零 —— 需求 10 的「改过名字」与需求 12 的「对话框给几个文件」
+      // 都是**跨请求活着**的会话状态，不清的话上一条用例的结果会漏进下一条（0.9.0 的 picks 就是这么脏过一次）。
+      session.formTouched = false; session.dialog = 0; session.dialogFail = false;
     }
     session.category = ["", ...CAT_IDS].includes(g("cat", "")) ? g("cat", "") : "";   // "all" 归零 = 全部（与 C# 同义）
     session.area = AREA_IDS.includes(g("area", "all")) ? g("area", "all") : "all";
@@ -1439,11 +1514,22 @@ const server = http.createServer((req, res) => {
       ? [{ url: shotUrl("shot", 0), bytes: 1820000 }, { url: shotUrl("shot", 1), bytes: 2240000 }]
       : [];
     session.shotErr = ["too-big", "full", "io"].includes(g("shoterr", "")) ? g("shoterr", "") : "";
+    // v0.10.0 需求 12：台子弹不出操作系统的文件对话框，所以把「对话框交回来的结果」做成可驱动的：
+    //   ?dialog=N         = 一次选中 N 个文件（点「选择截图」时按剩余额度收，超出上限的照实丢掉）
+    //   ?dialogfail=1     = 对话框失败（C# 那边返回 null）→ 界面给 SHOT_FAIL
+    // 收件的**契约**（封面一张 / 截图按额度 / 满了说满）与 C# 的 PickShotFiles 逐条对齐，
+    // 真的那个窗口画不画得出来仍然只有实机能答。
+    session.dialog = Math.max(0, Math.min(12, Number(g("dialog", "0")) || 0));
+    session.dialogFail = g("dialogfail", "") === "1";
     // 0.9.0 需求 10：左边那块 3D 面貌图的另外几态。?viz=none|wait|fail；
     // ?vizseed=N 换一幅（对应那颗「换一幅」按钮）
     const vz = g("viz", "ready");
     session.vizState = ["none", "wait", "fail"].includes(vz) ? vz : "ready";
     session.vizSeed = Math.max(1, parseInt(g("vizseed", "1"), 10) || 1);
+    // 需求 15 的 fixture：这台「假机器」手上这张图属于哪一块地，跟着上面两行一起摆好。
+    // 有 ready 的图 = 属于当前挑中的那块地；none/wait/fail = 手上还没有图。
+    // （不这么写的话 vizFor 会留着上一条用例的值，同一批断言跑两次结果不一样 —— 那是台子的 bug，不是界面的。）
+    session.vizFor = session.vizState === "ready" ? session.picked : -1;
     // ?coverviz=1：直接停在「封面已经按了『和3D面貌图一样』」那一态
     if (g("coverviz", "") === "1" && session.vizState === "ready") session.cover = vizPayload().url;
     const dp = url.searchParams.get("dpanel") === "1";

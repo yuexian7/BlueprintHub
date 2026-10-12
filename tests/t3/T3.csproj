@@ -31,5 +31,15 @@
 		<!-- 0.9.0 需求 10：上传视图左边的「3D 面貌图」。纯逻辑（吃 CaptureModel + 种子吐 SVG），
 		     所以能离线造一个采集结果把图直接产出来看，t3 钉住「同种子逐字节相同 / 空输入不抛 / 有上限」。 -->
 		<Compile Include="..\..\Bpc\VizSvg.cs" />
+		<!--
+		  v0.10.0：三条原本只能在实机/线上才能撞出来的判断，全部压回这一层离线钉死 ——
+		    LoginGate.cs   平台登录态的真值表（R11「退出登录没真的退出」的根因，四格判据）
+		    VizGate.cs     面貌图「要不要重画 / 要不要重采」（R15 不自动重渲染 + B3 按区缓存）
+		    ShotPickKit.cs 资源管理器收回来那批文件的白名单/去重/封顶（R12）
+		  三个文件都必须一个游戏类型都不碰，否则这里 TypeLoad 不起。
+		-->
+		<Compile Include="..\..\Bpc\LoginGate.cs" />
+		<Compile Include="..\..\Bpc\VizGate.cs" />
+		<Compile Include="..\..\Bpc\ShotPickKit.cs" />
 	</ItemGroup>
 </Project>

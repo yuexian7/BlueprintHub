@@ -43,6 +43,7 @@ namespace BlueprintHub.Platform
         private static int s_mirror;              // 当前胜出的镜像下标，探测后固定
         private static int s_DevLogged;           // 开发覆盖只播报一次，别刷屏
         private static volatile bool s_probed;    // 首帧并发探路只做一次
+        private static int s_probeClaim;          // v0.10.0 审查 C11：探路权用 Interlocked 抢，见 ProbeMirrorsAsync
         private static readonly object s_gate = new object();
 
         private static HttpClientHandler CreateHandler()
@@ -126,9 +127,14 @@ namespace BlueprintHub.Platform
         public static async Task<byte[]> ProbeMirrorsAsync(string relativeRepoPath, CancellationToken token)
         {
             if (s_probed) return null;
+            // v0.10.0 审查 C11：「检查 + 赋值」原本隔着两个 await（进门读 s_probed、探完才置位），
+            // 并发首刷时两条线程都看见没探过 ⇒ 各发一遍三路探路（六次请求）。
+            // 判据只允许一处（《CS2 Mod Dev》硬规则 12/17），这里改成进门先抢探路权：
+            // 抢不到的那条**立刻**返回 null，调用方照常走轮转请求，不等、也不重复探。
+            if (Interlocked.Exchange(ref s_probeClaim, 1) != 0) return null;
             string[] mirrors;
             lock (s_gate) mirrors = Mirrors;
-            if (mirrors.Length == 0) return null;
+            if (mirrors.Length == 0) { Interlocked.Exchange(ref s_probeClaim, 0); return null; }
 
             var tasks = new Task<byte[]>[mirrors.Length];
             for (int i = 0; i < mirrors.Length; i++) tasks[i] = ProbeOneAsync(mirrors[i], relativeRepoPath, token);
@@ -142,9 +148,14 @@ namespace BlueprintHub.Platform
                 byte[] r = done.Status == TaskStatus.RanToCompletion ? done.Result : null;
                 if (r != null && r.Length > 0) { winner = r; winIdx = Array.IndexOf(tasks, done); break; }
             }
-            if (winner == null) return null;               // 三条都不通：留给正式请求去降级
+            if (winner == null)
+            {
+                // 三条都不通：留给正式请求去降级，并把探路权还回去 —— 下次开面板还得再探一次
+                Interlocked.Exchange(ref s_probeClaim, 0);
+                return null;
+            }
             lock (s_gate) s_mirror = winIdx;
-            s_probed = true;
+            s_probed = true;              // 探路权就一直握着：探成过一次就不必再探（s_probeClaim 不再回 0）
             BlueprintHubMod.log.Info("镜像探路：" + mirrors[winIdx] + " 最快");
             return winner;
         }
@@ -349,7 +360,13 @@ namespace BlueprintHub.Platform
                 string root = Path.GetFullPath(DevCatalogDir);
                 if (!Directory.Exists(root)) return null;
                 string cand = Path.GetFullPath(Path.Combine(root, rel));
-                // 只允许落在 dev-catalog 里面：拼出来的绝对路径必须在根下（挡 .. 跳出）
+                // 只允许落在 dev-catalog 里面：拼出来的绝对路径必须在根下（挡 .. 跳出）。
+                // v0.10.0 审查 C5：前缀比对必须带上**尾分隔符** —— 少了它，
+                // 与 dev-catalog 同级、名字以它开头的目录（dev-catalog-evil）也算「在根下」并通过。
+                // 触发条件只有开发者机器上有那份目录，玩家机器恒不触发，属于硬化，不是线上漏洞。
+                if (root[root.Length - 1] != Path.DirectorySeparatorChar
+                    && root[root.Length - 1] != Path.AltDirectorySeparatorChar)
+                    root += Path.DirectorySeparatorChar;
                 if (!cand.StartsWith(root, StringComparison.OrdinalIgnoreCase)) return null;
                 return File.Exists(cand) ? cand : null;
             }

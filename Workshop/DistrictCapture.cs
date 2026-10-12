@@ -365,7 +365,26 @@ namespace BlueprintHub.Workshop
                         catch (Exception) { }
 
                         if (em.HasComponent<PrefabRef>(e))
-                            o.Asset = AddAsset(em, ps, em.GetComponentData<PrefabRef>(e).m_Prefab, kind, r);
+                        {
+                            Entity prefab = em.GetComponentData<PrefabRef>(e).m_Prefab;
+                            o.Asset = AddAsset(em, ps, prefab, kind, r);
+                            // v0.10.0 批次 B（需求 14）：把 prefab 上的**真实尺寸**带给面貌图渲染。
+                            // 只有这一处用：ObjectGeometryData.m_Size 不进 BPC1 编码（BpcCodec 不认识那三个字段），
+                            // 所以蓝图的哈希、跨玩家一致性、套用结果一条都不受影响 —— 它只影响"画得多高多宽"。
+                            // 判据：0 = 未知；负数与 >10000 米当没填（夹在采集侧，渲染侧还有一道夹，双保险）。
+                            // 成本：每个物体两次组件读，且只发生在玩家按「采集这块地」那一次遍历里，不在任何每帧路径上。
+                            try
+                            {
+                                if (prefab != Entity.Null && em.HasComponent<ObjectGeometryData>(prefab))
+                                {
+                                    float3 sz = em.GetComponentData<ObjectGeometryData>(prefab).m_Size;
+                                    if (sz.x > 0f && sz.x < 10000f) o.SizeXM = sz.x;
+                                    if (sz.z > 0f && sz.z < 10000f) o.SizeZM = sz.z;
+                                    if (sz.y > 0f && sz.y < 10000f) o.HeightM = sz.y;
+                                }
+                            }
+                            catch (Exception) { /* 读不到就留 0=未知，VizSvg 按种子的视觉尺寸画，绝不因此漏画一栋楼 */ }
+                        }
 
                         int objIdx = c.Objects.Count;
                         c.Objects.Add(o);

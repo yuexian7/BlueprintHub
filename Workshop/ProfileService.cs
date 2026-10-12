@@ -141,6 +141,13 @@ namespace BlueprintHub.Workshop
             bool known = false;
             try
             {
+                // v0.10.0 审查 C12：全库**唯一**一处 sync-over-async，写在这里是有意留下的，别再当 bug 改：
+                // 这段跑在个人页的后台线程（线程池），不是主线程 —— 阻塞的是「一次读档名的等待」，
+                // 帧时间与模拟速度都不沾（需求 8 的红线在别处）。
+                // 改成 async 链要动整条 ProfileService 的调用形状（Refresh 是同步入口、由桥层起线程调），
+                // 换来的只有代码好看；而它已经有 5 分钟限流 + 12 秒超时 + CancellationToken 三道闸，
+                // 卡住的量级 = 一次 HTTP 请求，最坏情况就是这一屏的「工坊上的署名」晚一点出现。
+                // 超时收在 WorkshopClient 那一层（统一 TuneServicePoints），这里不再自定一个等待上限。
                 string text = WorkshopClient.GetTextAsync("profiles/" + key + ".json", token)
                     .GetAwaiter().GetResult();
                 if (!string.IsNullOrEmpty(text) && text.Length < 64 * 1024)

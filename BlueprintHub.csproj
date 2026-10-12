@@ -115,6 +115,13 @@
 		<Reference Include="Unity.Entities"><Private>false</Private></Reference>
 		<Reference Include="Unity.Mathematics"><Private>false</Private></Reference>
 		<Reference Include="System.Net.Http"><Private>false</Private></Reference>
+		<!--
+		  v0.10.0 需求 12：「从 Windows 资源管理器选封面/截图」走 WinForms 的 OpenFileDialog 包装，
+		  不自己 P/Invoke GetOpenFileNameW（OPENFILENAME 结构体布局写错=内存破坏，稳定性红线）。
+		  取证：本机游戏目录里确实带着 Cities2_Data\Managed\System.Windows.Forms.dll（2026-10-13 列目录），
+		  所以这条引用不需要玩家下载任何东西，运行时一定解析得到；Private=false 保证它不进我们的包。
+		-->
+		<Reference Include="System.Windows.Forms"><Private>false</Private></Reference>
 	</ItemGroup>
 
 	<ItemGroup>

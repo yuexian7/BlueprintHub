@@ -340,27 +340,30 @@ namespace BlueprintHub.Systems.UI
                     case "detail": OpenDetail(svc, arg); break;
                     case "profile": OpenProfile(); break;
                     case "lib": ToggleLibrary(); break;
+                    // v0.10.0 需求 13 / 审查 C2：详情页那颗「已下载的蓝图」不走 toggle。
+                    // 原先它也发 cmd("lib")，而 ToggleLibrary 只换数据源、**不改 m_View** ——
+                    // 玩家人在详情页，点下去之后数据切了、画面没切，看起来就是「这颗按钮点不进去」。
+                    // 0.9.0 需求 5 承诺的「点它直接进本机下载页」因此从未真的达成过。
+                    // 左栏那颗仍然保持 toggle 语义（人在列表页，换池子就是它该做的事）。
+                    case "libgo": OpenLibrary(); break;
                     case "back": GoList(); break;
                     // 0.5.5 需求 4 / 0.8.0 需求 2·3：那颗按钮 = 进上传视图；带参数 = 编辑某一张已有蓝图
                     case "upform": OpenUpload(arg); break;
                     case "pick": PickDistrict(arg); break;
                     case "districts": RescanDistricts(); break;
 
-                    // ---- 需求 5：截图收件（封面 / 缩略图两个口，走游戏自己的文件浏览器）----
-                    // 0.9.0 需求 8：默认走**面板内部的截图选择器**（列 persistentDataPath/Screenshots）。
-                    //   shots       = 打开选择器时让 C# 扫一次目录（后台线程，结果进 uploadview.shotpick）
-                    //   shotpick    = 点了一行：arg = 「序号|1封面 0截图」→ 复用 AddShot 那条已有收件路
-                    //   shotcover / shotthumb = 玩家明确要「从别处选」时的兜底（原来的系统文件浏览器）
-                    case "shots": ShotPicker.Refresh(); Bump(); break;
-                    case "shotpick": PickShotFromPicker(arg); break;
-                    case "shotcover": RequestShot(true); break;
-                    case "shotthumb": RequestShot(false); break;
+                    // ---- 需求 5 → 0.9.0 需求 8 → **v0.10.0 需求 12**：截图收件走 Windows 资源管理器 ----
+                    // 一条命令两个口：arg = "1" 挑封面（单选）、"0" 挑截图（多选，最多剩余额度）。
+                    // 0.9.0 那套面板内截图列表（shots / shotpick）与游戏的 DirectoryBrowserPanel 兜底
+                    //（shotcover / shotthumb）三条命令一起退场，Workshop/ShotPicker.cs 整个删掉 ——
+                    // 作者点名的就是「不要游戏内部的文件选择器」，留两条路等于把那条他不要的留在包里。
+                    case "shotfiles": PickShotFiles(arg); break;
                     case "shotdel": RemoveShot(arg); break;
                     case "shotmove": MoveShot(arg); break;
 
                     // ---- 0.9.0 需求 10：左边那张 3D 面貌图 ----
                     // 两条都不加新绑定：桥接口形状是冻结的（README 最后一行），只在 OnCmd 里加分支。
-                    case "vizregen": Workshop.DistrictViz.Regen(EffectiveDistrict()); Bump(); break;
+                    case "vizregen": Workshop.DistrictViz.Regen(EntityManager, EffectiveDistrict()); Bump(); break;
                     case "coverviz":
                         {
                             // 按下就是「封面 = 左边那张」，一个字节都不转（同一份文件）
@@ -402,7 +405,10 @@ namespace BlueprintHub.Systems.UI
                     case "submit": SubmitForm(arg); break;
                     // 0.6.0：个人页改昵称。落本机 + 记待发布档；上服务器走 ingest-draft 那条作者搬运路
                     case "nick": SaveNickname(arg); break;
-                    case "nickcancel": UploadService.Reset(); break;
+                    // v0.10.0 撤掉 "nickcancel" 这一条：前端从来没发过它（全仓库搜 cmd("nickcancel") 零命中），
+                    // 而它写的是 UploadService.Reset() —— 一旦哪天有人把它接上，玩家正在填的上传表单
+                    // 会被「取消改昵称」这个动作整个清空（名字、简介、已选的图全没），正好是 0.9.0 需求 4
+                    // 修过的那类「填到一半没了」。昵称的编辑态是纯前端状态，取消就该只在前端收。
                     // 0.8.0 需求 9：退出登录。带二次确认，且说清这是**整个游戏的**平台登出，不只本模组
                     case "logout": AskConfirm("logout", "LOGOUT_TITLE", "LOGOUT_BODY"); break;
                     case "confirm": ResolveConfirm(arg); break;
@@ -459,6 +465,10 @@ namespace BlueprintHub.Systems.UI
             // 为什么要有它：表单值归 C# 存（需求 3：前端不留第二份状态），但玩家换类型不该顺手生成一张草稿。
             if (mode == "form")
             {
+                // 需求 10：这一条同时是「玩家到底动过名字没有」唯一的判据处。
+                // 判据必须是**值不一样**而不是「收到过 form」：区名回填之后输入框失焦照样会把同一个值发回来
+                // （换类型、点空白处都走这条），一律置位就等于「刚跟过去一次名字，从此再也不跟了」。
+                if (name != UploadService.FormName) UploadService.FormNameTouched = true;
                 UploadService.FormName = name;
                 if (!string.IsNullOrEmpty(cat)) UploadService.FormCategory = cat;
                 UploadService.FormDesc = desc;
@@ -532,13 +542,19 @@ namespace BlueprintHub.Systems.UI
             // 于是从区面板点下去 = 状态换了而画面没开 = 玩家看到的「点了没反应」。
             SetVisible(true);
             RescanDistricts();
-            ShotPicker.Refresh();   // 0.9.0 需求 8：进上传视图就预热截图列表（后台线程扫，不卡打开）
-            // 0.9.0 需求 10：每次点那颗上传按钮，左边重新出一幅 3D 面貌图（新的种子 = 新的样子）。
-            // Request 只记一个请求，重活由 GetState 那边的 DistrictViz.Tick 在**下一帧**做 ——
-            // 点按钮这一帧只改状态，面板立刻就开。
+            // v0.10.0 需求 12：这里原来是 `ShotPicker.Refresh()`（面板内那份截图目录列表），
+            // 收件改走资源管理器之后那份列表整个退场，进来什么都不用预热 ——
+            // 少一次后台扫盘，也少一处「玩家没点选图却已经在读他的图片目录」的隐私面。
+            // 0.9.0 需求 10 + v0.10.0 需求 15：**按需**出图。
+            // 0.9.0 这里是无条件 `Request`：每按一次上传按钮、每回一次表单，都把这块地的四叉树重采一遍、
+            // 把那张 SVG 重画一遍 —— 作者点名的「渲染后不要自动重新渲染」「草稿箱点击不重新生成」就是这个。
+            // Ensure 只在「没有图 / 换了区 / 手上那张的文件已经不在了」时才真的发起（判据见 Bpc.VizGate）。
+            // 需求 12「每次点击都是独立的新蓝图」不受影响：那是 bpId（OpenNew 每次新分配），与这张预览图无关。
             if (string.IsNullOrEmpty(bpId)) UploadService.OpenNew(NextCategory());
             else PrepareEdit(bpId);
-            Workshop.DistrictViz.Request(EffectiveDistrict());
+            string dname = EffectiveDistrictName();
+            if (dname.Length > 0) UploadService.ApplyDistrictName(dname);   // 需求 10：默认名跟着区名
+            Workshop.DistrictViz.Ensure(EntityManager, EffectiveDistrict());
             m_View = "upload";
             Bump();
         }
@@ -609,14 +625,47 @@ namespace BlueprintHub.Systems.UI
             if (i < 0 || i >= m_Districts.Count || m_Districts[i] == null) return;
             m_PickedDistrict = m_Districts[i].Ent;
             UploadService.ReadyDistrict = m_PickedDistrict;
-            // 0.9.0 需求 10：换一块地就换一幅面貌图（新的种子）。Request 只是记下请求，
-            // 采集在下一帧由 DistrictViz.Tick 做，画图在后台线程 —— 这一下点击不卡。
-            Workshop.DistrictViz.Request(m_PickedDistrict);
+            // 需求 10：换一块地 = 默认名换成那块地的名字，但**只在玩家没自己起过名字的时候**
+            // （判据是 UploadService.FormNameTouched 那一格，理由写在那里）。
+            UploadService.ApplyDistrictName(m_Districts[i].Name ?? string.Empty);
+            // 0.9.0 需求 10 + v0.10.0 需求 15：换一块地就换一幅面貌图。
+            // 「换了区」正是 Ensure 该放行那一支（签名不一样 → 真的重采重画）；
+            // 而对**同一块地**重复点一次，Ensure 什么都不做 —— 重采是主线程重活，白跑一次就卡一次（需求 8）。
+            Workshop.DistrictViz.Ensure(EntityManager, m_PickedDistrict);
             BlueprintHubMod.log.Info("表单换块地：" + m_Districts[i].Name + "（" + m_Districts[i].AreaU + "u）");
             Bump();
         }
 
         private Unity.Entities.Entity m_PickedDistrict = Unity.Entities.Entity.Null;
+
+        /// <summary>
+        /// 这一屏表单上「这块地叫什么、多大」的**唯一出处**：玩家在下拉里挑的那一块优先，
+        /// 否则就是他现在选中的那一个区（<c>DistrictUploadSection</c> 每帧维护的那份）。
+        /// 需求 10 的默认名、界面上的区名与面积数字都读这里 —— 两处各算一次迟早对不上
+        /// （0.8.0 那条「按钮上还是上一块的面积」就是这么来的）。
+        /// </summary>
+        private void EffectiveDistrictInfo(out string name, out long areaU)
+        {
+            name = DistrictUploadSection.ReadyName ?? string.Empty;
+            areaU = DistrictUploadSection.ReadyAreaU;
+            if (m_PickedDistrict == Unity.Entities.Entity.Null) return;
+            for (int i = 0; i < m_Districts.Count; i++)
+            {
+                var o = m_Districts[i];
+                if (o == null || o.Ent != m_PickedDistrict) continue;
+                name = o.Name ?? string.Empty;
+                areaU = o.AreaU;
+                return;
+            }
+        }
+
+        /// <summary>只要名字的那一处（需求 10 的默认名）。</summary>
+        private string EffectiveDistrictName()
+        {
+            string n; long u;
+            EffectiveDistrictInfo(out n, out u);
+            return n ?? string.Empty;
+        }
 
         /// <summary>
         /// 这一屏「当前算作采集对象」的那块地：玩家在下拉里挑的那块优先，
@@ -630,82 +679,69 @@ namespace BlueprintHub.Systems.UI
             catch (Exception) { return Unity.Entities.Entity.Null; }
         }
 
-        // ---------------- 0.8.0 需求 5：截图收件（用游戏自己的文件浏览器）----------------
+        // ---------------- 需求 5 → v0.10.0 需求 12：截图收件走 Windows 资源管理器 ----------------
 
         /// <summary>
-        /// 弹游戏的文件浏览器选一张图。用官方 <c>DirectoryBrowserPanel</c> 而不是自建列表的理由：
-        /// 它本来就支持 pickFiles + 扩展名白名单（FACT：research/dumps-apply/Game.UI.Editor.DirectoryBrowserPanel.cs:75
-        /// 构造参数 <c>(directory, root, watchChanges, pickFiles, onSelect, onCancel, fileExtensions)</c>），
-        /// 玩家看到的就是游戏原生的那一层「选择文件」，而我们一行文件遍历代码都不必写（也就不必有目录遍历的 bug）。
-        /// **实机要盯的第一条**：这一套在 <c>Game.UI.Editor</c> 命名空间下（编辑器/Modding Tool 那层的面板）。
-        /// 零售版里系统对象能拿到（<c>GetOrCreateSystemManaged</c> 不要求它已经在跑），但 <c>activePanel</c>
-        /// 到底会不会被渲染出来只有真机能回答。真不行就换路线：让玩家把图丢进一个固定目录，
-        /// 界面列那个目录里的图片给他挑 —— 遍历代码我们自己在后台线程写，绝不放主线程（需求 8）。
-        /// 现在这条路失败时是 `SHOT_FAIL` 一句提示 + 日志一行，表单维持原样，不会崩也不会吞掉已经填好的字段。
+        /// 弹一次 Windows 资源管理器收图（需求 12，作者原话「从资源管理器选，一次多张、最多 7 张，
+        /// 不是游戏内部文件选择器」）。
+        ///
+        /// 三条路的取舍（为什么不是 0.9.0 那两个）：
+        ///  · <c>Game.UI.Editor.DirectoryBrowserPanel</c>（0.8.0）与面板内自列目录（0.9.0）都不是资源管理器，
+        ///    作者实机看过之后点名要换掉；
+        ///  · 原生对话框必须**在主线程**弹（WinForms 的消息循环），而 <c>OnCmd</c> 正是主线程跑的路径，
+        ///    不需要跨线程调度，也不会把 COM/窗口站的状态带到别的线程上；
+        ///  · 弹出来那一段时间游戏帧是停的（原生模态循环）。这是**玩家自己按下去的一次动作**，
+        ///    不是每帧/定时成本，而且取消就在原地等 —— 与《性能红线》里「不许有轮询/每帧重活」不冲突。
+        ///    会停的是渲染与模拟帧，不是存档写入（存档那条路本来就不在这条路上）。
+        ///
+        /// arg = "1" → 挑封面（**单选**：封面只有一张，多选了也只能用第一张，那就别给一个会让人误会的多选框）；
+        ///       其它 → 挑截图（**多选**，上限按表单里还没占掉的额度算）。
         /// </summary>
-        private void RequestShot(bool cover)
+        private void PickShotFiles(string arg)
         {
-            try
+            bool cover = arg == "1";
+            int max = cover ? 1 : System.Math.Max(0, UploadService.MAX_THUMBS - UploadService.Thumbs.Count);
+            if (!cover && max == 0)
             {
-                Game.UI.Editor.EditorPanelUISystem eps =
-                    World.GetOrCreateSystemManaged<Game.UI.Editor.EditorPanelUISystem>();
-                if (eps == null) { Toast("SHOT_FAIL", "warn"); return; }
-
-                string start = ShotStartDir();
-                var panel = new Game.UI.Editor.DirectoryBrowserPanel(
-                    start,                              // 起始目录：游戏的截图目录，没有就整个盘的根
-                    null,                               // root = null → 不限制深度，玩家可以走到任何一处（照片存在哪是玩家的事）
-                    false,                              // 不监视目录变化：这一层只用一次， watchers 是纯负担
-                    true,                               // pickFiles
-                    (picked) => OnShotPicked(picked, cover),
-                    () => { /* 取消：什么都不做，表单维持原样 */ },
-                    SHOT_EXTENSIONS);
-                eps.activePanel = panel;
+                Toast("SHOT_FULL", "warn");       // 已经收满：一句话挡住，不弹一个注定什么都收不进的对话框
+                return;
             }
-            catch (Exception ex)
+
+            string[] files = Platform.NativeOpenDialog.PickImages(ShotStartDir(), max);
+            if (files == null || files.Length == 0)
             {
-                BlueprintHubMod.log.Warn("文件浏览器: " + ex.GetType().Name + " " + ex.Message);
-                Toast("SHOT_FAIL", "warn");
+                // null = 取消或对话框失败。两种情况给的反馈是同一句「没拿到图片」，
+                // 因为对玩家来说要做的动作一样：再看一眼是不是选错了/没选。表单其余部分维持原样。
+                if (files == null) Toast("SHOT_FAIL", "warn");
+                Bump();
+                return;
             }
-        }
 
-        private static readonly string[] SHOT_EXTENSIONS = { ".png", ".jpg", ".jpeg" };
+            string firstErr = string.Empty;
+            int added = 0;
+            for (int i = 0; i < files.Length; i++)
+            {
+                string err = UploadService.AddShot(files[i], cover);
+                if (err.Length == 0) { added++; if (cover) break; }   // 封面只要一张，收到就收工
+                else if (firstErr.Length == 0) firstErr = err;
+            }
 
-        private void OnShotPicked(string path, bool cover)
-        {
-            string err = UploadService.AddShot(path, cover);
-            if (err.Length == 0) Toast("SHOT_OK", "ok");
-            else Toast(err == "too-big" ? "SHOT_TOO_BIG" : err == "full" ? "SHOT_FULL" : "SHOT_FAIL", "warn");
+            if (added > 0 && firstErr.Length == 0) Toast("SHOT_OK", "ok");
+            else if (added > 0) Toast(ErrToShotSlug(firstErr), "warn");   // 收到一部分，同时照实说有一句没收到
+            else Toast(firstErr.Length > 0 ? ErrToShotSlug(firstErr) : "SHOT_FAIL", "warn");
+            BlueprintHubMod.log.Info("资源管理器收件：" + files.Length + " 个里收下 " + added + " 个（cover=" + (cover ? "1" : "0") + "）");
             Bump();
         }
 
-        /// <summary>面板内截图选择器：点了一行。arg = 「序号|1封面 0截图」。</summary>
-        private void PickShotFromPicker(string arg)
+        /// <summary>AddShot 的英文键 → 词条 slug。判据只在 <see cref="UploadService.AddShot"/> 那一处，这里只是翻译。</summary>
+        private static string ErrToShotSlug(string err)
         {
-            try
-            {
-                int sep = arg.IndexOf('|');
-                int index = -1;
-                bool cover = false;
-                if (sep > 0)
-                {
-                    int.TryParse(arg.Substring(0, sep), System.Globalization.NumberStyles.Integer,
-                        System.Globalization.CultureInfo.InvariantCulture, out index);
-                    cover = arg.Substring(sep + 1) == "1";
-                }
-                string err = ShotPicker.Pick(index, cover);
-                if (err.Length == 0) Toast("SHOT_OK", "ok");
-                else Toast(err == "too-big" ? "SHOT_TOO_BIG" : err == "full" ? "SHOT_FULL" : "SHOT_FAIL", "warn");
-            }
-            catch (Exception ex)
-            {
-                BlueprintHubMod.log.Warn("ShotPicker.Pick: " + ex.GetType().Name);
-                Toast("SHOT_FAIL", "warn");
-            }
-            Bump();
+            if (err == "too-big") return "SHOT_TOO_BIG";
+            if (err == "full") return "SHOT_FULL";
+            return "SHOT_FAIL";       // bad-file / io 都归这一句
         }
 
-        /// <summary>起始目录：Photo Mode 落盘的那一处优先（玩家最常去），不存在就退回模组的持久目录。</summary>
+        /// <summary>起始目录：Photo Mode 落盘的那一处优先（玩家最常去），不存在就退回游戏的持久目录。</summary>
         private string ShotStartDir()
         {
             try
@@ -803,14 +839,39 @@ namespace BlueprintHub.Systems.UI
             }
         }
 
+        /// <summary>
+        /// 左栏那颗（需求 6）：在「工坊」与「本机已下载」之间来回切。
+        /// 人已经站在列表页上，所以只需要换数据源 —— 这是 toggle 语义唯一该留的地方。
+        /// </summary>
         private void ToggleLibrary()
         {
             m_Lib = !m_Lib;
+            PrepareLibrary(m_Lib);
+            Bump();
+        }
+
+        /// <summary>
+        /// 详情页那颗「已下载的蓝图」（v0.10.0 需求 13 / 审查 C2）：它得真的把人带进本机库**那一屏**。
+        /// 0.9.0 让它复用了 cmd("lib")，而那条只改 <c>m_Lib</c> 不改 <c>m_View</c> ——
+        /// 于是数据源换了、画面还停在详情页，玩家看到的症状就是「这颗点不进去」。
+        /// 这里明确不 toggle：已经在库里时再点一次也不该被扔回工坊。
+        /// </summary>
+        private void OpenLibrary()
+        {
+            m_Lib = true;
+            m_View = "list";
+            DetailService.Close();            // 与 GoList 同一条收尾：掐掉在飞的 meta 请求，别让它回来时把列表页撑重画
+            PrepareLibrary(true);
+            Bump();
+        }
+
+        /// <summary>两条路共用的那半步：回到第 1 页 + 要进库就先扫一次盘（本机库那份是磁盘上的，可能被别人删过）。</summary>
+        private void PrepareLibrary(bool on)
+        {
             CatalogService svc = CatalogService.Ensure();
             svc.SetPage(1);
-            if (m_Lib) LibraryService.RefreshFromDisk();
-            BlueprintHubMod.log.Info("列表数据源：" + (m_Lib ? "本机已下载" : "工坊"));
-            Bump();
+            if (on) LibraryService.RefreshFromDisk();
+            BlueprintHubMod.log.Info("列表数据源：" + (on ? "本机已下载" : "工坊"));
         }
 
         // ---------------- 0.8.0 需求 9：二次确认（登出）----------------
@@ -831,34 +892,30 @@ namespace BlueprintHub.Systems.UI
 
         /// <summary>
         /// 「确认」按下：目前是登出这一条。
-        /// FACT（research/api-PlatformManager.txt:785）：<c>PlatformManager.SignOut()</c> 存在且是 public async Task，
-        /// 它转给 <c>m_PrincipalPlatform.SignOut()</c> —— 也就是说这是**整个游戏的**平台登出，不是模组自己的会话。
-        /// 界面上那句确认文案必须与这个事实一致（我们不能假装只退了模组）。
+        ///
+        /// v0.10.0 需求 11：整条动作交回 <see cref="Platform.AccountKit.SignOut"/>，这里只管「人往哪走」与「说一句」。
+        /// 为什么搬走（审查 C1 的后半）：判据需要知道「这次退出是玩家要求的」这一格上下文，
+        /// 而那一格必须与读平台态的 <c>AccountKit.Tick</c> 待在同一个类里 —— 留在桥层就等于把判据劈成两半，
+        /// 下一轮又会有人只改一边。
+        /// FACT（research/api-PlatformManager.txt:785）：<c>PlatformManager.SignOut()</c> 转给
+        /// <c>m_PrincipalPlatform.SignOut()</c> —— 这是**整个游戏的**平台登出，不是模组自己的会话，
+        /// 界面上那句确认文案与这个事实一致（我们不假装只退了模组）。
         /// </summary>
         private void ResolveConfirm(string id)
         {
             if (id != m_ConfirmId) { CloseConfirm(); return; }
             CloseConfirm();
             if (id != "logout") return;
-            try
-            {
-                var t = Colossal.PSI.Common.PlatformManager.instance != null
-                    ? Colossal.PSI.Common.PlatformManager.instance.SignOut() : null;
-                if (t != null) t.ContinueWith(x =>
-                {
-                    if (x.IsFaulted) BlueprintHubMod.log.Warn("SignOut 任务异常");
-                    Platform.AccountKit.ForceCheck();
-                    BumpIfAny();
-                });
-                else BlueprintHubMod.log.Warn("SignOut：平台管理器还没起来");
-                GoList();     // 需求 9：退出登录之后回到首页
-                Toast("LOGOUT_DONE", "ok");
-            }
+            bool called = false;
+            try { called = Platform.AccountKit.SignOut(); }
             catch (Exception ex)
             {
                 BlueprintHubMod.log.Warn("SignOut: " + ex.GetType().Name + " " + ex.Message);
-                Toast("LOGOUT_FAIL", "warn");
+                called = false;
             }
+            GoList();      // 需求 9 + 11：退出登录之后回到首页（不留在一张已经没有权限的个人页上）
+            if (called) Toast("LOGOUT_DONE", "ok");
+            else Toast("LOGOUT_FAIL", "warn");
             Bump();
         }
 
@@ -950,6 +1007,14 @@ namespace BlueprintHub.Systems.UI
             }
 
             CatalogService svc = CatalogService.Instance;
+            // v0.10.0 审查 C4：后台线程交回来的新数据要在这里（主线程）算成这一屏的结果，
+            // 而且必须**在算 seq 之前** —— 反过来的话会有一帧「Status 已经 ready、卡片还是上一页」。
+            // 没有欠账时它只是一次整数比较（这条 getter 每帧跑，性能红线）。
+            if (svc != null)
+            {
+                try { svc.PumpRecompute(); }
+                catch (Exception ex) { BlueprintHubMod.log.Warn("catalog pump: " + ex.GetType().Name); }
+            }
             int seq = (svc == null ? 0 : svc.Seq) * 4 + (Visible ? 2 : 0);
             int opacity = (int)Math.Round(BlueprintHubSetting.s_PanelOpacity * 100f);
             seq += opacity;
@@ -1303,19 +1368,9 @@ namespace BlueprintHub.Systems.UI
                 w.Str("desc", UploadService.FormDesc ?? string.Empty);
                 w.Str("created", UploadService.FormCreated ?? string.Empty);
 
-                // 这块地：优先玩家在下拉里挑的那一块，其次就是他现在选中的那一个区
-                Unity.Entities.Entity target = UploadService.ReadyDistrict;
-                string dname = DistrictUploadSection.ReadyName ?? string.Empty;
-                long du = DistrictUploadSection.ReadyAreaU;
-                for (int i = 0; i < m_Districts.Count; i++)
-                {
-                    var o = m_Districts[i];
-                    if (o != null && o.Ent == m_PickedDistrict && m_PickedDistrict != Unity.Entities.Entity.Null)
-                    {
-                        dname = o.Name; du = o.AreaU;
-                        break;
-                    }
-                }
+                // 这块地叫什么、多大：唯一出处（需求 10 的默认名与这里必须同源，不然界面与表单会各说一个区）
+                string dname; long du;
+                EffectiveDistrictInfo(out dname, out du);
                 w.Str("districtName", dname);
                 w.Num("areaU", du);
                 w.Str("tiles", du > 0L
@@ -1366,27 +1421,10 @@ namespace BlueprintHub.Systems.UI
                 w.Num("shotMaxKb", UploadService.MAX_THUMB_BYTES / 1024L);
                 w.Str("shotErr", UploadService.ShotError ?? string.Empty);
 
-                // 0.9.0 需求 8：面板内截图选择器 —— 只发名字/大小/多久以前，完整路径不进 JSON
-                //（路径只留在 C# 侧喂 AddShot，跨到 JS 边界就是多一份玩家本机文件的暴露面）。
-                // err: ""=正常 ready / missing=目录不存在 / io=读失败 / scan=后台还在扫
-                w.Str("pickErr", ShotPicker.Err);
-                w.Bool("pickScan", ShotPicker.Scanning);
-                w.Num("pickTotal", ShotPicker.Total);
-                w.BeginArr("picks");
-                {
-                    var items = ShotPicker.Items;
-                    for (int i = 0; i < items.Count; i++)
-                    {
-                        var e = items[i];
-                        w.BeginObj();
-                        w.Num("i", i);
-                        w.Str("name", e.Name ?? string.Empty);
-                        w.Str("kb", ShotPicker.Kb(e.Bytes));
-                        w.Num("days", ShotPicker.DaysAgo(e.MtimeMs));
-                        w.End();
-                    }
-                }
-                w.End();
+                // v0.10.0 需求 12：0.9.0 那份「面板内截图选择器」的四个字段（pickErr / pickScan /
+                // pickTotal / picks）整块撤掉 —— 收件改成直接弹 Windows 资源管理器，
+                // C# 侧不再扫玩家的图片目录，也就不必把一串文件名送过 JS 边界。
+                // 少一条后台扫盘、少一处「没点选图却已经在读他的目录」，桥层 JSON 也瘦一圈。
 
                 w.Str("loggedIn", Platform.AccountKit.LoggedIn ? "1" : "0");
                 // 采集/落盘的结果只在这一屏以 toast 的形式出现，不再变成贴在按钮上的常驻文字（需求 2）

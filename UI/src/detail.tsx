@@ -303,10 +303,12 @@ export const DetailBody = ({ st, t }: { st: UiState; t: Translate }) => {
               ? <div className="bph-btn bph-btn-warn" onClick={() => cmd("applyundo")}><span>{t("APPLY_UNDO")}</span></div>
               : null}
             <div className="bph-spacer" />
-            {/* 需求 1（0.9.0）：下载完之后这颗「已下载的蓝图」是玩家唯一的去处，
-                所以它不能和「编辑」长得一样 —— 用左栏那颗同一套强调色，一点就进本机库那一屏。 */}
+            {/* 需求 1（0.9.0）+ v0.10.0 需求 13：下载完之后这颗「已下载的蓝图」是玩家唯一的去处，
+                所以它不能和「编辑」长得一样 —— 用左栏那颗同一套强调色。
+                命令从 cmd("lib") 换成 cmd("libgo")：那条是 toggle（只换数据源，人还停在详情页 = 点了没反应，
+                这就是作者报「还是点不进去」的根因），这一颗要的是「进本机库那一屏」。 */}
             {d.downloaded
-              ? <div className="bph-btn bph-btn-lib" onClick={() => cmd("lib")}>
+              ? <div className="bph-btn bph-btn-lib" onClick={() => cmd("libgo")}>
                 <IconBox size={13} /><span>{t("BTN_LIBRARY")}</span></div>
               : null}
           </div>

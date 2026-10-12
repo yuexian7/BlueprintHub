@@ -58,13 +58,54 @@ namespace BlueprintHub.Workshop
         public static string FormCategory = string.Empty;
         public static string FormDesc = string.Empty;
 
+        /// <summary>
+        /// 「蓝图名称默认跟着区域名称」（v0.10.0 需求 10）。
+        ///
+        /// 为什么要这一格：需求原话是「默认 = 区域名称，换区时跟着变；玩家改过就不再跟」。
+        /// 「跟着变」与「不再跟」是同一条状态位的两面，而这块状态**只能有一份、必须在 C#**
+        /// （前端各存一份就会分叉，0.3.x 的透明度是前车之鉴）。
+        ///  · <b>false</b> = 这张表单的名字还没被人碰过 → <see cref="ApplyDistrictName"/> 会把区名填进去；
+        ///  · <b>true</b>  = 玩家自己动过手 → 之后换区也不再覆盖。
+        /// 判「动过手」的地方只有一处：<c>SubmitForm</c> 的 "form" 分支里，前端交回来的名字与 C# 存的**不一样**
+        /// （不一样才置位）。为什么不能「收到 form 就置位」：区名回填之后前端会照常把同一个值发回来
+        /// （失焦、换类型都走那条），一律置位就等于「刚跟过去一次名，之后就再也不跟了」。
+        ///
+        /// 编辑已有蓝图（<see cref="OpenForEdit"/>）一律置 true：那张蓝图本来就有名字，
+        /// 「跟着区名」只对**新建**的表单有意义，不然点一下「编辑」就把作者起的名字冲成区名。
+        /// </summary>
+        public static bool FormNameTouched;
+
+        /// <summary>
+        /// 需求 10 的「跟着区名」这一步：没被玩家碰过、且这张表单是新建的，就把区名当作默认名。
+        /// 区名为空（存档里量不出这块地）时什么都不做 —— 留空比填一个假名字好，
+        /// 而且 <c>Save()</c> 那边本来就有兜底（空名退 "Blueprint"）。
+        /// </summary>
+        /// <param name="districtName">区名：玩家自己起的，**原样用**（需求 5：玩家数据不翻译、不加工）。</param>
+        public static void ApplyDistrictName(string districtName)
+        {
+            if (FormNameTouched) return;
+            if (Editing) return;
+            string d = districtName == null ? string.Empty : districtName.Trim();
+            if (d.Length == 0) return;
+            if (d == FormName) return;
+            FormName = Shorten(d, 64);      // 界面上 maxlength=64，与 meta 的 name 上限同口径
+            Bump();
+        }
+
         /// <summary>编辑时带来的原创建时间（ISO8601）；新建是空串，保存时用 now。</summary>
         public static string FormCreated = string.Empty;
 
         /// <summary>截图收件的三条上限（需求 5：正常照片 2 MB 左右，所以限制不能按缩略图那种几百 KB 定）。</summary>
         public const long MAX_COVER_BYTES = 2L * 1024L * 1024L;
         public const long MAX_THUMB_BYTES = 6L * 1024L * 1024L;
-        public const int MAX_THUMBS = 6;             // schema 的 screenshots 封顶 7 张，其中一张永远是模组自己画的那张
+        public const int MAX_THUMBS = 7;             // v0.10.0 需求 12：作者要「一次最多选 7 张」—— schema 的 screenshots 封顶正好是 7（封面走 meta.cover 那一个字段，不占这一列）
+
+        /// <summary>
+        /// 仓库里 screenshots 那一列的槽位数：**与数据面契约同值**（blueprinthub-workshop/schema/meta.schema.json
+        /// 的 screenshots.maxItems）。为什么单独列一个常量而不是直接复用 <see cref="MAX_THUMBS"/>：
+        /// 上限是契约说的，收几张是界面说的，两者今天相等、将来界面想收更少时**不该顺手把契约改了**。
+        /// </summary>
+        public const int REPO_SHOT_SLOTS = 7;
 
         /// <summary>一张已收进来的截图：暂存在临时目录（挂着 coui 主机的那份），保存时拷进草稿的 preview/。</summary>
         public sealed class Shot
@@ -123,11 +164,18 @@ namespace BlueprintHub.Workshop
             State = Phase.Idle;
             Detail = string.Empty;
             ShotError = string.Empty;
+            // v0.10.0 审查 C6：原先这里直接把 CoverShot 换成 NoShot，**没删那份副本** ——
+            // 于是玩家换一张封面、旧封面那张 png 一直躺在临时目录里等下一次 PurgeTemp。
+            // 删一张截图/挪一张截图都走 TryDeleteOld，放弃整张表单凭什么不删。
+            // （NoShot 那份 File 是空串，TryDeleteOld 自己会跳过，不用在这里判分支。）
+            TryDeleteOld(CoverShot);
             CoverShot = NoShot;
+            for (int i = 0; i < Thumbs.Count; i++) TryDeleteOld(Thumbs[i]);
             Thumbs.Clear();
             Editing = false;
             EditBpId = string.Empty;
             FormName = FormCategory = FormDesc = FormCreated = string.Empty;
+            FormNameTouched = false;      // 需求 10：新的一张表单重新开始跟区名
             Bump();
         }
 
@@ -158,6 +206,10 @@ namespace BlueprintHub.Workshop
             Editing = true;
             EditBpId = bpId;
             FormName = name ?? string.Empty;
+            // 需求 10：编辑一张**已有**蓝图时一律算「名字被人起过了」。
+            // 不置这一格的话，玩家点「编辑」进去再换个区，作者给这张蓝图起的名字会被区名顶掉 ——
+            // 而「默认名跟着区名」这条只对新建的表单有意义。
+            FormNameTouched = true;
             FormCategory = CatalogKit.IsKnownCategory(category) ? category : CatalogKit.CategoryIds[0];
             FormDesc = description ?? string.Empty;
             FormCreated = createdAt ?? string.Empty;
@@ -340,22 +392,36 @@ namespace BlueprintHub.Workshop
         /// <summary>删过/挪过之后把副本文件名重排成 t0..tN：仓库里的顺序按这个文件名走，界面上拖完必须一致。</summary>
         private static void RenumberThumbs()
         {
-            try
+            string id = string.IsNullOrEmpty(EditBpId) ? "form" : LocalLibrary.SafeSegment(EditBpId);
+            for (int i = 0; i < Thumbs.Count; i++)
             {
-                string id = string.IsNullOrEmpty(EditBpId) ? "form" : LocalLibrary.SafeSegment(EditBpId);
-                for (int i = 0; i < Thumbs.Count; i++)
+                // v0.10.0 审查 C10：逐张各包一层 try。原先整段共用一个 try，
+                // 一张挪不动（文件被 Cohtml 正显示着）就把后面所有张的重排一起放弃 ——
+                // 表现是「删了中间一张之后界面上的顺序和仓库里的顺序不一样」。
+                try
                 {
                     Shot s = Thumbs[i];
+                    if (s == null || s.File.Length == 0) continue;
                     string want = "shot-" + id + "-t" + i.ToString(CultureInfo.InvariantCulture) + s.Ext;
-                    if (Path.GetFileName(s.File) == want) continue;
+                    if (string.Equals(Path.GetFileName(s.File), want, StringComparison.OrdinalIgnoreCase)) continue;
                     string dst = Path.Combine(LocalLibrary.TempDir, want);
-                    if (File.Exists(dst)) { TryDeleteOld(s); s.File = dst; s.Url = "coui://" + LocalLibrary.CoverHost + "/" + want; continue; }
+
+                    // 目标位已经被占了：那一定是**另一张**截图的文件（名字里带序号，只有这一种来源）。
+                    // 原先这里写的是「删掉自己、把自己指向那个位置」⇒ 两张 Shot 同指一个文件，
+                    // 之后删掉其中一张会把另一张的图一起带走（C10 的原始症状）。
+                    // 现在按 Move 分支同一处理：先把占位那份删掉，再把自己的文件挪进去。
+                    // 删不动（正被显示）就什么都不动，维持原名 —— 顺序错一帧，比丢一张图便宜得多。
+                    if (File.Exists(dst))
+                    {
+                        try { File.Delete(dst); }
+                        catch (Exception) { continue; }
+                    }
                     File.Move(s.File, dst);
                     s.File = dst;
                     s.Url = "coui://" + LocalLibrary.CoverHost + "/" + want;
                 }
+                catch (Exception ex) { BlueprintHubMod.log.Warn("RenumberThumbs[" + i + "]: " + ex.GetType().Name); }
             }
-            catch (Exception ex) { BlueprintHubMod.log.Warn("RenumberThumbs: " + ex.GetType().Name); }
         }
 
         private static void TryDeleteOld(Shot s)
@@ -495,6 +561,9 @@ namespace BlueprintHub.Workshop
 
             // 预览文件清单：先封面（玩家给的照片优先，否则模组的 SVG），再按界面上的顺序排截图，
             // 模组图腾永远占一格 —— schema 的 screenshots 封顶 7 张，所以这里也按 7 张收。
+            // v0.10.0 需求 12：界面上可以收 7 张了，这一列的封顶跟着从「6 张截图 + 图腾」变成「7 个槽位」，
+            // 谁先占槽按界面上的顺序来（玩家的照片优先于模组画的示意），超出的那些**照实丢掉**而不是塞进仓库，
+            // 因为 schema 的 maxItems 是数据面契约，客户端多塞一张 = 工坊 builder 直接拒收整张蓝图。
             List<string> previewPaths = new List<string>();
             List<KeyValuePair<string, string>> previewWrites = new List<KeyValuePair<string, string>>();  // key = 仓库相对路径, value = 内容或源文件
             string coverPath;
@@ -511,7 +580,7 @@ namespace BlueprintHub.Workshop
             previewPaths.Add(coverPath);
 
             int slot = 1;
-            for (int i = 0; i < Thumbs.Count && slot < 7; i++)
+            for (int i = 0; i < Thumbs.Count && slot <= REPO_SHOT_SLOTS; i++)
             {
                 Shot s = Thumbs[i];
                 if (s.File.Length == 0) continue;
@@ -520,7 +589,7 @@ namespace BlueprintHub.Workshop
                 previewPaths.Add(p);
                 slot++;
             }
-            if (thumb.Length > 0 && slot < 7 && !EditingHasPlan(previewPaths))
+            if (thumb.Length > 0 && slot <= REPO_SHOT_SLOTS && !EditingHasPlan(previewPaths))
             {
                 // 模组画的那张示意：没被玩家的照片挤掉时，固定排在截图列表的第一格（shot-1）
                 string p = "preview/shot-" + slot.ToString(CultureInfo.InvariantCulture) + ".svg";
@@ -699,7 +768,28 @@ namespace BlueprintHub.Workshop
                 string root = LocalLibrary.DraftsDir;
                 string[] dirs = Directory.GetDirectories(root);
                 if (dirs.Length <= KEEP_DRAFTS) return;
-                Array.Sort(dirs, (a, b) => Directory.GetLastWriteTimeUtc(a).CompareTo(Directory.GetLastWriteTimeUtc(b)));
+
+                // v0.10.0 审查 C7：比较器里不许再调 Directory.GetLastWriteTimeUtc。
+                // Array.Sort 的比较次数是 O(n log n)，每一次比较打**两趟**盘上元数据 ——
+                // 草稿箱封顶 12 张、量小，但它跑在「保存草稿」那条路上（玩家按一次保存就是一次），
+                // 而这条规矩写在《性能红线》里：能一次取完的盘上信息不留到比较器里。
+                // 现在一次遍历把时间取成并列数组，排序只比内存里的数（两个数组同步交换）。
+                long[] ticks = new long[dirs.Length];
+                for (int i = 0; i < dirs.Length; i++)
+                {
+                    try { ticks[i] = Directory.GetLastWriteTimeUtc(dirs[i]).Ticks; }
+                    catch (Exception) { ticks[i] = 0L; }    // 取不到就当最旧的，宁可多删一个也不留着涨
+                }
+                for (int i = 1; i < dirs.Length; i++)
+                {
+                    string d = dirs[i];
+                    long tk = ticks[i];
+                    int j = i - 1;
+                    while (j >= 0 && ticks[j] > tk) { dirs[j + 1] = dirs[j]; ticks[j + 1] = ticks[j]; j--; }
+                    dirs[j + 1] = d;
+                    ticks[j + 1] = tk;
+                }
+
                 int drop = dirs.Length - KEEP_DRAFTS;
                 for (int i = 0; i < drop; i++) DeleteDraft(dirs[i]);
                 if (drop > 0) BlueprintHubMod.log.Info("草稿箱清理：" + drop + " 张最旧的已删除");

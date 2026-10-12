@@ -1,5 +1,5 @@
 import React from "react";
-import { cmd, useUiState, type PickRow, type Shot, type UploadViewState } from "./api";
+import { cmd, useUiState, type Shot, type UploadViewState } from "./api";
 import { useT } from "./l10n";
 import { C, IconClose, IconLogo, IconRefresh, IconUpload, IconWarning } from "./icons";
 
@@ -13,8 +13,11 @@ import { C, IconClose, IconLogo, IconRefresh, IconUpload, IconWarning } from "./
  *    要改内容就点这张卡的「编辑」重新进来；要换地就用「重新选择区域」下拉，选完立刻按新那块重算。
  *  · **句子全在词条里**：这里只发 slug 与数字（需求 6 的口径）。
  *
- * 图片是两条独立的路（需求 5）：封面一张 + 截图若干，各自的按钮、各自的上限，
- * 走的是游戏自己的文件选择面板（`Game.UI.Editor.DirectoryBrowserPanel`，`Editor.SELECT_FILE` 那颗键）。
+ * 图片是两条独立的路（需求 5 + v0.10.0 需求 12）：封面一张 + 截图若干，各自的按钮、各自的上限，
+ * 点的都是**Windows 资源管理器**那一层（`Platform/NativeOpenDialog.cs`，封面单选、截图多选）。
+ * 0.8.0 用游戏的 `DirectoryBrowserPanel`、0.9.0 用面板内自列截图目录，两条都不是资源管理器，
+ * 作者实机看过之后点名换成现在这条 —— 于是 `shots` / `shotpick` / `shotcover` / `shotthumb`
+ * 四条命令与那份面板内列表一起退场，`Workshop/ShotPicker.cs` 整个删掉。
  * 收件进来的图可以点开大图滚轮缩放（点第二下关），截图可以用 ◀ ▶ 调顺序 —— 顺序就是工坊详情页里的顺序。
  */
 
@@ -123,66 +126,6 @@ const ShotCell = (p: {
 };
 
 /**
- * 0.9.0 需求 8：面板**内部**的截图选择器。
- *
- * 作者实机点「上传封面/截图」打开的是编辑器那个系统文件浏览器 —— 零售版里它不保证注册、
- * 看起来也像「外部的文件夹」。这一版改成在我们自己的面板里列游戏的截图目录：
- *  · 打开时先发 `shots` 让 C# 在后台线程扫一次目录（结果在 uv.picks，路径不跨 JS 边界）；
- *  · 点一行 = 发 `shotpick:<i>:<1封面 0截图>`，C# 复用 AddShot 那条收件路（拷贝、限重、出缩略图）；
- *  · 底部留一颗「从其他文件夹选择…」= 原来的系统文件浏览器，照片存在别处的玩家不被堵死。
- */
-const ShotPickerPanel = ({ uv, cover, onClose }: { uv: UploadViewState; cover: boolean; onClose: () => void }) => {
-  const t = useT();
-  const picks: PickRow[] = uv.picks || [];
-  return (
-    <div className="bph-pick">
-      <div className="bph-pick-card">
-        <div className="bph-pick-head">
-          <span className="bph-pick-h">{t("SHOT_PICKER_TITLE")}</span>
-          <div className="bph-pick-x" title={t("CONFIRM_NO")} onClick={onClose}><IconClose size={12} /></div>
-        </div>
-        <div className="bph-pick-hint"><span>{t("SHOT_PICKER_HINT")}</span></div>
-
-        {uv.pickScan
-          ? <div className="bph-pick-note"><span>{t("SHOT_PICKER_SCAN")}</span></div>
-          : uv.pickErr === "missing"
-            ? <div className="bph-pick-note"><span>{t("SHOT_PICKER_MISSING")}</span></div>
-            : uv.pickErr === "io"
-              ? <div className="bph-pick-note bph-pick-bad"><span>{t("SHOT_FAIL")}</span></div>
-              : picks.length === 0
-                ? <div className="bph-pick-note"><span>{t("SHOT_PICKER_EMPTY")}</span></div>
-                : (
-                  <div className="bph-pick-list">
-                    {picks.map((p) => (
-                      <div key={p.i} className="bph-pick-row"
-                        title={t("SHOT_PICKER_TITLE")}
-                        onClick={() => { cmd("shotpick", String(p.i) + ":" + (cover ? "1" : "0")); onClose(); }}>
-                        <span className="bph-pick-n">{p.name}</span>
-                        <span className="bph-pick-m">{p.kb + " · " + t("AGO_DAY", { n: String(p.days) })}</span>
-                      </div>
-                    ))}
-                  </div>
-                )}
-
-        <div className="bph-pick-foot">
-          <button type="button" className="bph-btn" onClick={() => { cmd(cover ? "shotcover" : "shotthumb"); onClose(); }}>
-            <span>{t("SHOT_PICKER_BROWSE")}</span>
-          </button>
-          <div className="bph-spacer" />
-          {/* 目录里照片比展示上限多时给一句实话（只显示最新 N 张），别让玩家以为照片丢了 */}
-          {!uv.pickScan && uv.pickErr.length === 0 && uv.pickTotal > picks.length
-            ? <span className="bph-pick-trunc">{t("SHOT_PICKER_TRUNC", { n: String(uv.pickTotal) })}</span>
-            : null}
-          <button type="button" className="bph-btn bph-btn-main" onClick={onClose}>
-            <span>{t("CONFIRM_NO")}</span>
-          </button>
-        </div>
-      </div>
-    </div>
-  );
-};
-
-/**
  * 大图预览：滚轮缩放（需求 5）。
  * Cohtml 没有 CSS 的 `object-fit`，所以缩放全靠 transform: scale + 一个我们自己维护的倍率；
  * 再点一下任意处关闭 —— 与玩家在其他看图界面的习惯一致。
@@ -267,14 +210,14 @@ export const UploadBody = () => {
     districtName: "", areaU: 0, tiles: "", ring: "",
     viz: { url: "", state: "none", seed: 0 },
     districts: [],
-    cover: "", shots: [], shotMax: 6, coverMaxKb: 2048, shotMaxKb: 6144,
+    cover: "", shots: [], shotMax: 7, coverMaxKb: 2048, shotMaxKb: 6144,
     shotErr: "", loggedIn: "0", bytes: "0", missing: "0",
   }) as UploadViewState;
 
   const [pickOpen, setPickOpen] = React.useState(false);
   const [big, setBig] = React.useState("");
-  // 0.9.0 需求 8：面板内截图选择器 —— "" = 关；"cover" / "shots" = 正在为哪个口挑图
-  const [pickFor, setPickFor] = React.useState("");
+  // v0.10.0 需求 12：这里原本还有一格 pickFor（面板内那份截图列表为哪个口开着）。
+  // 收件改走 Windows 资源管理器之后没有那一层了，也就没有「面板里再开一个选择界面」的状态要存。
   // 表单值由 C# 发下来，输入框只在玩家改动时把新值写回 C#（失焦 / 打字都算；打字用 onChange 但只发 Cmd，不本地攒）
   const [name, setName] = React.useState(uv.name || "");
   const [desc, setDesc] = React.useState(uv.desc || "");
@@ -307,8 +250,12 @@ export const UploadBody = () => {
           <span className="bph-up-fv">{uv.districtName || t("DUPLOAD_NONE")}</span>
           <span className="bph-up-fk">{t("AREA_TITLE")}</span>
           <span className="bph-up-fv">{areaText(uv.areaU, uv.tiles)}</span>
+          {/* v0.10.0 需求 9：「重新选择区域」从**自己单独一排**挪进这一排的右端。
+              原来那一行只有颗按钮，左边是面积数字、右边空一大片，看着像漏了一块；
+              挪进来之后它就在它要改的那两个数旁边 —— 动作与对象同一排，也少占一列竖向空间。 */}
+          <div className="bph-spacer" />
+          <DistrictPicker uv={uv} open={pickOpen} onToggle={() => setPickOpen(!pickOpen)} />
         </div>
-        <DistrictPicker uv={uv} open={pickOpen} onToggle={() => setPickOpen(!pickOpen)} />
         {uv.missing && parseInt(uv.missing, 10) > 0
           ? <div className="bph-warn-line"><IconWarning size={13} /><span>{t("DUPLOAD_PARTIAL", { n: uv.missing })}</span></div>
           : null}
@@ -351,7 +298,7 @@ export const UploadBody = () => {
               ? <ShotCell shot={{ url: uv.cover, bytes: 0 }} index={0} total={1} isCover
                 onZoom={(u: string) => setBig(u)} />
               : <button type="button" className="bph-shot-add"
-                onClick={() => { cmd("shots"); setPickFor("cover"); }}>
+                onClick={() => cmd("shotfiles", "1")}>
                 <IconUpload size={16} /><span>{t("SHOT_PICK_COVER")}</span>
               </button>}
             {/* 0.9.0 需求 10：「和3D面貌图一样」—— 封面就用左边那张。
@@ -372,9 +319,9 @@ export const UploadBody = () => {
               <ShotCell key={s.url + i} shot={s} index={i} total={shots.length} isCover={false}
                 onZoom={(u: string) => setBig(u)} />
             ))}
-            {shots.length < (uv.shotMax || 6)
+            {shots.length < (uv.shotMax || 7)
               ? <button type="button" className="bph-shot-add"
-                onClick={() => { cmd("shots"); setPickFor("shots"); }}>
+                onClick={() => cmd("shotfiles", "0")}>
                 <IconUpload size={16} /><span>{t("SHOT_PICK")}</span>
               </button>
               : null}
@@ -404,8 +351,8 @@ export const UploadBody = () => {
       {/* 大图那一层在 .bph-up-cols **外面**：它是 position:fixed 的整屏遮罩，
           放进左右栏里会被栏目的 overflow 裁掉（Cohtml 与浏览器都一样） */}
       {big ? <Lightbox url={big} onClose={() => setBig("")} /> : null}
-      {/* 0.9.0 需求 8：面板内截图选择器也是整屏遮罩，理由同上 */}
-      {pickFor ? <ShotPickerPanel uv={uv} cover={pickFor === "cover"} onClose={() => setPickFor("")} /> : null}
+      {/* v0.10.0 需求 12：这里原本还要挂一层面板内截图选择器（ShotPickerPanel）。
+          选图改走 Windows 资源管理器 —— 那一层是**操作系统**的窗口，不由我们画，也就不占这一行的 DOM。 */}
     </div>
   );
 };

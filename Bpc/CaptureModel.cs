@@ -204,6 +204,16 @@ namespace BlueprintHub.Bpc
         public byte ColorValue;
         public bool SubColor;
         public uint OptionMask;
+
+        // ---- 下面三个字段**只给渲染用**（Bpc/VizSvg.cs 画「3D 面貌图」时读），一个都不进 BPC1 编码格式：
+        //      BpcCodec / BpcDecode 不认识它们，所以蓝图分节哈希、跨玩家一致性、套用结果都不受影响。
+        //      谁负责填：Workshop/DistrictCapture.cs 在 ECS 侧从 prefab 实体的几何数据读（ObjectGeometryData
+        //      的 m_Bounds/m_Size 在 prefab 实体上，见 research/api-Prefab.txt:7980）。
+        //      取值口径：**0（或没填）= 不知道** ⇒ 渲染退回视觉算法（按种子的视觉楼高 + 按像素的地盘），
+        //      负数与离谱的大数由渲染侧夹住当不知道处理。绝不许因为"字段没填"就漏画一栋楼。----
+        public double SizeXM;        // 占地长（米，沿 prefab 局部 X 轴）；0 = 未知
+        public double SizeZM;        // 占地宽（米，沿 prefab 局部 Z 轴）；0 = 未知
+        public double HeightM;       // 楼高（米，从楼底到檐口，不含地形高差）；0 = 未知
     }
 
     public sealed class CaptureUpgrade

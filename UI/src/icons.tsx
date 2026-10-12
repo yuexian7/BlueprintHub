@@ -135,4 +135,7 @@ export const LAUNCHER_GLYPH_SRC = "coui://ui-mods/images/BlueprintHub_Glyph.svg"
  * 0.8.0 需求 8：默认头像不再是随包的一张 svg，而是**前端画出来的**纯色块 + 用户名首字母大写
  * （`.bph-avatar` / `.bph-avatar-ini`，见 index.tsx 的 AccountButton）。
  * 平台头像整条不取：读了也不用，就不碰任何账号图片接口，`BlueprintHub_Avatar.svg` 因此退出随包清单。
+ * v0.10.0 审查 C9 把这条注释兑现了：**文件本体也已从 UI/images/ 删掉**（作者 2026-10-13 点头）。
+ * 之前它虽然没人引用，却被 csproj 那条 `UI\images\**\*.svg` 通配一路收进发布包 ——
+ * 「注释说退了、包里还躺着」这种不一致最坏的地方是让下一个人以为还有另一张随包图。
  */

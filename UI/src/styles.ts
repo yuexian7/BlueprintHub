@@ -40,8 +40,22 @@
 
 export const PANEL_CSS = `
 .bph-root{position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none;z-index:900;}
-/* 0.5.0 需求 6：一排 4 张 × 一页 20 张，面板跟着加宽加高一档（1080p 下仍留得出上下边距） */
-.bph-panel{position:absolute;left:50%;top:50%;width:1300rem;height:800rem;margin-left:-650rem;margin-top:-400rem;
+/* 0.5.0 需求 6：一排 4 张 × 一页 20 张，面板跟着加宽加高一档（1080p 下仍留得出上下边距）。
+   v0.10.0 需求 8：1300 → **1520rem**。作者实机报「列表右边空一截」，根因是宽度对不上而不是间距没调：
+     纸面算法：主区可用宽 = 面板 − 左栏 197（196 + 1 描边）− .bph-main 左右内边距 28 − 面板左右描边 2
+               = 面板 − 227；卡片 309 + 左右 margin 各 5 = 319，一排 4 张要 **1276**。
+     1300 那一版：1300 − 227 = 1073，再加 .bph-grid 的负 margin 才 1083 ⇒ 每行只排得下 3 张，
+     右边恒空 ≈ 一列的三分之一 —— 正是作者看到的那一截。
+   **但纸面算法漏了一项**：1500rem 第一次跑几何断言时 grid 实测 1272 而不是纸面的 1287，
+   逐层量下来是 side 197 / main 1303 / scroll 1275 —— 差的那 15rem 是**纵向滚动条自己占的宽**
+   （.bph-scroll 是 overflow-y:auto，20 张必然出滚动条，经典滚动条要啃内容宽）。
+   所以按 1520 定：1520 − 227 = 1293，扣掉滚动条 15 = 1278，加回负 margin 10 = 1288 ≥ 1276 ⇒ 4 张排满，
+   还剩 12rem；游戏里若滚动条是叠加式（不占宽）则 grid = 1303，剩 27rem —— 两种情况都不会再空出一整列。
+   两条出路里选了「加宽面板」：另一条是把卡片压到 259rem（封面只剩 147rem），而 0.9.0 作者刚刚否掉过更小的封面
+   （5 列 115rem 那版原话「封面太小」），4 列 309rem / 封面 174rem 是他点头的形状。
+   代价如实写在计划里：面板占屏从 68% 宽到 79%，**横向分辨率低于 1600 的玩家**那一屏会挤，
+   现在这套 rem 尺寸本来也是按 ≥1080p 设计的（1300rem 在 1280 宽的桌面上就已经溢出）。 */
+.bph-panel{position:absolute;left:50%;top:50%;width:1520rem;height:800rem;margin-left:-760rem;margin-top:-400rem;
   border-radius:14rem;border:1rem solid rgba(150,178,200,0.20);box-shadow:0 18rem 60rem rgba(0,0,0,0.62);
   display:flex;flex-direction:column;pointer-events:auto;overflow:hidden;color:#F0FBFF;}
 .bph-body{flex:1 1 auto;display:flex;flex-direction:row;min-height:0;}
@@ -90,7 +104,7 @@ export const PANEL_CSS = `
 .bph-main{flex:1 1 auto;display:flex;flex-direction:column;min-width:0;padding:0 14rem;overflow:hidden;}
 .bph-menu{height:46rem;flex:0 0 46rem;display:flex;flex-direction:row;align-items:center;}
 .bph-tile{font-size:11.5rem;color:#b6c6d6;white-space:nowrap;}
-.bph-search{display:flex;flex-direction:row;align-items:center;margin-left:14rem;width:300rem;height:32rem;
+.bph-search{display:flex;flex-direction:row;align-items:center;margin-left:14rem;width:300rem;height:34rem;
   border-radius:8rem;border:1rem solid rgba(150,178,200,0.28);background-color:rgba(255,255,255,0.04);padding:0 8rem;}
 /* :focus-within Cohtml 不认（实机日志点名）→ 改成 React 的 focus/blur 状态类 */
 .bph-search-on{border-color:rgba(122,211,245,0.85);background-color:rgba(255,255,255,0.07);}
@@ -103,11 +117,12 @@ export const PANEL_CSS = `
    不会把同组里其它有用的声明一起带走。 */
 .bph-search input::placeholder{color:#9fb2c6;}
 .bph-input::placeholder{color:#9fb2c6;}
-.bph-drop-btn{display:flex;flex-direction:row;align-items:center;height:32rem;padding:0 10rem;border-radius:8rem;
+.bph-drop-btn{display:flex;flex-direction:row;align-items:center;height:34rem;padding:0 10rem;border-radius:8rem;
   border:1rem solid rgba(150,178,200,0.28);background-color:rgba(255,255,255,0.04);cursor:pointer;font-size:13rem;white-space:nowrap;}
 .bph-drop-btn:hover{border-color:rgba(122,211,245,0.85);}
 .bph-drop-cur{color:#b6c6d6;margin-right:5rem;font-size:12rem;}
-.bph-drop-menu{position:absolute;left:0;top:38rem;min-width:180rem;background-color:#17222f;
+/* top 由「按钮高 34 + 4」算：菜单必须整条落在按钮下面，压着按钮边线就看不清哪一档是选中的 */
+.bph-drop-menu{position:absolute;left:0;top:40rem;min-width:180rem;background-color:#17222f;
   border:1rem solid rgba(150,178,200,0.28);border-radius:8rem;box-shadow:0 10rem 26rem rgba(0,0,0,0.55);
   z-index:600;padding:4rem 0;pointer-events:auto;}
 .bph-drop-item{padding:8rem 12rem;font-size:13rem;cursor:pointer;white-space:nowrap;}
@@ -123,8 +138,8 @@ export const PANEL_CSS = `
    115rem 大 51%），4 张正好填满整行不留右边空隙；一页 20 张多出来的排由 .bph-scroll 滚动，
    分页条固定在最下面不再裁卡（0.8.0 起 .bph-scroll 就是可滚动的，0.4.0「裁在面板底」的根因已解）。 */
 .bph-scroll{flex:1 1 auto;min-height:0;overflow-y:auto;overflow-x:hidden;}
-.bph-grid{display:flex;flex-direction:row;flex-wrap:wrap;align-content:flex-start;margin:2rem -6rem 2rem -6rem;}
-.bph-card{width:309rem;margin:0 6rem 10rem 6rem;border-radius:9rem;overflow:hidden;cursor:pointer;
+.bph-grid{display:flex;flex-direction:row;flex-wrap:wrap;align-content:flex-start;margin:2rem -5rem 2rem -5rem;}
+.bph-card{width:309rem;margin:0 5rem 10rem 5rem;border-radius:9rem;overflow:hidden;cursor:pointer;
   background-color:#1d2b3a;border:1rem solid rgba(150,178,200,0.16);transition:border-color 120ms,background-color 120ms;}
 .bph-card:hover{border-top-color:var(--accentColorNormal);border-right-color:var(--accentColorNormal);border-bottom-color:var(--accentColorNormal);border-left-color:var(--accentColorNormal);background-color:#22303f;}
 .bph-cover{position:relative;width:100%;height:174rem;overflow:hidden;background-color:#0d151f;}
@@ -244,9 +259,13 @@ export const PANEL_CSS = `
 /* 表单标签：这一屏是**列**布局，所以标签就是一行（0.5.5 那版它是 row 里的一格，定宽 88rem）。
    列里再写 flex:0 0 88rem 会变成「高度 88rem」—— 实拍里那一大段空白就是这么来的，现在去掉。 */
 .bph-form-label{font-size:11.5rem;color:#b6c6d6;margin-top:8rem;}
-/* flex 只给**收缩**不给生长（0 1 auto）：这一屏的表单是 column，写成 1 1 auto 的输入框会沿主轴长高，
+/* v0.10.0 需求 9（作者点名「输入框不对齐」）：控件高度全统一成 **34rem**，与 .bph-btn 同值。
+   原先这里 28、搜索框 32、下拉 32、按钮 34 —— 个人页那一行「输入框 + 保存/取消」并排时
+   差出 6rem，垂直居中的容器里就是一条明显的错边；同屏多个控件排一排时更明显。
+   统一高度是最省事的修法，也免得以后每加一个控件都要重新对一次数。
+   flex 只给**收缩**不给生长（0 1 auto）：这一屏的表单是 column，写成 1 1 auto 的输入框会沿主轴长高，
    实拍里那个「蓝图名称」框被拉成 150rem 的一条空白 —— 宽度本来就有 align-items:stretch 兜着，不需要 grow。 */
-.bph-input{flex:0 1 auto;height:28rem;padding:0 8rem;border-radius:6rem;font-size:12.5rem;color:#F0FBFF;min-width:0;
+.bph-input{flex:0 1 auto;height:34rem;padding:0 8rem;border-radius:6rem;font-size:12.5rem;color:#F0FBFF;min-width:0;
   border:1rem solid rgba(150,178,200,0.28);background-color:rgba(255,255,255,0.05);}
 /* 简介框：原来只写了 height/padding，**底色与文字色都没给** → 浏览器与 Cohtml 都按默认画成一块白，
    在深色面板里就是一张刺眼的白纸（0.8.0 实拍抓到的第二条）。写法与 .bph-input 对齐，
@@ -503,44 +522,23 @@ export const PANEL_CSS = `
 .bph-lb-img{width:900rem;height:506rem;display:block;}
 .bph-lb-hint{margin-top:12rem;font-size:12rem;color:#b6c6d6;}
 
-/* ---------- 0.9.0 需求 8：面板内截图选择器 ---------- */
-.bph-pick{position:fixed;left:0;top:0;width:100%;height:100%;z-index:1250;pointer-events:auto;
-  display:flex;flex-direction:row;align-items:center;justify-content:center;
-  background-color:rgba(6,10,15,0.72);}
-.bph-pick-card{width:640rem;max-height:560rem;display:flex;flex-direction:column;border-radius:12rem;
-  background-color:#17222f;padding:14rem 16rem;
-  border-top:1rem solid rgba(150,178,200,0.30);border-right:1rem solid rgba(150,178,200,0.30);
-  border-bottom:1rem solid rgba(150,178,200,0.30);border-left:1rem solid rgba(150,178,200,0.30);
-  box-shadow:0 18rem 46rem rgba(0,0,0,0.66);}
-.bph-pick-head{display:flex;flex-direction:row;align-items:center;}
-.bph-pick-h{font-size:16rem;font-weight:bold;color:#F0FBFF;}
-.bph-pick-x{width:26rem;height:26rem;margin-left:auto;display:flex;align-items:center;justify-content:center;
-  cursor:pointer;border-radius:6rem;color:#F0FBFF;background-color:rgba(255,255,255,0.07);border-width:0;}
-.bph-pick-x:hover{background-color:rgba(255,255,255,0.16);}
-.bph-pick-hint{font-size:11.5rem;color:#b6c6d6;margin-top:4rem;line-height:1.4;}
-.bph-pick-note{font-size:12.5rem;color:#b6c6d6;margin-top:10rem;padding:14rem;text-align:center;line-height:1.5;
-  border-radius:8rem;background-color:rgba(255,255,255,0.03);
-  border-top:1rem solid rgba(150,178,200,0.14);border-right:1rem solid rgba(150,178,200,0.14);
-  border-bottom:1rem solid rgba(150,178,200,0.14);border-left:1rem solid rgba(150,178,200,0.14);}
-.bph-pick-bad{color:var(--warningColor);}
-.bph-pick-list{flex:1 1 auto;min-height:0;margin-top:10rem;overflow-y:auto;border-radius:8rem;
-  background-color:rgba(255,255,255,0.02);
-  border-top:1rem solid rgba(150,178,200,0.14);border-right:1rem solid rgba(150,178,200,0.14);
-  border-bottom:1rem solid rgba(150,178,200,0.14);border-left:1rem solid rgba(150,178,200,0.14);}
-.bph-pick-row{display:flex;flex-direction:row;align-items:center;padding:8rem 10rem;cursor:pointer;}
-.bph-pick-row:hover{background-color:rgba(255,255,255,0.08);}
-.bph-pick-n{flex:1 1 auto;min-width:0;font-size:12.5rem;color:#F0FBFF;
-  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
-.bph-pick-m{flex:0 0 auto;font-size:11rem;color:#b6c6d6;margin-left:10rem;white-space:nowrap;}
-.bph-pick-foot{display:flex;flex-direction:row;align-items:center;margin-top:10rem;}
-.bph-pick-trunc{font-size:10.5rem;color:#b6c6d6;margin-right:10rem;white-space:nowrap;}
+/* ---------- v0.10.0 需求 12：0.9.0 那层「面板内截图选择器」的样式整段删除 ----------
+   选图改走 Windows 资源管理器（操作系统自己的窗口），我们不再在面板里画那一层，
+   那 14 条规则（遮罩 / 卡片 / 表头 / 关闭 / 提示 / 空态 / 列表 / 行 / 名 / 大小 / 脚注 / 截断说明 …）
+   跟着一起退场。别在这里留注释把它们的名字抄一遍 ——
+   tools/check-classes.mjs 是**连注释一起扫**的，写了名字就等于「CSS 里有这条规则」。 */
 
 /* ---------- 0.8.0 需求 2：「重新选择区域」那一列 ---------- */
 /* 0.9.0 需求 3：这颗「重新选择区域」以前被拉成整行宽 —— button 元素设了 display:flex 之后
    就成了块级 flex 容器，会吃掉整行。把外层做成 flex 列 + align-items:flex-start，
-   按钮就只占自己那几个字的宽度（下拉列表仍然是绝对定位，位置不受影响）。 */
-.bph-dpick{position:relative;margin-top:12rem;z-index:520;display:flex;flex-direction:column;align-items:flex-start;}
-.bph-dpick-list{position:absolute;left:0;top:36rem;width:340rem;max-height:260rem;overflow-y:auto;
+   按钮就只占自己那几个字的宽度（下拉列表仍然是绝对定位，位置不受影响）。
+   v0.10.0 需求 9（作者点名「下拉不要单独一排」）：这一整块从**自己那一行**挪进
+   「区名 · 面积 · [重新选择区域]」同一排，靠右。所以 margin-top 归零、外层只占自己的宽（flex:0 0 auto）。
+   下拉列表跟着改成**右对齐展开**（right:0）：那颗按钮现在贴着这一列的右边缘，
+   还按 left:0 展开一张 340rem 的列表就会捅出 845rem 那一栏、压到右边的表单上。 */
+.bph-dpick{position:relative;margin-top:0;z-index:520;display:flex;flex-direction:column;align-items:flex-start;
+  flex:0 0 auto;}
+.bph-dpick-list{position:absolute;right:0;left:auto;top:38rem;width:340rem;max-height:260rem;overflow-y:auto;
   border-radius:9rem;background-color:#17222f;
   border-top:1rem solid rgba(150,178,200,0.28);border-right:1rem solid rgba(150,178,200,0.28);
   border-bottom:1rem solid rgba(150,178,200,0.28);border-left:1rem solid rgba(150,178,200,0.28);

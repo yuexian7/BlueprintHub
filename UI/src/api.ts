@@ -146,8 +146,6 @@ export interface ApplyState {
  * 生成完之后不留下任何「这个区 = 这张蓝图」的关联，区面板那颗按钮永远只写「上传蓝图」。
  */
 export interface Shot { url: string; bytes: number }
-/** 0.9.0 需求 8：面板内截图选择器的一行（只有名字/大小/多久以前；完整路径不跨 JS 边界） */
-export interface PickRow { i: number; name: string; kb: string; days: number }
 
 export interface DistrictOption { i: number; name: string; areaU: number; picked: boolean }
 
@@ -189,11 +187,8 @@ export interface UploadViewState {
   shotMaxKb: number;
   /** "" | "too-big" | "full" | "io" —— 数字与英文键发出来，句子由前端按 slug 取词 */
   shotErr: string;
-  /** 0.9.0 需求 8：面板内截图选择器（列 persistentDataPath/Screenshots，后台线程扫） */
-  pickErr: string;      // "" | "missing" | "io"（"scan" 由 pickScan 表达）
-  pickScan: boolean;
-  pickTotal: number;    // 目录里合格文件总数（可能超过展示上限）
-  picks: PickRow[];
+  // v0.10.0 需求 12：0.9.0 那四条 pickErr / pickScan / pickTotal / picks 整组删掉。
+  // 选图改走 Windows 资源管理器之后，C# 不再扫玩家的截图目录，桥层也就没什么可发的了。
   loggedIn: string;
   bytes: string;
   missing: string;
@@ -318,8 +313,7 @@ export const EMPTY_STATE: UiState = {
     districtName: "", areaU: 0, tiles: "", ring: "",
     viz: { url: "", state: "none", seed: 0 },
     districts: [],
-    cover: "", shots: [], shotMax: 6, coverMaxKb: 2048, shotMaxKb: 6144,
-    pickErr: "", pickScan: false, pickTotal: 0, picks: [],
+    cover: "", shots: [], shotMax: 7, coverMaxKb: 2048, shotMaxKb: 6144,
     shotErr: "", loggedIn: "0", bytes: "0", missing: "0",
   },
   menu: {

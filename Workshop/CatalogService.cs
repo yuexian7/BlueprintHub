@@ -30,25 +30,47 @@ namespace BlueprintHub.Workshop
         private volatile int _seq;
         public int Seq { get { return _seq; } }
 
-        public string Status { get; private set; }        // loading | ready | empty | error
-        /// <summary>面板词条 slug（句子由游戏本地化词典出，见 Locale.BuildPanelMap）。</summary>
-        public string StatusSlug { get; private set; }
-        /// <summary>排障用的一行技术信息：不带语气词，只写「哪个镜像、什么码、什么异常」，任何语言都读得懂。</summary>
-        public string StatusDetail { get; private set; }
-        public bool Busy { get; private set; }
+        // ---- 跨线程状态字段（v0.10.0 审查 C4）----
+        //
+        // 这一组字段是「后台线程写、主线程每帧读」的，0.4.0~0.9.0 一直是普通自动属性 ——
+        // 与 <see cref="_seq"/> 当初同一个病：注释写着有屏障、代码里其实没有。
+        // 现实后果只有「显示层旧值一帧」，不改也炸不了，但它是**无同步的跨线程共享**，
+        // 排查问题时会多出一种没法复现的噪声，所以按 _seq 的口径统一处理。
+        //
+        // 三件的写法定死在这里（写序 = slug/detail → status；读序 = status → slug/detail）：
+        // volatile 写是 release、volatile 读是 acquire，于是**先读到新 Status 的人一定读得到配套的 slug 与 detail**。
+        // 单看每一条都是旧的、成组看不会自相矛盾（例如「status=error 而 statusSlug 还是上一屏那句」）。
+        // 改这段的人只要破坏这个读写顺序，成组一致性就没了 —— 别把 Status 的写挪到最前面。
 
-        public BrowseKit.Meta Meta { get; private set; }
+        private volatile string _status;
+        private volatile string _statusSlug;
+        private volatile string _statusDetail;
+        private volatile bool _busy;
+        private volatile BrowseKit.Meta _meta;
+        private volatile BrowseKit.Result _last;
+        private volatile bool _truncated;
+
+        public string Status { get { return _status; } }        // loading | ready | empty | error
+        /// <summary>面板词条 slug（句子由游戏本地化词典出，见 Locale.BuildPanelMap）。</summary>
+        public string StatusSlug { get { return _statusSlug; } }
+        /// <summary>排障用的一行技术信息：不带语气词，只写「哪个镜像、什么码、什么异常」，任何语言都读得懂。</summary>
+        public string StatusDetail { get { return _statusDetail; } }
+        public bool Busy { get { return _busy; } }
+
+        public BrowseKit.Meta Meta { get { return _meta; } }
         public List<ListItem> Items { get { lock (s_gate) return _allItems; } }
         /// <summary>当前查询条件（struct：直接改字段，别走属性 —— C# 不允许改属性返回值的成员）。</summary>
         public BrowseKit.Query Query;
-        public BrowseKit.Result Last { get; private set; }
-        public bool Truncated { get; private set; }        // 条目超过 MaxItems：如实告诉玩家看到的是前 N 张
+        /// <summary>这一屏的筛选/排序/分页结果：**只在主线程算**（见 <see cref="PumpRecompute"/>），所以这里没有竞争。</summary>
+        public BrowseKit.Result Last { get { return _last; } }
+        public bool Truncated { get { return _truncated; } }        // 条目超过 MaxItems：如实告诉玩家看到的是前 N 张
 
         public ApplyLedger Applies { get; private set; }
 
         private static readonly object s_gate = new object();
         private List<ListItem> _allItems = new List<ListItem>();
         private int _inFlight;
+        private int _recomputePending;                  // v0.10.0 审查 C4：后台交了数据，重算欠在主线程
         private int _reloadToken;                         // 取消上一批请求（换分类时旧页不许覆盖新页）
         private bool _loadedOnce;                         // 至少成功走完一次 index+分页（含「库里真没东西」）
         private readonly CancellationTokenSource _cts = new CancellationTokenSource();   // 卸载/退出时掐掉在飞请求
@@ -70,7 +92,7 @@ namespace BlueprintHub.Workshop
                 Sort = CatalogKit.DefaultSort,
                 Page = 1
             };
-            Last = new BrowseKit.Result();
+            _last = new BrowseKit.Result();
             Applies = ApplyLedger.Load();
         }
 
@@ -96,13 +118,14 @@ namespace BlueprintHub.Workshop
             if (Interlocked.CompareExchange(ref _inFlight, 1, 0) != 0) return;      // 已在飞
             int token = Interlocked.Increment(ref _reloadToken);
 
-            if (Meta == null)
+            if (_meta == null)
             {
-                Status = STATUS_LOADING;
-                StatusSlug = "STATUS_LOADING";
-                StatusDetail = "catalog/index.json";
+                // 写序：slug / detail 先写，Status 最后写（理由见字段区那段 C4 的注释）
+                _statusSlug = "STATUS_LOADING";
+                _statusDetail = "catalog/index.json";
+                _status = STATUS_LOADING;
             }
-            Busy = true;
+            _busy = true;
             Bump();
             Run(token);
         }
@@ -120,7 +143,7 @@ namespace BlueprintHub.Workshop
             }
             finally
             {
-                if (token == Volatile.Read(ref _reloadToken)) { Busy = false; Bump(); }
+                if (token == Volatile.Read(ref _reloadToken)) { _busy = false; Bump(); }
                 Volatile.Write(ref _inFlight, 0);
             }
         }
@@ -145,7 +168,7 @@ namespace BlueprintHub.Workshop
                 Fail("ERR_TITLE", "index.json: " + err);
                 return;
             }
-            Meta = meta;
+            _meta = meta;
             if (meta.Mirrors.Count > 0) WorkshopClient.ApplyMirrors(meta.Mirrors);
 
             // 逐页拉全量（第 1 页到手就先让面板出东西，剩下的页在后台补）
@@ -177,7 +200,7 @@ namespace BlueprintHub.Workshop
                 if (p == 1) Set(STATUS_READY, "", acc);                  // 首屏先渲染
             }
             if (token != Volatile.Read(ref _reloadToken)) return;
-            Truncated = pages > BrowseKit.MAX_ALL_PAGES;
+            _truncated = pages > BrowseKit.MAX_ALL_PAGES;
             Set(acc.Count == 0 ? STATUS_EMPTY : STATUS_READY, "EMPTY_TITLE", acc);
         }
 
@@ -191,18 +214,36 @@ namespace BlueprintHub.Workshop
         private void Set(string status, string slug, List<ListItem> items)
         {
             lock (s_gate) _allItems = items;
-            Status = status;
-            StatusSlug = status == STATUS_EMPTY ? "EMPTY_TITLE" : (slug ?? string.Empty);
-            if (status != STATUS_EMPTY) StatusDetail = string.Empty;
+            // 写序见字段区：slug / detail 先写，Status 最后写（成组一致，读侧先看 Status 就一定看得到配套的两句）
+            _statusSlug = status == STATUS_EMPTY ? "EMPTY_TITLE" : (slug ?? string.Empty);
+            if (status != STATUS_EMPTY) _statusDetail = string.Empty;
+            _status = status;
             if (status == STATUS_READY || status == STATUS_EMPTY) _loadedOnce = true;   // 只有真失败才允许下次开面板立刻重试
+            // v0.10.0 审查 C4：这条 Set 是**后台线程**在跑的（LoadAsync 里 ConfigureAwait(false)）。
+            // 原先它直接调 Recompute()，而 Recompute 读的是主线程写的 Query（struct，逐字段撕裂读有可能）
+            // 并且会发封面请求 —— 跨线程调算法不是不能做，是没必要冒险。
+            // 现在后台只交数据 + 记一个「欠一次重算」，算这件事交回主线程的 PumpRecompute。
+            System.Threading.Interlocked.Exchange(ref _recomputePending, 1);
+            Bump();
+        }
+
+        /// <summary>
+        /// 主线程泵一次：后台交来新数据（<see cref="Set"/>）之后把这一屏的筛选/排序/分页结果算出来。
+        /// 由 <c>BlueprintHubUISystem.GetState()</c> 在**算 seq 之前**调用 —— 顺序很重要：
+        /// 反过来就会有一帧「Status 已经是 ready、卡片还是上一页」。
+        /// 没有欠账时它只做一次整数比较就返回（这条 getter 每帧跑，性能红线）。
+        /// </summary>
+        public void PumpRecompute()
+        {
+            if (System.Threading.Interlocked.Exchange(ref _recomputePending, 0) == 0) return;
             Recompute();
         }
 
         private void Fail(string slug, string detail)
         {
-            Status = STATUS_ERROR;
-            StatusSlug = slug ?? "ERR_TITLE";
-            StatusDetail = detail ?? string.Empty;
+            _statusSlug = slug ?? "ERR_TITLE";
+            _statusDetail = detail ?? string.Empty;
+            _status = STATUS_ERROR;
             Bump();
         }
 
@@ -265,7 +306,7 @@ namespace BlueprintHub.Workshop
             BrowseKit.Query q = Query;
             q.PageSize = Meta != null && Meta.PageSize > 0 ? Meta.PageSize : CatalogKit.PAGE_SIZE;
             BrowseKit.Result r = BrowseKit.Run(Items, q);
-            Last = r;
+            _last = r;
             EnsureCovers(r.Slice);
             Bump();
         }
@@ -382,7 +423,7 @@ namespace BlueprintHub.Workshop
             Interlocked.Increment(ref _reloadToken);
             try { _cts.Cancel(); } catch (Exception) { }
             Interlocked.Exchange(ref _inFlight, 0);
-            Busy = false;
+            _busy = false;
         }
 
         private static string ExtensionOf(string path)

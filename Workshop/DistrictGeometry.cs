@@ -113,6 +113,36 @@ namespace BlueprintHub.Workshop
         }
 
         /// <summary>
+        /// 这块地的**缓存键**（环长 + 首点坐标），与 <see cref="Cache"/> 的命中判据同一条，
+        /// 但不算面积、不拼轮廓串 —— 给 3D 面貌图的采集缓存（v0.10.0 B3）用。
+        ///
+        /// 为什么这三个数够用：区界被动过（改边界 / 合并拆分）时点数或首点必变；
+        /// 区被删掉重建时实体本身就不认了（<c>EntityManager.HasComponent&lt;District&gt;</c> 那一步先挡住）。
+        /// 反过来，**在区界内新建路/楼不会变** —— 这正是 B3 想要的（同一块地连点「换一幅」不该重采），
+        /// 代价是玩家改完城内建筑再回表单，两分钟内可能看到的是上一份面貌。
+        /// 这条边界写在 <see cref="DistrictViz"/> 的注释里，界面侧的兜底是「换一幅」与重开表单都会走真采集。
+        /// </summary>
+        public static bool Signature(EntityManager em, Entity e, out int ring, out double keyX, out double keyZ)
+        {
+            ring = -1; keyX = 0d; keyZ = 0d;
+            try
+            {
+                if (em == null || e == Entity.Null || !em.HasBuffer<Game.Areas.Node>(e)) return false;
+                DynamicBuffer<Game.Areas.Node> nodes = em.GetBuffer<Game.Areas.Node>(e, true);
+                int n = nodes.Length;
+                if (n < 3) return false;
+                Unity.Mathematics.float3 first = nodes[0].m_Position;
+                ring = n; keyX = (double)first.x; keyZ = (double)first.z;
+                return true;
+            }
+            catch (Exception ex)
+            {
+                WarnOnce("Signature", ex);
+                return false;
+            }
+        }
+
+        /// <summary>
         /// 区界包围盒的中心（世界米）= 蓝图套用的落点（需求 11）。
         /// 用包围盒中心而不是质心：玩家看的是「这块地的中间」，而共线/凹多边形的质心会跑到地界外面去
         /// （采集侧算 CenterX/CenterZ 时就把退化情况标成 <c>CenterApproximate</c>，同一个坑）。

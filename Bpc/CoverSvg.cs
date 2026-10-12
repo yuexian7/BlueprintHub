@@ -38,6 +38,17 @@ namespace BlueprintHub.Bpc
             }
         }
 
+        /// <summary>
+        /// 蓝图封面（没有玩家照片、也没有面貌图时的那张兜底图）。
+        /// <paramref name="label"/> 传进来的是蓝图名 —— **v0.10.0 起它一个字都不再画进 SVG**：
+        /// 这张图是作为 `&lt;img&gt;` 里的一张 SVG 被 Cohtml 的栅格化器画的，那套字体解析**不是**面板 CSS 的
+        /// `--fontFamily` 回退链（那条链由游戏 index.css 定死，`tools/check-glyphs.mjs` 逐字符查过 17 份 ttf 的 cmap，
+        /// 面板里的中文是安全的）；SVG 里能写的只有 `font-family="sans-serif"` 这种泛称，
+        /// 零售版 Cohtml 拿它落到哪一份字体**没有机器凭据** —— 而蓝图名十有八九是中文。
+        /// 作者 2026-10-12 点名的「文字方块」最可能就是这一类（表现恰好是：卡片图上几个方块，面板里的标题却是好的）。
+        /// 名字在面板卡片、详情页、工坊页面各自都用 DOM/HTML 正常显示，不靠这张图，所以删掉它不丢信息。
+        /// 留下的角标只有面积那一行（`12,480u` = 数字 + 逗号 + 一个拉丁字母，任何字体都画得出）。
+        /// </summary>
         public static string Build(CaptureModel c, string category, string label)
         {
             return Render(c, category, label, kSize, kSize, true);
@@ -172,12 +183,8 @@ namespace BlueprintHub.Bpc
               .Append("\" height=\"6\" fill=\"").Append(ColorFor(category)).Append("\" fill-opacity=\"0.9\"/>");
             if (withText)
             {
-                if (!string.IsNullOrEmpty(label))
-                {
-                    sb.Append("<text x=\"").Append(pad).Append("\" y=\"").Append(canvasH - 16)
-                      .Append("\" fill=\"#eaf2fb\" fill-opacity=\"0.85\" font-size=\"22\" font-family=\"sans-serif\">")
-                      .Append(EscapeSvgText(label)).Append("</text>");
-                }
+                // 蓝图名**不画**（判据与理由见 Build 的注释）：label 到这里只当"有没有名字"用，名字本身一个字都不进 SVG。
+                // 面积角标留着：它是 数字 + "," + "u"，纯 ASCII，任何一份字体都画得出来。
                 sb.Append("<text x=\"").Append(pad).Append("\" y=\"26").Append("\" fill=\"#eaf2fb\" fill-opacity=\"0.85\"")
                   .Append(" font-size=\"20\" font-family=\"sans-serif\">")
                   .Append(u.ToString("N0", CultureInfo.InvariantCulture)).Append("u</text>");
@@ -217,32 +224,7 @@ namespace BlueprintHub.Bpc
             return v.ToString("0.#", CultureInfo.InvariantCulture);
         }
 
-        /// <summary>SVG 文本转义：作者给蓝图起的名字里什么都有。</summary>
-        public static string EscapeSvgText(string s)
-        {
-            return Esc(s ?? string.Empty);
-        }
-
-        private static string Esc(string s)
-        {
-            if (s.Length == 0) return s;
-            StringBuilder b = new StringBuilder(s.Length + 8);
-            foreach (char ch in s)
-            {
-                switch (ch)
-                {
-                    case '&': b.Append("&amp;"); break;
-                    case '<': b.Append("&lt;"); break;
-                    case '>': b.Append("&gt;"); break;
-                    case '"': b.Append("&quot;"); break;
-                    case '\'': b.Append("&#39;"); break;
-                    default:
-                        if (ch < 32) b.Append(' ');
-                        else b.Append(ch);
-                        break;
-                }
-            }
-            return b.ToString();
-        }
+        // 这里原来有一对 SVG 文本转义（EscapeSvgText / Esc）—— 随着「名字不再画进封面」一起删了：
+        // 这张图里现在**一个玩家字符都没有**，t3 直接逐字符断言整张 SVG 是 ASCII，比转义更强的判据。
     }
 }

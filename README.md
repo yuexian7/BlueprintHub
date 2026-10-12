@@ -118,7 +118,7 @@ node tools/verify-ui.mjs      # 交互后状态：121 条 DOM 断言（先起 de
 | `Game.Simulation.WaterSystem` **没有只读的水面高度入口**（只有材质参数），水面高度在 GPU 侧缓冲 ⇒ "真实水面"拿不到，只能按地形推断 | `research/dumps-apply/fullasm/Game.Simulation/WaterSystem.cs` |
 | 本模组**零 WebGL / 零 `<canvas>` / 零 `Texture2D`**，且 `UnityEngine.ImageConversionModule` 未被引用 ⇒ 图只能出 SVG | `BlueprintHub.csproj` 引用清单 |
 | 存档写入**只经游戏自己的建造管线**（0.8.0 起）；模组自己的组件只有 `BlueprintHubDefinition`（定义实体的标记，`SweepDefinitions` 负责收干净） | `Systems/Apply/BlueprintHubApplySystem.cs:25-28,801,996` |
-| `pull-live.mjs` 的三个读接口**不吃 Session 认证**（一律 403，ModPublisher 走另一条认证路径）；「没查到」≠「线上没有」—— 没有任何一次 200 就退码 2 并指向 `<ModId>` | `scripts/pull-live.mjs`（0.7.0 实录） |
+| `pull-live.mjs` 的**详情 / search** 三个读接口不吃 Session 认证（一律 403，ModPublisher 走另一条认证路径）；「没查到」≠「线上没有」。0.10.0 发布后实测补一条：**`mods/versions?modId=` 是匿名 200 的** —— 它才是「新版落地没有」的凭据，脚本现在先打它、读到就退 0；仍然判不了的是「线上文案有没有被网页端手改过」 | 2026-10-13 发布实录（线上回 `0.7.0 → 0.10.0`）+ `scripts/pull-live.mjs` |
 | `PublishConfiguration.xml` 属性值里不许有裸 `<` / 裸 `&`、根元素必须配平（ModPublisher 只丢一句 `Binder.ParseConfig`，正则取值看不出来） | `tools/check-copy.mjs` [7] |
 | **平台的 `changelogEntry` 有 5000 字上限**（0.10.0 首发就被打回：`Must be a string between 1 and 5000 length`）⇒ 线上更新日志**只写当前版本**，历史条目留在 `docs/history/版本史.md`；另外 `publish.mjs` 会核对 `.mjs` 横幅里的 Version，**改完 `UI/mod.json` 必须重跑 webpack** 再发布 | 2026-10-13 发布实录（`scripts/publish.mjs` 的警告行与 API 回文） |
 | `tools/dev-preview.mjs` 靠 `indexOf("\n        }")` 定位 `Locale.cs` 里那 12 张表 ⇒ **恢复/改动词条表时花括号那两行必须带 8 空格缩进**，否则十二种语言全变成最后一张（俄语）的内容 | 0.9.0 实录 |

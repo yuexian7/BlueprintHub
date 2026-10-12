@@ -75,6 +75,29 @@ const unesc = (s) => (s || "").replace(/&#xA;/g, "\n").replace(/&amp;/g, "&").re
   urls.push(["search-blueprinthub", "https://api.paradox-interactive.com/mods/search?query=BlueprintHub&os=windows"]);
   urls.push(["search-blueprint", "https://api.paradox-interactive.com/mods/search?query=Blueprint&os=windows"]);
 
+  // **版本清单这一条是匿名 200 的**（2026-10-13 发布 0.10.0 之后实测）：`mods?modId=` 与两个 search
+  // 全都 403（不吃 Session 认证），而 `mods/versions?modId=` 直接回 userVersion 列表 ——
+  // 它就是《CS2 Mod Ops》§4 说的「发布后验证」的那条凭据，所以单独先打一次，别混进"全部 403"里。
+  let versionsOk = false;   // 版本清单读到了 = **条目确实存在**（这条是匿名 200 的，见下面那段注释）
+  if (wantId) {
+    const vurl = `https://api.paradox-interactive.com/mods/versions?modId=${wantId}`;
+    const r = await get(vurl, t);
+    console.log(`\n[versions] HTTP ${r.status}  ${vurl.replace(/^https:\/\//, "")}`);
+    if (r.status === 200) {
+      versionsOk = true;
+      const list = (r.json && r.json.modVersions) || [];
+      const mine = cfg.modVersion || "";
+      const hit = list.find((v) => String(v.userVersion) === String(mine));
+      console.log("  线上版本：" + (list.length ? list.map((v) => v.userVersion + "(" + (v.created || "").slice(0, 10) + ")").join(" → ") : "一条都没有"));
+      console.log(hit
+        ? `  ✓ 本地 <ModVersion>${mine}</ModVersion> 在线上排到了（发布凭据成立）`
+        : `  ✗ 本地 <ModVersion>${mine}</ModVersion> **不在**线上列表里 —— 这次发布没落地，别接着往下走`);
+      if (!hit) process.exitCode = 3;
+    } else {
+      console.log("  拿不到版本清单（HTTP " + r.status + "）—— 发布后验证只能人工开模组页看 ALL VERSIONS");
+    }
+  }
+
   let found = null;
   let anyOk = false;      // 有没有任何一次真的拿到 200（403 与"没有条目"是两件事）
   for (const [name, url] of urls) {
@@ -95,8 +118,14 @@ const unesc = (s) => (s || "").replace(/&#xA;/g, "\n").replace(/&amp;/g, "&").re
 
   if (!found) {
     // 0.7.0 补的一条：403 / 网络失败时**不能**下「线上没有条目」这个结论。
-    // 首发那天这三个端点全部 403（ModPublisher 走的是另一条认证路径，它成功了），
+    // 首发那天这三个读接口全部 403（ModPublisher 走的是另一条认证路径，它成功了），
     // 而旧逻辑照样打印"线上没有 → 本次是首发"—— 这句话要是被当成检查通过，下一步就是造重复条目。
+    if (versionsOk) {
+      // 2026-10-13 起有了一条匿名 200 的凭据：版本清单读到了 ⇒ 条目在，只是详情/search 那两个接口不给看。
+      console.log("\n结论：**条目在（版本清单读到了）**，但 byModId 与 search 三个接口仍回 403 ⇒ 拿不到线上的 DisplayName/描述/ChangeLog 全文。");
+      console.log("  所以「线上有没有被网页端手改过」这一条**判不了**：要改描述类字段，只能作者自己开模组页对一眼。");
+      process.exit(0);
+    }
     if (!anyOk) {
       console.log("\n结论：**没查到，不等于没有** —— 上面没有任何一次 200（多半是 403：这几个读接口不吃 Session 认证）。");
       console.log("  线上到底有没有条目，改看 Properties/PublishConfiguration.xml 的 <ModId>：非空 = 已首发，之后一律 --new-version。");

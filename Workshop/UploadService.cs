@@ -59,6 +59,23 @@ namespace BlueprintHub.Workshop
         public static string FormDesc = string.Empty;
 
         /// <summary>
+        /// v0.11.0 需求 8：「刚刚在这块屏上传成功」这一格状态。
+        ///
+        /// 为什么要在 C# 存而不是前端看那条 SUBMIT_OK toast 自己记：
+        ///  · toast 三秒二就自己没了（Toast 那边的 m_ToastUntil），那颗按钮跟着消失 ——
+        ///    而作者的原话是「上传成功之后按钮往右挪，给后面的上传留位置」，那是个**停留态**不是个一闪而过的动画；
+        ///    玩家愣两秒再看，按钮就变回「上传工坊」了，再按一次就是把同一张传两遍。
+        ///  · 前端自己记还撞上第二条：传成功之后这一屏换的是**一张全新表单**（新 bpId），
+        ///    以前那条「bpId 变了就算换了表单」的重置判据会在同一帧把它抹掉，那颗按钮一辈子出不来。
+        ///  · 这条纪律在 0.3.x 就立过（状态两边各存一份就会分叉），所以这里是 C# 一份、前端只渲染。
+        ///
+        /// 置真的地方只有一处（SubmitForm 的 publish 成功那支，且在 OpenNew 之后）；
+        /// 归假的地方 = 任何一次「重新起一张表单」（Reset），所以玩家按「再传一张」、
+        /// 从区面板重新进来、或去编辑别的蓝图，都会把它清掉。
+        /// </summary>
+        public static bool JustPublished = false;
+
+        /// <summary>
         /// 「蓝图名称默认跟着区域名称」（v0.10.0 需求 10）。
         ///
         /// 为什么要这一格：需求原话是「默认 = 区域名称，换区时跟着变；玩家改过就不再跟」。
@@ -175,6 +192,7 @@ namespace BlueprintHub.Workshop
             Editing = false;
             EditBpId = string.Empty;
             FormName = FormCategory = FormDesc = FormCreated = string.Empty;
+            JustPublished = false;        // 需求 8：这张表单不再是「刚传完的那一张」了
             FormNameTouched = false;      // 需求 10：新的一张表单重新开始跟区名
             Bump();
         }
@@ -308,41 +326,37 @@ namespace BlueprintHub.Workshop
         }
 
         /// <summary>
-        /// 把「3D 面貌图」那张 SVG 收成封面（0.9.0 需求 10）。
+        /// 把「实拍面貌图」那张 PNG 收成封面（0.9.0 需求 10 的「和3D面貌图一样」，v0.11.0 需求 6 换成实拍）。
         ///
-        /// 为什么不走 <see cref="AddShot"/>：那条路是给**玩家挑的照片**用的，白名单只有 png/jpg/jpeg。
-        /// 而这张图是模组自己画的矢量图 —— 走 <c>AddShot</c> 就得先把 SVG 转成位图，
-        /// 那是另一套编码管线（还要多引一个 ImageConversion 模块），而工坊这一侧本来就吃 SVG：
-        /// schema 的 cover 只要求 <c>^preview/</c>，<c>scripts/ingest-draft.mjs</c> 明确放行 .svg，
-        /// 模组自己的默认封面 <c>preview/cover.svg</c> 早就是这么发的。
-        ///
-        /// 所以这里直接把它当封面挂上，**一个字节都不转** —— 界面上看到的与左边那张是同一份文件。
+        /// 与 <see cref="AddShot"/> 同一条白名单（png/jpg/jpeg），所以这条就是 AddShot(cover) 的语义 ——
+        /// 但**不走 AddShot**：那条按 Thumbs.Count 排名字，封面那张要的是固定的 -cover 名（草稿目录与
+        /// 仓库 preview/cover.png 都认这个名字）。v0.11.0 起源文件本身就是 PNG，不再有任何 SVG 分支。
         /// </summary>
         /// <returns>空串 = 成功；否则是原因键（与 AddShot 同一套，界面按它说人话）</returns>
-        public static string SetCoverFromViz(string svgPath)
+        public static string SetCoverFromShot(string pngPath)
         {
             ShotError = string.Empty;
             try
             {
-                if (string.IsNullOrEmpty(svgPath) || !File.Exists(svgPath)) return "bad-file";
-                FileInfo fi = new FileInfo(svgPath);
+                if (string.IsNullOrEmpty(pngPath) || !File.Exists(pngPath)) return "bad-file";
+                FileInfo fi = new FileInfo(pngPath);
                 if (fi.Length <= 0L) return "bad-file";
-                // 上限仍按封面那张算：一张 845×520 的矢量图正常只有几百 KB，
-                // 真超了说明渲染有 bug，宁可退回去也不把一份巨大的文件写进草稿
+                // 上限仍按封面那张算：一张 845×520 的实拍 PNG 正常 300~900 KB，
+                // 真超了说明玩家的游戏分辨率出图太大，宁可退回去也不把一份巨大的文件写进草稿
                 if (fi.Length > MAX_COVER_BYTES) { ShotError = "too-big"; return "too-big"; }
 
                 LocalLibrary.EnsureDirs();
                 string id = string.IsNullOrEmpty(EditBpId) ? "form" : LocalLibrary.SafeSegment(EditBpId);
-                string name = "shot-" + id + "-cover.svg";
+                string name = "shot-" + id + "-cover.png";
                 string dst = Path.Combine(LocalLibrary.TempDir, name);
                 if (File.Exists(dst)) { try { File.Delete(dst); } catch (Exception) { } }
-                File.Copy(svgPath, dst, true);
+                File.Copy(pngPath, dst, true);
 
                 TryDeleteOld(CoverShot);
                 CoverShot = new Shot
                 {
                     File = dst,
-                    Ext = ".svg",
+                    Ext = ".png",
                     Bytes = fi.Length,
                     Url = "coui://" + LocalLibrary.CoverHost + "/" + name,
                 };
@@ -351,7 +365,7 @@ namespace BlueprintHub.Workshop
             }
             catch (Exception ex)
             {
-                BlueprintHubMod.log.Warn("SetCoverFromViz: " + ex.GetType().Name);
+                BlueprintHubMod.log.Warn("SetCoverFromShot: " + ex.GetType().Name);
                 ShotError = "io";
                 return "io";
             }
@@ -795,6 +809,36 @@ namespace BlueprintHub.Workshop
                 if (drop > 0) BlueprintHubMod.log.Info("草稿箱清理：" + drop + " 张最旧的已删除");
             }
             catch (Exception ex) { BlueprintHubMod.log.Warn("PruneDrafts: " + ex.GetType().Name); }
+        }
+
+        /// <summary>
+        /// 删掉本机那一份草稿（v0.11.0 需求 1：草稿箱卡片右下角那颗垃圾桶）。
+        /// bpId 先过 <see cref="BlueprintId.IsValid"/> 再过 <see cref="LocalLibrary.SafeSegment"/>：
+        /// 界面上任何字符串都不许当成路径片段（安全审查第一条）。
+        /// 正在表单里编辑的恰好是这一张时，一并把表单收掉 —— 否则玩家对着一张已经被删掉的草稿继续按「保存」。
+        /// </summary>
+        /// <returns>空串 = 删掉了；否则失败键（bad-id / not-found / io）</returns>
+        public static string RemoveDraft(string bpId)
+        {
+            if (string.IsNullOrEmpty(bpId) || !BlueprintId.IsValid(bpId)) return "bad-id";
+            try
+            {
+                string dir = Path.Combine(LocalLibrary.DraftsDir, LocalLibrary.SafeSegment(bpId));
+                if (!Directory.Exists(dir)) return "not-found";
+
+                // 这张草稿的投递标记先读出来：删了草稿就等于撤回上传，pending-publish.json 跟着目录一起没了，
+                // 不需要单独处理 —— 但**如果它已经进了 dev-catalog 那份本地投递队列**，那边留着一条会 404 的记录，
+                // 所以这里只删目录，队列那侧由读取方（作者搬运的 ingest-draft）按「找不到目录」自然跳过。
+                DeleteDraft(dir);
+                if (EditBpId == bpId) Reset();
+                BlueprintHubMod.log.Info("草稿已删除：" + bpId);
+                return string.Empty;
+            }
+            catch (Exception ex)
+            {
+                BlueprintHubMod.log.Warn("RemoveDraft: " + ex.GetType().Name);
+                return "io";
+            }
         }
 
         private static void DeleteDraft(string dir)

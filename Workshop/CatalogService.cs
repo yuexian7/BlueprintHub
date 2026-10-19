@@ -330,6 +330,20 @@ namespace BlueprintHub.Workshop
             Bump();
         }
 
+        /// <summary>
+        /// 从内存目录里摘掉一张蓝图（v0.11.0 需求 1：服务端确认「我发布的」那一条删掉了）。
+        /// 只动内存与缓存，不重发请求 —— 服务端那边删的是仓库文件，下一次刷新目录自然就没有了；
+        /// 这里删是为了**别留一张点不开的卡**（玩家刚按了删除，卡片还在原地就是假话）。
+        /// </summary>
+        public void DropItem(string bpId)
+        {
+            if (string.IsNullOrEmpty(bpId)) return;
+            bool changed;
+            lock (s_gate) changed = _allItems.RemoveAll(it => it != null && it.Id == bpId) > 0;
+            if (!changed) return;
+            Recompute();
+        }
+
         /// <summary>这台机器套过这张蓝图几次（界面把这份与工坊那份相加显示）。</summary>
         public int LocalApplies(string bpId)
         {

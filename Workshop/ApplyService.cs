@@ -46,6 +46,9 @@ namespace BlueprintHub.Workshop
             public int Skipped;                   // 认不出资产 / 超出上限而没做的（必须如实报，不静默吞）
             public bool CanUndo;
             public int UndoCount;                 // 上一次套用造出来多少个实体（撤销就是删这些）
+            // v0.11.0 需求 9：这一轮是预览（false = 真套用）。界面据此换成「退出预览」那一套，
+            // 也据此决定读的是草稿目录还是下载目录。
+            public bool Previewing;
         }
 
         private static readonly object s_gate = new object();
@@ -71,6 +74,8 @@ namespace BlueprintHub.Workshop
             w.Num("skipped", s.Skipped);
             w.Bool("canUndo", s.CanUndo);
             w.Num("undoCount", s.UndoCount);
+            // v0.11.0 需求 9：预览态单独发一格，前端据此换成「退出预览」那一套（含 ESC 提示）
+            w.Bool("previewing", s.Previewing);
             // 落点：这一块地叫什么、蓝图会被平移到哪儿，玩家点套用之前就该看见
             w.Str("anchor", Systems.UI.DistrictUploadSection.ReadyName ?? string.Empty);
             if (p != null)
@@ -91,6 +96,78 @@ namespace BlueprintHub.Workshop
         }
 
         public static Plan CurrentPlan { get { lock (s_gate) return s_plan; } }
+
+        // ---------------- v0.11.0 需求 9：预览 / 测试 ----------------
+
+        /// <summary>
+        /// 预览态。与真套用的全部差别只有三件：
+        ///  · 数据来自**草稿目录**（<c>drafts/&lt;bpId&gt;</c>）而不是下载目录（<c>content/&lt;bpId&gt;</c>）——
+        ///    于是玩家上传之前就能看见效果，不用先存草稿箱；
+        ///  · 车流与道路的应用模式按「不起效的路」走：预览只在玩家现在选中的那块地上生成，不进存档；
+        ///  · 退出方式不同：真套用完就完了，预览必须能在游戏退出/重开时**自己删掉**生成的东西。
+        /// </summary>
+        private static volatile int s_preview;
+
+        public static bool Previewing { get { return s_preview != 0; } }
+
+        /// <summary>预览中的 bpId（界面上那颗「退出预览」要与它对上才敢撤销；空串 = 不是预览）。</summary>
+        public static string PreviewBpId { get { lock (s_gate) return s_state.Previewing ? s_state.BpId : string.Empty; } }
+
+        /// <summary>
+        /// 从草稿目录发起一次预览。落点同样是当前选中的那块地（与真套用同一套锚点口径）。
+        /// 参数 <paramref name="bpId"/> 必须先过 <see cref="BlueprintId.IsValid"/> —— 调出处（表单那颗按钮）传的是
+        /// 界面选中的那一行，不是玩家敲的字符串。
+        /// </summary>
+        public static bool RequestPreview(string bpId, Entity anchor)
+        {
+            if (string.IsNullOrEmpty(bpId) || !BlueprintId.IsValid(bpId)) { Set("failed", bpId, "bad-id"); return false; }
+            if (anchor == Entity.Null) { Set("failed", bpId, "no-anchor"); Systems.UI.BlueprintHubUISystem.BumpIfAny(); return false; }
+            if (!BlueprintHubMod.HasApplyPump) { Set("failed", bpId, "no-pump"); Systems.UI.BlueprintHubUISystem.BumpIfAny(); return false; }
+            if (Interlocked.CompareExchange(ref s_running, 1, 0) != 0) return false;
+
+            s_preview = 1;
+            Set("busy", bpId, string.Empty);
+            int gen = Interlocked.Increment(ref s_gen);
+            double ax, az, ay;
+            if (!TryGround(anchor, out ax, out ay, out az))
+            {
+                Interlocked.Exchange(ref s_running, 0);
+                Set("failed", bpId, "no-anchor");
+                Systems.UI.BlueprintHubUISystem.BumpIfAny();
+                return false;
+            }
+            string dir = LocalLibrary.DraftOf(bpId);
+            try { ThreadPool.QueueUserWorkItem(_ => BuildPlan(gen, dir, bpId, ax, az, ay)); }
+            catch (Exception ex)
+            {
+                Interlocked.Exchange(ref s_running, 0);
+                Set("failed", bpId, "queue:" + ex.GetType().Name);
+                return false;
+            }
+            return true;
+        }
+
+        /// <summary>
+        /// 退出预览：把预览造出来的那一批实体删掉，并**永远不改存档** ——
+        /// 作者点名的口径是「关闭游戏时自动删除」。所以这里删完就清状态，不退费（预览没收过钱）。
+        /// </summary>
+        public static void ExitPreview()
+        {
+            int was = Interlocked.Exchange(ref s_preview, 0);
+            State s = Snapshot;
+            if (was == 0) return;
+            BlueprintHubMod.log.Info("退出预览：" + s.BpId + "（" + s.UndoCount + " 项）");
+            UndoLast();
+        }
+
+        /// <summary>退出游戏时被 <see cref="BlueprintHubMod"/> 调：预览里的东西必须当场消失（需求 9）。</summary>
+        public static void DiscardPreviewOnQuit()
+        {
+            if (s_preview == 0) return;
+            Interlocked.Exchange(ref s_preview, 0);
+            BlueprintHubMod.log.Info("退出游戏：预览内容自动清除");
+            Systems.Apply.BlueprintHubApplySystem.BeginUndo();
+        }
 
         // ---------------- 计划 ----------------
 
@@ -412,6 +489,7 @@ namespace BlueprintHub.Workshop
         /// <summary>投喂器跑完了会回来报结果（成功/失败都算跑完）。</summary>
         public static void Finish(string phase, string detail, int queued, int skipped, int undoCount)
         {
+            bool preview = s_preview != 0;
             lock (s_gate)
             {
                 s_state = new State
@@ -422,13 +500,18 @@ namespace BlueprintHub.Workshop
                     PlanTotal = s_state == null ? 0 : s_state.PlanTotal,
                     Queued = queued,
                     Skipped = skipped,
-                    CanUndo = phase == "done" && undoCount > 0,
+                    // 预览**不许**留「撤销」那颗按钮：撤销那条路是共用的，但预览的收口是 ESC/退出，
+                    // 界面上同时摆两种退出方式只会让人不确定按下去是哪个。
+                    CanUndo = !preview && phase == "done" && undoCount > 0,
                     UndoCount = undoCount,
+                    Previewing = preview,
                 };
                 if (phase != "busy") s_plan = null;
             }
             Interlocked.Exchange(ref s_running, 0);
-            if (phase == "done" && s_state != null)
+            // 计数只算真套用：预览的东西不进存档，算一次套用就是给那张蓝图刷数据（需求 4 的口径）。
+            // undo 那一支传来的 undoCount 恒为 0（结算处写死的），所以它也不会被算成一次套用 —— 撤销不该加分。
+            if (phase == "done" && !preview && undoCount > 0 && s_state != null)
             {
                 CatalogService cs = CatalogService.Instance;
                 if (cs != null) cs.RecordApply(s_state.BpId);      // 需求 4：真落进存档那一次才算一次套用
@@ -440,7 +523,7 @@ namespace BlueprintHub.Workshop
         public static void UndoLast()
         {
             State s = Snapshot;
-            if (!s.CanUndo || s.UndoCount <= 0) { Set("failed", s.BpId, "nothing-to-undo"); return; }
+            if (!s.CanUndo && s.UndoCount <= 0) { Set("failed", s.BpId, "nothing-to-undo"); return; }
             if (Interlocked.CompareExchange(ref s_running, 1, 0) != 0) return;
             Set("busy", s.BpId, "undo");
             Systems.Apply.BlueprintHubApplySystem.BeginUndo();
@@ -462,6 +545,7 @@ namespace BlueprintHub.Workshop
                     Skipped = skipped,
                     CanUndo = false,
                     UndoCount = old.UndoCount,
+                    Previewing = old.Previewing,
                 };
             }
         }
@@ -478,6 +562,9 @@ namespace BlueprintHub.Workshop
                     PlanTotal = s_state == null ? 0 : s_state.PlanTotal,
                     Queued = s_state == null ? 0 : s_state.Queued,
                     Skipped = s_state == null ? 0 : s_state.Skipped,
+                    // 预览标记取自 s_preview（那是这一轮的身份，不随相位变）：
+                    // 预览跑到失败那一支时界面还得说「退出预览」，不能突然变成套用的话术。
+                    Previewing = s_preview != 0,
                 };
             }
         }
@@ -487,6 +574,7 @@ namespace BlueprintHub.Workshop
         {
             Interlocked.Increment(ref s_gen);
             Interlocked.Exchange(ref s_running, 0);
+            Interlocked.Exchange(ref s_preview, 0);
             lock (s_gate) { s_plan = null; s_state = new State(); }
         }
 

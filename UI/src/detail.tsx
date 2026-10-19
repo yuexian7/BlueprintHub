@@ -1,6 +1,6 @@
 import React from "react";
-import { CAT_COLOR, cmd, coverPlan, CoverPlan, type DetailState, type ItemCard, type UiState } from "./api";
-import { IconArea, IconBack, IconBox, IconDownload, IconSpinner, IconWarning } from "./icons";
+import { avatarColor, CAT_COLOR, cmd, coverPlan, CoverPlan, type DetailState, type ItemCard, type PostRow, type UiState } from "./api";
+import { C, IconArea, IconBack, IconBox, IconClose, IconComment, IconDownload, IconHeart, IconReply, IconSpinner, IconTrash, IconWarning } from "./icons";
 import { LArgs, Translate, prettyCount } from "./l10n";
 
 /**
@@ -167,6 +167,123 @@ const TerrainPreview = ({ d, t }: { d: DetailState; t: Translate }) => {
   );
 };
 
+/**
+ * v0.11.0 需求 3：「玩家评论」这一块。位置在右栏下面、自己的滚动容器里（整页不滚，见样式 .bph-dcomments）。
+ *
+ * 三条与作者点名同源的口径：
+ *  · **排序不信界面**：顺序是 C# 那边按「点赞数降序 → 最近回复时间降序 → 创建时间降序」算好的
+ *    （Bpc/PostKit.Arrange，t3 离线钉着），前端只做渲染。这里绝不再排一遍 —— 两处排序迟早打架。
+ *  · **数字只信服务端**：点赞数与「我点过没有」都是 Worker 那份答案。这里不本地 +1；
+ *    点下去之后按钮先不动，等 C# 推回来的那一份新状态（否则网络一慢就是「数字跳两次」）。
+ *  · 没部署 Worker（writeOn=false）时**整块不出现** —— 0.8.0 那条「假计数别摆着」的纪律照旧。
+ *
+ * 输入框钉在评论区底部（作者原话：「最底下有一个框，输入完点发送」）。
+ * 删除只在自己的帖子上出现（判据是 C# 发的 `mine`，不是前端比对昵称字符串 —— 昵称会变，id 不变）。
+ */
+const Comments = ({ d, st, t }: { d: DetailState; st: UiState; t: Translate }) => {
+  const [text, setText] = React.useState("");
+  const [replyTo, setReplyTo] = React.useState<string>("");
+  const [replyText, setReplyText] = React.useState("");
+  const posts = d.posts || [];
+  const bpId = (d.item && d.item.id) || "";
+  const canPost = st.writeOn && !!bpId;
+  const lang = st.lang;
+
+  const ago = (unit: string, n: number): string => (unit ? t("AGO_" + unit.toUpperCase(), { n: n }) : "");
+  // 一条帖子（评论或回复共用这一颗，回复只是缩进 + 没有「回复」那颗按钮）
+  const Post = (p: PostRow, depth: number) => {
+    const nick = p.author || t("ANONYMOUS");
+    const isReply = depth > 0;
+    return (
+      <div key={p.id} className={"bph-post" + (isReply ? " bph-post-sub" : "")}>
+        <span className="bph-post-av" style={{ background: avatarColor(p.authorId || nick) }}>
+          <span className="bph-mini-txt">{nick.substr(0, 1).toUpperCase()}</span>
+        </span>
+        <div className="bph-post-body">
+          <div className="bph-post-h">
+            <span className="bph-post-nick">{nick}</span>
+            {p.agoUnit ? <span className="bph-post-ago">{ago(p.agoUnit, p.agoN)}</span> : null}
+          </div>
+          {p.deleted
+            // 软删的只摘正文、楼还在：一句「该评论已删除」把骨架说明白，别留一片空白让人以为渲染坏了
+            ? <div className="bph-post-text bph-dim"><span>{t("POST_DELETED_NOTE")}</span></div>
+            : <div className="bph-post-text">{p.body}</div>}
+          <div className="bph-post-ops">
+            {canPost && !p.deleted
+              ? <button type="button" className={"bph-post-like" + (p.likedByMe ? " bph-post-like-on" : "")}
+                title={t(p.likedByMe ? "POST_UNLIKE_TIP" : "POST_LIKE_TIP")}
+                onClick={() => cmd("post", "like:" + bpId + ":" + p.id + ":" + (p.likedByMe ? "1" : "0"))}>
+                <IconHeart size={12} color={p.likedByMe ? C.like : C.dim} filled={p.likedByMe} />
+                <span className="bph-post-n">{prettyCount(p.likes || 0, lang)}</span>
+              </button>
+              : <span className="bph-post-like bph-post-off"><IconHeart size={12} color={C.dim} />
+                <span className="bph-post-n">{prettyCount(p.likes || 0, lang)}</span></span>}
+            {canPost && !isReply && !p.deleted
+              ? <button type="button" className="bph-post-like bph-post-reply-btn" title={t("POST_REPLY_TIP")}
+                onClick={() => { setReplyTo(replyTo === p.id ? "" : p.id); setReplyText(""); }}>
+                <IconReply size={12} /><span>{t("POST_REPLY")}</span>
+              </button>
+              : null}
+            {canPost && p.mine && !p.deleted
+              ? <button type="button" className="bph-post-del" title={t("POST_DEL_TIP")}
+                onClick={() => cmd("post", "del:" + bpId + ":" + p.id + ":")}>
+                <IconTrash size={12} />
+              </button>
+              : null}
+          </div>
+          {p.replies && p.replies.length ? p.replies.map((r) => Post(r, 1)) : null}
+          {/* 回复的输入框就在被回复那条下面：玩家不用往下滚去找那个通用输入框 */}
+          {!isReply && replyTo === p.id
+            ? <div className="bph-post-reply">
+              <input className="bph-input bph-post-in" type="text" value={replyText} maxLength={90}
+                placeholder={t("POST_REPLY_HINT", { name: nick })}
+                onChange={(e: any) => setReplyText(String(e && e.target ? e.target.value : ""))}
+                onKeyDown={(e: any) => {
+                  if (e && e.key === "Enter" && replyText.trim()) {
+                    cmd("post", "reply:" + bpId + ":" + p.id + ":" + replyText);
+                    setReplyText(""); setReplyTo("");
+                  }
+                }}
+              />
+              <button type="button" className="bph-btn bph-btn-main bph-post-send"
+                onClick={() => { if (!replyText.trim()) return; cmd("post", "reply:" + bpId + ":" + p.id + ":" + replyText); setReplyText(""); setReplyTo(""); }}>
+                <span>{t("POST_SEND")}</span></button>
+              <button type="button" className="bph-btn bph-post-cancel"
+                onClick={() => { setReplyTo(""); setReplyText(""); }}>
+                <IconClose size={11} /><span>{t("POST_CANCEL")}</span></button>
+            </div>
+            : null}
+        </div>
+      </div>
+    );
+  };
+
+  return (
+    <div className="bph-dcomments">
+      <div className="bph-dsec-h"><IconComment size={14} />
+        <span>{t("POST_TITLE", { n: String(d.postTotal || 0) })}</span></div>
+      {/* 列表在自己肚子里滚（需求 3：整页不许滚）。输入框在滚动区**外面**，永远钉在底部。 */}
+      <div className="bph-post-scroll">
+        {posts.length === 0
+          ? <div className="bph-post-empty"><span>{t(d.likeLoading ? "POST_LOADING" : "POST_EMPTY_LIST")}</span></div>
+          : posts.map((p) => Post(p, 0))}
+      </div>
+      {canPost
+        ? <div className="bph-post-form">
+          <input className="bph-input bph-post-in" type="text" value={text} maxLength={90}
+            placeholder={t("POST_PLACEHOLDER")} title={t("POST_RULE")}
+            onChange={(e: any) => setText(String(e && e.target ? e.target.value : ""))}
+            onKeyDown={(e: any) => { if (e && e.key === "Enter" && text.trim()) { cmd("post", "add:" + bpId + "::" + text); setText(""); } }}
+          />
+          <button type="button" className="bph-btn bph-btn-main bph-post-send"
+            onClick={() => { if (!text.trim()) return; cmd("post", "add:" + bpId + "::" + text); setText(""); }}>
+            <span>{t("POST_SEND")}</span></button>
+        </div>
+        : <div className="bph-post-form bph-dim"><span>{t("POST_OFF")}</span></div>}
+    </div>
+  );
+};
+
 export const DetailBody = ({ st, t }: { st: UiState; t: Translate }) => {
   const d = st.detail;
   if (!d || !d.open) {
@@ -174,7 +291,10 @@ export const DetailBody = ({ st, t }: { st: UiState; t: Translate }) => {
   }
   const it = d.item;
   // 判序有讲究：失败时 C# 根本没有 item（meta 没到手）。先判 loading 再判 error 的话，
-  // 「!it」会把失败态吞进转圈里，玩家看到的就是永远在加载 —— 需求 7 要的是那句人话 + 一个能按的返回。
+  // 「!it」会把失败态吞进转圈里，玩家看到的就是永远在加载 —— 需求 7 要的是那句人话。
+  // v0.11.0 需求 4：这一屏**不再自己挂一颗返回** —— 顶栏右上角那颗在任何非列表屏都画着，
+  // 这里再放一颗就是「两个出口做同一件事」（作者点名的就是这一条）。
+  // 那句人话 + 那行原始键留着：失败态要交代的是「为什么没东西可看」，不是再多给一个按钮。
   if (d.error) {
     return (
       <div className="bph-detail">
@@ -182,9 +302,6 @@ export const DetailBody = ({ st, t }: { st: UiState; t: Translate }) => {
           <IconWarning size={36} />
           <div className="bph-state-t">{t("DETAIL_ERR")}</div>
           <div className="bph-state-tech">{d.error}</div>
-          <div className="bph-btn-row">
-            <div className="bph-btn" onClick={() => cmd("back")}><IconBox size={14} /><span>{t("BTN_BACK")}</span></div>
-          </div>
         </div>
       </div>
     );
@@ -239,130 +356,151 @@ export const DetailBody = ({ st, t }: { st: UiState; t: Translate }) => {
 
   return (
     <div className="bph-detail">
-      {/* 0.5.5 需求 4：图区占 2/3 —— 封面 + 地形晕渲，玩家主要想看清的是这块地长什么样 */}
+      {/* v0.11.0 需求 3：这一屏的版面按作者点名的分配走 ——
+          · 左上 = 封面与地形（图占大头，玩家主要想看清这块地长什么样）
+          · 左下 = **基本信息**（那一叠数字行 + 资产清单）
+          · 右上 = 名称 / 类型 / 简介 + 「下载 / 套用」两颗
+          · 右下 = 玩家评论（在自己的容器里滚，整页不滚）
+          0.5.5 那版是「图 2/3 + 信息 1/3 一整列」，信息列从头排到尾，于是评论只能挤在最底下
+          —— 那一屏其实是要滚的，而作者明确说「整个界面不允许出现滚动条」。 */}
       <div className="bph-dleft">
         <div className="bph-dcover">
           {it.cover ? <img src={it.cover} alt="" /> : <PlanCover it={it} />}
         </div>
+        {/* v0.11.0 需求 3：这一排只留**两个可点的数**（点赞 / 套用）。
+            面积、资产数在下面的基本信息那一叠里有，这里再摆一遍就是作者点名要的「重复信息」。 */}
         <div className="bph-dstrip">
-          <span className="bph-chip bph-chip-flat">{t("CARD_AREA", args)}</span>
-          {/* 0.8.0 需求 4：这一屏也只剩一个数 = 套用次数。没有「点一下 +1」这种东西。 */}
-          <span className="bph-dstat" title={t("APPLIES_TIP")}>
-            <IconDownload size={13} /><span className="bph-dstat-n">{prettyCount(it.applies || 0, st.lang)}</span>
-          </span>
-          <span className="bph-dstat"><IconArea size={13} /><span className="bph-dstat-n">{it.assets}</span></span>
+          {st.writeOn
+            ? <button type="button" className={"bph-dstat bph-dlike" + (d.liked ? " bph-dlike-on" : "")}
+              title={t(d.liked ? "UNLIKE_TIP" : "LIKE_TIP")}
+              onClick={() => cmd(d.liked ? "unlike" : "like", it.id)}>
+              <IconHeart size={13} color={d.liked ? C.like : C.dim} filled={!!d.liked} />
+              <span className="bph-dstat-n">{prettyCount(it.likes || 0, st.lang)}</span>
+            </button>
+            : null}
+          <span className="bph-dstat" title={t("APPLIES_TIP")}><IconDownload size={13} />
+            <span className="bph-dstat-n">{prettyCount(it.applies || 0, st.lang)}</span></span>
         </div>
-        <TerrainPreview d={d} t={t} />
-        {/* 需求 11：能不能套、缺什么、正在套到第几条，这里就说什么；不藏也不假装成功 */}
-        <div className="bph-dapply">
-          <div className="bph-dapply-t">{t("APPLY_TITLE")}</div>
-          {modded.length
-            ? <div className="bph-dapply-m"><IconWarning size={13} /><span>{t("APPLY_NEEDS_MOD", { n: String(modded.length) })}</span></div>
-            : <div className="bph-dapply-m bph-dapply-ok"><span>{t("APPLY_VANILLA")}</span></div>}
-          {/* 这两句是「本版做到哪」的实话，不是错误：套用不动地形，也不改区界 */}
-          <div className="bph-dapply-s"><span>{t("APPLY_NO_COST")}</span></div>
-          {d.terrain && d.terrain.b64 ? <div className="bph-dapply-s"><span>{t("APPLY_SKIP_TERRAIN")}</span></div> : null}
+        {/* 基本信息：压在左下（需求 3）。这一块自己滚 —— 它是这一列里唯一「内容可多可少」的部分，
+            地形预览与那一叠数字行、资产清单都住在它肚子里（固定开销只剩封面与面积条两笔，
+            「整页不滚」才立得住；量出来的那条判据见 verify-ui 里 fit:.bph-dleft 那一行）。
+            v0.11.0 需求 4：「分节」那一整块撤了（五个内部节名与哈希对玩家没有决策价值）；
+            资产清单留着：它回答「我要不要先装某个 MOD」，是决定套不套用的依据。 */}
+        <div className="bph-dinfo">
+          <TerrainPreview d={d} t={t} />
+          <div className="bph-dsec-h">{t("DETAIL_FACTS")}</div>
+          <Row k={t("DETAIL_DISTRICT")} v={d.districtName || "—"} />
+          <Row k={t("DETAIL_SIZE")} v={t("CARD_AREA", args)} />
+          <Row k={t("DETAIL_EXTENT")} v={Math.round(d.widthM || 0) + " × " + Math.round(d.depthM || 0) + " m"} />
+          {counts ? <>
+            <Row k={t("DETAIL_BUILDINGS")} v={String(counts.buildings)} />
+            <Row k={t("DETAIL_PROPS")} v={String(counts.props + counts.trees)} />
+            <Row k={t("DETAIL_ZONES")} v={String(counts.zones)} />
+            <Row k={t("DETAIL_ROADS")} v={String(counts.segments)} />
+          </> : null}
+          <Row k={t("DETAIL_BYTES")} v={fmtBytes(d.totalBytes || 0)} />
+          <Row k={t("DETAIL_CREATED")} v={d.createdAt || "—"} />
+          <Row k={t("DETAIL_UPDATED")} v={it.agoUnit ? t("AGO_" + it.agoUnit.toUpperCase(), { n: it.agoN }) : "—"} />
+          {/* 「要不要先装 MOD」是决定套不套用的依据，所以它留在基本信息这一叠里（需求 4 撤的是分节/哈希那一类）。
+              两句都说：缺 MOD 时讲缺几项，一样不缺时讲「全是原版资产」—— 只报坏消息会把「不需要任何东西」
+              这件好事说成沉默，玩家反而要去别处找答案。 */}
+          <Row k={t("DETAIL_NEEDS_MOD")} v={modded.length
+            ? t("APPLY_NEEDS_MOD", { n: String(modded.length) })
+            : t("APPLY_VANILLA")} />
 
-          {ap && ap.phase === "busy"
-            ? <div className="bph-dapply-row"><IconSpinner size={13} />
-              <span>{t("APPLY_PROGRESS", { q: String(ap.queued || 0), m: String(ap.planTotal || 0) })}</span></div>
+          {/* 资产清单留着（需求 4 点名「保留 assets 与路网名」）：它回答的是「我要不要先装某个 MOD」，
+              是决定套不套用的依据，不是装饰。v0.11.0 只把上面那块「分节」撤了 ——
+              五个内部节名加一串哈希对玩家没有决策价值，而那一屏的位置要留给评论。 */}
+          {assets.length
+            ? <>
+              <div className="bph-dsec-h">{t("DETAIL_ASSETS", { n: String(assets.length) })}</div>
+              <div className="bph-dassets">
+                {assets.slice(0, 60).map((a, i) => (
+                  <span key={i} className={"bph-dasset" + (a.modId || a.modName ? " bph-dasset-mod" : "")}
+                    title={a.modName || a.kind}>{a.name}</span>
+                ))}
+                {assets.length > 60 ? <span className="bph-dasset bph-dim">+{assets.length - 60}</span> : null}
+              </div>
+            </>
             : null}
-          {ap && ap.phase === "done"
-            ? <div className="bph-dapply-row bph-dapply-ok"><IconArea size={13} />
-              <span>{t("APPLY_DONE", {
-                o: String(ap.objects || 0), r: String(ap.edges || 0),
-                z: String(ap.zones || 0), n: String(ap.undoCount || 0),
-              })}</span></div>
-            : null}
-          {ap && ap.phase === "failed" && ap.detail
-            ? <div className="bph-dapply-row bph-dapply-bad"><IconWarning size={13} /><span>{t(failKey(ap.detail))}</span></div>
-            : null}
-          {/* 带冒号的那一种（prefab-query:NetPiece / apply:23）是**排障用的原始键**，不是文案：
-              句子已经按上面的词条说完了，这一行小字给玩家复制给我们查问题用。没有冒号的（no-anchor 之类）
-              本来就是词条的索引，贴出来只会变成一句半生不熟的英文。 */}
-          {ap && ap.phase === "failed" && failTech(ap.detail)
-            ? <div className="bph-state-tech">{failTech(ap.detail)}</div>
-            : null}
-          {ap && ap.skipped
-            ? <div className="bph-dapply-s"><span>{t("APPLY_SKIPPED", { n: String(ap.skipped) })}</span></div>
-            : null}
-
-          <div className="bph-btn-row">
-            {!d.downloaded
-              ? <div className="bph-btn bph-btn-main" onClick={() => cmd("dl", it.id)}>
-                <IconDownload size={13} /><span>{t("BTN_DOWNLOAD")}</span></div>
-              : <div className={"bph-btn bph-btn-main" + (busy || !onDistrict ? " bph-btn-off" : "")}
-                title={onDistrict ? t("APPLY_GO_TIP") : t("APPLY_NEEDS_ANCHOR")}
-                onClick={() => { if (!busy && onDistrict) cmd("apply", it.id); }}>
-                <IconArea size={13} /><span>{t("BTN_APPLY")}</span></div>}
-            {/* 需求 2：只有我自己发过的那几张有「编辑」—— 点它带着原来的名字/类型/简介回上传视图 */}
-            {d.mine
-              ? <div className="bph-btn" onClick={() => cmd("upform", it.id)}><span>{t("BTN_EDIT")}</span></div>
-              : null}
-            {d.apply && d.apply.canUndo
-              ? <div className="bph-btn bph-btn-warn" onClick={() => cmd("applyundo")}><span>{t("APPLY_UNDO")}</span></div>
-              : null}
-            <div className="bph-spacer" />
-            {/* 需求 1（0.9.0）+ v0.10.0 需求 13：下载完之后这颗「已下载的蓝图」是玩家唯一的去处，
-                所以它不能和「编辑」长得一样 —— 用左栏那颗同一套强调色。
-                命令从 cmd("lib") 换成 cmd("libgo")：那条是 toggle（只换数据源，人还停在详情页 = 点了没反应，
-                这就是作者报「还是点不进去」的根因），这一颗要的是「进本机库那一屏」。 */}
-            {d.downloaded
-              ? <div className="bph-btn bph-btn-lib" onClick={() => cmd("libgo")}>
-                <IconBox size={13} /><span>{t("BTN_LIBRARY")}</span></div>
-              : null}
-          </div>
-          {/* 落点那一句话只在**还没选中区**的时候说：选中之后它就是废话，而按钮已经不灰了 */}
-          {!onDistrict ? <div className="bph-dapply-s"><span>{t("APPLY_NEEDS_ANCHOR")}</span></div> : null}
         </div>
       </div>
 
-      {/* 信息列 1/3 */}
+      {/* 右列：上面是「这是什么 + 我要不要把它放进我的城市」，下面是玩家评论 */}
       <div className="bph-dright">
-        <div className="bph-dname">{it.name}</div>
-        <div className="bph-dby">
-          <span className="bph-mini-av" style={{ background: CAT_COLOR[cats[0]] || "#4bc3f1" }}>
-            <span className="bph-mini-txt">{nick.substr(0, 1).toUpperCase()}</span>
-          </span>
-          <span className="bph-dby-n">{nick}</span>
-          {cats.map((c) => (
-            <span key={c} className="bph-chip bph-chip-flat" style={{ borderColor: CAT_COLOR[c] || "#4bc3f1" }}>{t("CAT_" + c)}</span>
-          ))}
+        <div className="bph-dhead">
+          <div className="bph-dname">{it.name}</div>
+          <div className="bph-dby">
+            <span className="bph-mini-av" style={{ background: CAT_COLOR[cats[0]] || "#4bc3f1" }}>
+              <span className="bph-mini-txt">{nick.substr(0, 1).toUpperCase()}</span>
+            </span>
+            <span className="bph-dby-n">{nick}</span>
+            {cats.map((c) => (
+              <span key={c} className="bph-chip bph-chip-flat" style={{ borderColor: CAT_COLOR[c] || "#4bc3f1" }}>{t("CAT_" + c)}</span>
+            ))}
+          </div>
+          {it.desc ? <div className="bph-ddesc">{it.desc}</div> : <div className="bph-ddesc bph-ddim">{t("DETAIL_NODESC")}</div>}
+
+          {/* 需求 11 + v0.11.0 需求 3：两颗主按钮挪到右上，跟着名称与简介走（原来到左下去了）。
+              落点、进度、跳过、撤销这四条实话仍然紧跟在按钮下面 —— 它们说的就是「这颗按下去会怎样」。
+              v0.11.0 需求 4：右下角那颗「返回」撤了（顶栏右上角本来就有，两个出口做同一件事）。 */}
+          <div className="bph-dapply">
+            <div className="bph-dapply-t">{t("APPLY_TITLE")}</div>
+            <div className="bph-btn-row">
+              {!d.downloaded
+                ? <div className="bph-btn bph-btn-main" onClick={() => cmd("dl", it.id)}>
+                  <IconDownload size={13} /><span>{t("BTN_DOWNLOAD")}</span></div>
+                : <div className={"bph-btn bph-btn-main" + (busy || !onDistrict ? " bph-btn-off" : "")}
+                  title={onDistrict ? t("APPLY_GO_TIP") : t("APPLY_NEEDS_ANCHOR")}
+                  onClick={() => { if (!busy && onDistrict) cmd("apply", it.id); }}>
+                  <IconArea size={13} /><span>{t("BTN_APPLY")}</span></div>}
+              {/* 需求 2：只有我自己发过的那几张有「编辑」—— 点它带着原来的名字/类型/简介回上传视图 */}
+              {d.mine
+                ? <div className="bph-btn" onClick={() => cmd("upform", "edit:" + it.id)}><span>{t("BTN_EDIT")}</span></div>
+                : null}
+              {d.apply && d.apply.canUndo
+                ? <div className="bph-btn bph-btn-warn" onClick={() => cmd("applyundo")}><span>{t("APPLY_UNDO")}</span></div>
+                : null}
+              <div className="bph-spacer" />
+              {d.downloaded
+                ? <div className="bph-btn bph-btn-lib" onClick={() => cmd("libgo")}>
+                  <IconBox size={13} /><span>{t("BTN_LIBRARY")}</span></div>
+                : null}
+            </div>
+            {/* 落点那一句话只在**还没选中区**的时候说：选中之后它就是废话，而按钮已经不灰了 */}
+            {!onDistrict ? <div className="bph-dapply-s"><span>{t("APPLY_NEEDS_ANCHOR")}</span></div> : null}
+            {/* 需求 4 撤的是「分节 / 哈希 / 游戏版本」那一类**只有开发者看得懂**的字；
+                这两句留着 —— 它们回答的是玩家按下去之前真正担心的那两件事：会不会扣钱、会不会改地形。
+                说全（包括做不到什么）比只说优点更让人敢按（README《话不说满》那条口径）。 */}
+            <div className="bph-dapply-s"><span>{t("APPLY_NO_COST")}</span></div>
+            {d.terrain && d.terrain.b64 ? <div className="bph-dapply-s"><span>{t("APPLY_SKIP_TERRAIN")}</span></div> : null}
+            {ap && ap.phase === "busy"
+              ? <div className="bph-dapply-row"><IconSpinner size={13} />
+                <span>{t("APPLY_PROGRESS", { q: String(ap.queued || 0), m: String(ap.planTotal || 0) })}</span></div>
+              : null}
+            {ap && ap.phase === "done"
+              ? <div className="bph-dapply-row bph-dapply-ok"><IconArea size={13} />
+                <span>{t("APPLY_DONE", {
+                  o: String(ap.objects || 0), r: String(ap.edges || 0),
+                  z: String(ap.zones || 0), n: String(ap.undoCount || 0),
+                })}</span></div>
+              : null}
+            {ap && ap.phase === "failed" && ap.detail
+              ? <div className="bph-dapply-row bph-dapply-bad"><IconWarning size={13} /><span>{t(failKey(ap.detail))}</span></div>
+              : null}
+            {/* 带冒号的那一种（prefab-query:NetPiece / apply:23）是**排障用的原始键**，不是文案：
+                句子已经按上面的词条说完了，这一行小字给玩家复制给我们查问题用。没有冒号的（no-anchor 之类）
+                本来就是词条的索引，贴出来只会变成一句半生不熟的英文。 */}
+            {ap && ap.phase === "failed" && failTech(ap.detail)
+              ? <div className="bph-state-tech">{failTech(ap.detail)}</div>
+              : null}
+            {ap && ap.skipped
+              ? <div className="bph-dapply-s"><span>{t("APPLY_SKIPPED", { n: String(ap.skipped) })}</span></div>
+              : null}
+          </div>
         </div>
-        {it.desc ? <div className="bph-ddesc">{it.desc}</div> : <div className="bph-ddesc bph-ddim">{t("DETAIL_NODESC")}</div>}
 
-        <div className="bph-dsec-h">{t("DETAIL_FACTS")}</div>
-        <Row k={t("DETAIL_DISTRICT")} v={d.districtName || "—"} />
-        <Row k={t("DETAIL_SIZE")} v={t("CARD_AREA", args)} />
-        <Row k={t("DETAIL_EXTENT")} v={Math.round(d.widthM || 0) + " × " + Math.round(d.depthM || 0) + " m"} />
-        {counts ? <>
-          <Row k={t("DETAIL_BUILDINGS")} v={String(counts.buildings)} />
-          <Row k={t("DETAIL_PROPS")} v={String(counts.props + counts.trees)} />
-          <Row k={t("DETAIL_ZONES")} v={String(counts.zones)} />
-          <Row k={t("DETAIL_ROADS")} v={String(counts.segments)} />
-        </> : null}
-        <Row k={t("DETAIL_BYTES")} v={fmtBytes(d.totalBytes || 0)} />
-        <Row k={t("DETAIL_CREATED")} v={d.createdAt || "—"} />
-        <Row k={t("DETAIL_UPDATED")} v={it.agoUnit ? t("AGO_" + it.agoUnit.toUpperCase(), { n: it.agoN }) : "—"} />
-        <Row k={t("DETAIL_GAMEBUILD")} v={d.gameBuild || "—"} />
-
-        <div className="bph-dsec-h">{t("DETAIL_SECTIONS")}</div>
-        {(d.sections || []).map((s) => (
-          <Row key={s.name} k={t("SECTION_" + s.name)} v={s.bytes ? fmtBytes(s.bytes) + " · " + s.sha16 : t("SECTION_EMPTY")} />
-        ))}
-
-        <div className="bph-dsec-h">{t("DETAIL_ASSETS", { n: String(assets.length) })}</div>
-        <div className="bph-dassets">
-          {assets.slice(0, 60).map((a, i) => (
-            <span key={i} className={"bph-dasset" + (a.modId || a.modName ? " bph-dasset-mod" : "")}
-              title={a.modName || a.kind}>{a.name}</span>
-          ))}
-          {assets.length > 60 ? <span className="bph-dasset bph-dim">+{assets.length - 60}</span> : null}
-        </div>
-
-        <div className="bph-btn-row">
-          <div className="bph-btn" onClick={() => cmd("back")}><IconBack size={14} /><span>{t("BTN_BACK")}</span></div>
-        </div>
+        {st.writeOn ? <Comments d={d} st={st} t={t} /> : null}
       </div>
     </div>
   );

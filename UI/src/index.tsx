@@ -1,7 +1,7 @@
 import React from "react";
 import { ModRegistrar } from "cs2/modding";
 import * as Modding from "cs2/modding";
-import { C, IconBack, IconClose, IconLogo, LAUNCHER_GLYPH_SRC } from "./icons";
+import { C, IconBack, IconClose, LAUNCHER_GLYPH_SRC } from "./icons";
 import { avatarColor, cmd, useUiState, type UiState } from "./api";
 import { BrowseBody } from "./browse";
 import { DetailBody } from "./detail";
@@ -84,16 +84,23 @@ const Header = ({ st }: { st: UiState }) => {
   const inView = st.view && st.view !== "list";
   return (
     <div className="bph-head">
-      <span className="bph-logo"><IconLogo size={30} /></span>
+      {/* v0.11.0 需求 10：顶栏图标与左上角入口方块用**同一份图**（coui://ui-mods/images/…svg），
+          不再各画各的 —— 作者点名「左上角那颗和面板里那个对不上」。
+          0.10.0 的「测试数据」标签整条撤掉（作者定案：正式版不挂状态标签），dev 字段不再上屏。 */}
+      <img className="bph-logo" src={LAUNCHER_GLYPH_SRC} alt="" />
       <span className="bph-title">{t(st.titleSlug)}</span>
       {st.modVersion ? <span className="bph-ver">v{st.modVersion}</span> : null}
-      {st.dev ? <span className="bph-dev">{t("DEV_TAG")}</span> : null}
       <div className="bph-spacer" />
       {st.hotkey ? <span className="bph-hint">{t("HOTKEY_TIP", { key: st.hotkey })}</span> : null}
       {/* 需求 3：右上角那颗 = 账号。未登录 → 登录；已登录 → 进**本模组**的个人页（不再跳平台页，需求 4）。
           文字一律包在 <span> 里：Cohtml 的 flex 容器对「裸文本节点」排布不可靠，0.4.0 那颗按钮就是这么空着的。 */}
+      {/* 需求 5（v0.11.0）：这颗是**回来源视图**（个人页 → 草稿 → 表单 → 返回 = 回个人页），
+          判据在 C# 的 m_ReturnView，这里只负责画。
+          单独一个类名 bph-hbtn-back：verify-ui 要点准它（旁边那颗关闭按钮也是 bph-hbtn，
+          只写 .bph-hbtn 的话 clickN 会点到谁全看 DOM 顺序 —— 需求 4 撤掉详情底部那颗「返回」之后，
+          这一颗是玩家唯一的退路，断言必须钉得住它）。 */}
       {inView
-        ? <div className="bph-hbtn" title={t("BTN_BACK")} onClick={() => cmd("back")}><IconBack size={16} /></div>
+        ? <div className="bph-hbtn bph-hbtn-back" title={t("BTN_BACK")} onClick={() => cmd("back")}><IconBack size={16} /></div>
         : null}
       {!inView ? <span className="bph-share">{t("UPLOAD_HINT")}</span> : null}
       <AccountButton st={st} tip={t("ACCOUNT_PROFILE_TIP")} />

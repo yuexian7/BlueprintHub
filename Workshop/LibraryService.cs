@@ -386,6 +386,24 @@ namespace BlueprintHub.Workshop
             catch (Exception ex) { BlueprintHubMod.log.Warn("clean " + dir + ": " + ex.GetType().Name); }
         }
 
+        /// <summary>
+        /// 从本机删掉一张已下载的蓝图（v0.11.0 需求 1：已下载卡片右下角那颗垃圾桶）。
+        /// 这只删**本机副本**与账本里那一行，工坊上那张蓝图不受影响 —— 界面上那句话要说清（词条 LIB_DEL_BODY）。
+        /// bpId 先过 IsValid 再进 SafeSegment（安全审查第一条：界面来的字符串不当路径用）。
+        /// </summary>
+        /// <returns>空串 = 删掉了；否则 bad-id / not-found</returns>
+        public static string Remove(string bpId)
+        {
+            if (string.IsNullOrEmpty(bpId) || !BlueprintId.IsValid(bpId)) return "bad-id";
+            Row row = Find(bpId);
+            if (row == null) return "not-found";
+            lock (s_gate) s_rows.RemoveAll(r => r == null || r.BpId == bpId);
+            TryClean(LocalLibrary.ContentOf(bpId));
+            SaveAsync();
+            BlueprintHubMod.log.Info("已下载副本已删除：" + bpId);
+            return string.Empty;
+        }
+
         private static ListItem CloneItem(ListItem it)
         {
             ListItem c = new ListItem();

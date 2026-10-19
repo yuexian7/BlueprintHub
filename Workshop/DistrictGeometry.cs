@@ -177,6 +177,39 @@ namespace BlueprintHub.Workshop
             }
         }
 
+        /// <summary>
+        /// 区界包围盒中心到最远角点的距离（世界米）= 实拍面貌图凑镜头距离用的那个「这块地有多大」。
+        /// 用包围盒而不是面积：镜头要装的是**形状的外接**，不是面积等效圆 —— 一条细长区按面积算会算得镜头太近。
+        /// 读不出来（不是区 / 环少于 3 点）返回 0，调用方自己给下限。
+        /// </summary>
+        public static double RadiusOf(EntityManager em, Entity e)
+        {
+            try
+            {
+                if (em == null || e == Entity.Null || !em.HasBuffer<Game.Areas.Node>(e)) return 0d;
+                DynamicBuffer<Game.Areas.Node> nodes = em.GetBuffer<Game.Areas.Node>(e, true);
+                int n = nodes.Length;
+                if (n < 3) return 0d;
+                double minX = double.MaxValue, maxX = double.MinValue;
+                double minZ = double.MaxValue, maxZ = double.MinValue;
+                for (int i = 0; i < n; i++)
+                {
+                    Unity.Mathematics.float3 p = nodes[i].m_Position;
+                    if (p.x < minX) minX = p.x;
+                    if (p.x > maxX) maxX = p.x;
+                    if (p.z < minZ) minZ = p.z;
+                    if (p.z > maxZ) maxZ = p.z;
+                }
+                double dx = (maxX - minX) * 0.5d, dz = (maxZ - minZ) * 0.5d;
+                return Math.Sqrt(dx * dx + dz * dz);
+            }
+            catch (Exception ex)
+            {
+                WarnOnce("RadiusOf", ex);
+                return 0d;
+            }
+        }
+
         private static bool s_Warned;
         private static void WarnOnce(string where, Exception ex)
         {

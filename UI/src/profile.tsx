@@ -1,6 +1,6 @@
 import React from "react";
 import { avatarColor, CAT_COLOR, cmd, type DraftRow, type UiState } from "./api";
-import { C, IconClose, IconDownload, IconOutbox, IconPencil, IconUpload, IconWarning } from "./icons";
+import { C, IconClose, IconDownload, IconOutbox, IconPencil, IconTrash, IconUpload, IconWarning } from "./icons";
 import { Translate } from "./l10n";
 import { Card, CoverPlaceholder } from "./browse";
 
@@ -25,17 +25,22 @@ const fmtBytes = (n: number): string => {
 };
 
 /**
- * 一张草稿卡片：借用首页那张卡的**同一套 class**（bph-card / bph-cover / bph-foot），
+ * 一张草稿卡片：借用首页那张卡的**同一套 class**（bph-card / bph-cover / bph-strip / bph-foot），
  * 差别只有两处 —— 右下角那个数换成本地文件的字节数（草稿没有跨玩家的数可讲），
  * 以及点开的目标是上传视图而不是详情页。
  * 「待上架」那枚标记说的是本机真存在的一个文件（pending-publish.json），
  * 也就是「按过上传工坊、等作者搬运」，不等于「已经上架」—— 话不能说满（需求 4 的口径）。
+ *
+ * v0.11.0 需求 1：封面右下角（面积那一排）那颗垃圾桶。删的是**本机那一份草稿**，
+ * 走 `cmd("del", "draft:<bpId>")` → C# 弹二次确认 → UploadService.RemoveDraft。
+ * 已经按过「上传工坊」（queued）的那份也照删：投递队列里那条记录由作者侧的 ingest 按
+ * 「找不到目录」自然跳过（这条口径写在 RemoveDraft 的注释里，界面上不多解释）。
  */
 const DraftCard = ({ d, t }: { d: DraftRow; t: Translate }) => {
   const color = CAT_COLOR[(d.category || "").trim()] || C.accent;
   const missing = d.missing > 0;
   return (
-    <div className="bph-card" onClick={() => cmd("upform", d.bpId)} title={t("DRAFT_OPEN_TIP")}>
+    <div className="bph-card" onClick={() => cmd("upform", "draft:" + d.bpId)} title={t("DRAFT_OPEN_TIP")}>
       <div className="bph-cover">
         {d.cover ? <img src={d.cover} alt="" /> : <CoverPlaceholder cats={d.category || ""} id={d.bpId} />}
         <span className="bph-catbar" style={{ background: color }} />
@@ -48,6 +53,10 @@ const DraftCard = ({ d, t }: { d: DraftRow; t: Translate }) => {
             </div>
             : null}
           {d.queued === "1" ? <span className="bph-tag"><span>{t("DRAFT_QUEUED")}</span></span> : null}
+          <button type="button" className="bph-del" title={t("DEL_TIP_DRAFT")}
+            onClick={(e) => { e.stopPropagation(); cmd("del", "draft:" + d.bpId); }}>
+            <IconTrash size={13} />
+          </button>
         </div>
       </div>
       <div className="bph-foot">
@@ -161,7 +170,12 @@ export const ProfileBody = ({ st, t }: { st: UiState; t: Translate }) => {
             ? <div className="bph-p-empty">{t("PROFILE_NEED_LOGIN")}</div>
             : mine.length === 0
               ? <div className="bph-p-empty">{t("PROFILE_MINE_EMPTY")}</div>
-              : <div className="bph-p-grid">{mine.map((it) => <Card key={it.id} it={it} t={t} lang={st.lang} />)}</div>}
+              : <div className="bph-p-grid">{mine.map((it) => (
+                // v0.11.0 需求 2 的边界：「下架」走的是 Worker 那条写路径，**没部署时这颗按下去只会失败**
+                // （C# 那边 Enqueue 直接 return，什么都发不出去）。所以这一池的删除键跟着 writeOn 走 ——
+                // 作者定案「部署前不给玩家看半成品」，而一颗只会给假回执的按钮比没有按钮更糟。
+                // 草稿与本机那两份是**真的删得掉**的（在本机文件上），不受这条影响。
+                <Card key={it.id} it={it} t={t} lang={st.lang} del={st.writeOn ? "mine" : undefined} />))}</div>}
         </div>
       </div>
     </div>

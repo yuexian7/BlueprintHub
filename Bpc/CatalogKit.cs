@@ -357,8 +357,13 @@ namespace BlueprintHub.Bpc
         public string[] Categories;
         public string AreaClass;
         public long AreaM2;
-        /// <summary>套用次数（工坊 stats/&lt;作者&gt;/&lt;蓝图&gt;.json 里那份 downloads）。0.8.0 起这是列表上唯一的计数。</summary>
+        /// <summary>套用次数（工坊 stats/&lt;作者&gt;/&lt;蓝图&gt;.json 里那份 downloads）。</summary>
         public long Downloads;
+        /// <summary>
+        /// v0.11.0 需求 2：点赞数。**目录里那份只当兜底** —— 写入信道（Worker）通了之后
+        /// 界面取的是服务端那份（WorkshopWrite.LikesOf），这里这个数只在没读到过服务端答案时上场。
+        /// </summary>
+        public long Likes;
         public long HotWeekly;
         public long HotTotal;
         public string UpdatedAt;      // ISO8601：最后一次内容变更（重新上传）的时间

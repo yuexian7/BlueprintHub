@@ -18,80 +18,205 @@ namespace BlueprintHub.Platform
     ///  · 它底层走的就是 <c>GetOpenFileNameW</c> + <c>OFN_EXPLORER</c>，画出来的**就是资源管理器那一层**，
     ///    标题与按钮由 Windows 按玩家的系统语言显示（不是我们造句，也就绕开了「面板文案必须走词条」那条纪律）。
     ///
+    /// <b>v0.11.0 需求 8 的根因就写在这一次的实机日志里</b>（Player.log 连三条）：
+    /// 「选择文件：调用线程不是 STA，已拒绝」。FACT（本机实测）：CS2 的主线程是 **MTA**，
+    /// 而 WinForms 的模态消息循环必须挂在 STA 线程上 —— 0.10.0 那句「OnCmd 正是主线程跑的路径，
+    /// 不需要跨线程调度」把前提搞反了，所以那颗按钮在**任何**玩家机器上都弹不出来。
+    /// 现在的做法：对话框开在一条**自建的 STA 线程**上（<see cref="BeginPick"/>），
+    /// 结果放进一个锁保护的一次性槽位（<see cref="TakeResult"/>），主线程在每帧的 GetState 里取。
+    /// 好处：游戏帧不再被模态循环冻住（0.10.0 就算能弹也是整个游戏停帧），
+    /// 代价：从点击到图进表单之间界面是活的 —— 槽位没结果时界面保持原样，不需要额外状态。
+    ///
     /// 三条纪律：
-    ///  · **只在主线程调**（STA）。WinForms 在非 STA 线程上会抛，这里先判一次并写日志，别让它变成一条看不懂的异常。
     ///  · **不改变游戏进程的工作目录**：<c>RestoreDirectory = true</c>。
     ///    默认值是 false，即选完文件把进程 CWD 留在玩家打开的那个文件夹 —— 那会改变游戏里所有相对路径的解析，
     ///    属于「我们没写存档却动了进程全局状态」那一类，绝不允许。
-    ///  · **任何失败都只回一句提示**：取消、异常、拿不到名字，一律返回 null/空，由调用方给 <c>SHOT_FAIL</c>，
+    ///  · **任何失败都只回一句提示**：取消、异常、拿不到名字，一律回 null/空，由调用方给 <c>SHOT_FAIL</c>，
     ///    表单其余部分维持原样（这条与 0.9.0 那一路的兜底口径一致）。
-    ///
-    /// <b>实机才能验的一条</b>（v0.10.0 计划里唯一的未验证项）：零售版里这个对话框能不能正常显示、
-    /// 多选取回几份、被游戏窗口挡住没有。失败兜底已经写好 —— 退回来就是「SHOT_FAIL 一句 + 日志一行」，
-    /// 不会崩、不会吞掉已经填好的字段。
+    ///  · **后台线程只做对话框与路径字符串**：AddShot 那一步（读盘、拷副本）永远留在主线程做 ——
+    ///    它会 Bump 前端绑定，而绑定只许主线程碰。
     /// </summary>
     public static class NativeOpenDialog
     {
         /// <summary>文件类型那一栏的字面：**只写格式名，不写句子**（PNG / JPEG 是术语词，任何语言的 Windows 都这么叫）。</summary>
         private const string FILTER_IMAGES = "PNG / JPEG (*.png;*.jpg;*.jpeg)|*.png;*.jpg;*.jpeg";
 
+        private static readonly object s_Gate = new object();
+        private static bool s_Busy;               // 有一条对话框在飞：不叠第二颗
+        private static string[] s_Result;         // null = 取消/失败；数组 = 选中的（可能为空）
+        private static bool s_HasResult;
+        private static string s_UsedDir = string.Empty;   // 这一次真正打开在哪个目录（下次从这里开）
+
+        /// <summary>上一次收件玩家实际用的目录（内存里留着就够：跨会话不记，免得哪天记错目录更烦人）。</summary>
+        public static string LastDir { get { lock (s_Gate) return s_UsedDir; } }
+
+        /// <summary>有没有一条对话框正开着（前端据此把那颗按钮置灰，不给连点的机会）。</summary>
+        public static bool Busy { get { lock (s_Gate) return s_Busy; } }
+
         /// <summary>
-        /// 弹一次资源管理器，返回玩家选中的图片路径（已按白名单+去重+封顶收口）。
-        /// 空数组 = 什么都没选到；null = 对话框失败/取消（调用方两种情况给同一句提示）。
+        /// 起一条 STA 线程弹对话框，**立刻返回**。结果之后由主线程 <see cref="TakeResult"/> 取一次。
+        /// 已经在飞时什么都不做（一次只开一个对话框，这是 Windows 自己的规矩，也是玩家看得懂的规矩）。
         /// </summary>
-        /// <param name="initialDir">起始目录：Photo Mode 落盘处优先。不存在就交给 Windows 自己记的上一处。</param>
-        /// <param name="max">最多收几张（= <c>UploadService.MAX_THUMBS</c>）。</param>
-        public static string[] PickImages(string initialDir, int max)
+        /// <param name="initialDir">起始目录：玩家上次用过的优先，其次由调用方算好传进来。</param>
+        /// <param name="max">最多收几张（= <c>UploadService.MAX_THUMBS</c> 的剩余额度）。</param>
+        public static void BeginPick(string initialDir, int max)
         {
+            lock (s_Gate)
+            {
+                if (s_Busy) return;
+                s_Busy = true;
+                s_HasResult = false;
+                s_Result = null;
+            }
             try
             {
-                // 主线程之外一律不弹：WinForms 的对话框消息循环必须挂在 STA 线程上。
-                // 这条判据同时挡掉「以后有人在后台线程里顺手调这个方法」——那会直接抛进我们的 catch，
-                // 玩家看到的就是一颗永远按不动的按钮。
-                if (Thread.CurrentThread.GetApartmentState() != ApartmentState.STA)
-                {
-                    BlueprintHubMod.log.Warn("选择文件：调用线程不是 STA，已拒绝（这条必须在主线程走）");
-                    return null;
-                }
-
-                using (var dlg = new System.Windows.Forms.OpenFileDialog())
-                {
-                    dlg.Multiselect = true;                 // 需求原话：一次多张
-                    dlg.Filter = FILTER_IMAGES;
-                    dlg.CheckFileExists = true;
-                    dlg.CheckPathExists = true;
-                    dlg.RestoreDirectory = true;            // 不改游戏 CWD（见类注释第二条）
-                    dlg.AddExtension = false;               // 我们不写新文件，不该替玩家补扩展名
-                    dlg.Title = string.Empty;               // 留空 = Windows 自己的「打开 / Open」，按玩家的系统语言
-                    try
-                    {
-                        if (!string.IsNullOrEmpty(initialDir) && Directory.Exists(initialDir))
-                            dlg.InitialDirectory = initialDir;
-                    }
-                    catch (Exception) { /* 起始目录读不到不影响选文件，交给 Windows 自己记的上一处 */ }
-
-                    System.Windows.Forms.DialogResult r = dlg.ShowDialog();
-                    if (r != System.Windows.Forms.DialogResult.OK) return null;   // 取消：什么都不做
-                    string[] names = dlg.FileNames;
-                    if (names == null || names.Length == 0) return new string[0];
-                    string[] accepted = ShotPickKit.Accept(names, max);
-                    int dropped = names.Length - accepted.Length;
-                    if (dropped > 0)
-                    {
-                        // 只写日志不上界面：界面上那一行由调用方按「已收到几张 / 上限几张」说，
-                        // 而「哪些被丢了、为什么」属于排障信息（《CS2 Mod Dev》硬规则 20：不给玩家做括号解释）
-                        BlueprintHubMod.log.Info("选择文件：" + names.Length + " 个里收 " + accepted.Length
-                            + " 个（丢 " + dropped + "：非图片/重复/超上限）");
-                    }
-                    return accepted;
-                }
+                Thread t = new Thread(PickThread);
+                t.IsBackground = true;                    // 退出时不拦进程（安全红线第 7 条）
+                t.SetApartmentState(ApartmentState.STA);  // 这一句就是 0.10.0 缺的那块
+                t.Name = "BlueprintHub.FileDialog";
+                t.Start(new object[] { initialDir ?? string.Empty, max });
             }
+            catch (Exception ex)
+            {
+                BlueprintHubMod.log.Warn("BeginPick: " + ex.GetType().Name + " " + ex.Message);
+                Deliver(null, string.Empty);
+            }
+        }
+
+        static void PickThread(object arg)
+        {
+            object[] a = (object[])arg;
+            string initialDir = (string)a[0];
+            int max = (int)a[1];
+            string used = string.Empty;
+            string[] files = null;
+            try { files = PickOnSta(initialDir, max, out used); }
             catch (Exception ex)
             {
                 // 拿不到对话框不是世界的末日：表单还在，玩家选的图还在，只是这一次没加进去。
                 BlueprintHubMod.log.Warn("选择文件: " + ex.GetType().Name + " " + ex.Message);
-                return null;
+                files = null;
             }
+            Deliver(files, used);
+        }
+
+        /// <summary>把结果交回槽位（后台线程调；主线程在 TakeResult 里一次性取走）。</summary>
+        private static void Deliver(string[] files, string usedDir)
+        {
+            lock (s_Gate)
+            {
+                s_Result = files;
+                s_HasResult = true;
+                s_Busy = false;
+                if (files != null && files.Length > 0 && !string.IsNullOrEmpty(usedDir)) s_UsedDir = usedDir;
+            }
+        }
+
+        /// <summary>
+        /// 主线程取走这一次的结果（取完即清）。返回：
+        ///  · null = 还没有结果（还在弹）；
+        ///  · 空数组 = 玩家取消或什么都没选；
+        ///  · 非空数组 = 已按白名单+去重+封顶收口的路径。
+        /// </summary>
+        public static string[] TakeResult()
+        {
+            lock (s_Gate)
+            {
+                if (!s_HasResult) return null;
+                s_HasResult = false;
+                return s_Result;
+            }
+        }
+
+        /// <summary>取消时把槽位清掉（面板都关了，不该还留一条「待取」的结果在下次开机时冒出来）。</summary>
+        public static void AbandonPending()
+        {
+            lock (s_Gate)
+            {
+                s_HasResult = false;
+                s_Result = null;
+            }
+        }
+
+        /// <summary>STA 线程上的本体。返回 null = 失败/取消。</summary>
+        private static string[] PickOnSta(string initialDir, int max, out string usedDir)
+        {
+            usedDir = string.Empty;
+            using (var dlg = new System.Windows.Forms.OpenFileDialog())
+            {
+                dlg.Multiselect = true;                 // 需求原话：一次多张
+                dlg.Filter = FILTER_IMAGES;
+                dlg.CheckFileExists = true;
+                dlg.CheckPathExists = true;
+                dlg.RestoreDirectory = true;            // 不改游戏 CWD（见类注释第二条）
+                dlg.AddExtension = false;               // 我们不写新文件，不该替玩家补扩展名
+                dlg.Title = string.Empty;               // 留空 = Windows 自己的「打开 / Open」，按玩家的系统语言
+                try
+                {
+                    if (!string.IsNullOrEmpty(initialDir) && Directory.Exists(initialDir))
+                    {
+                        dlg.InitialDirectory = initialDir;
+                        usedDir = initialDir;
+                    }
+                }
+                catch (Exception) { /* 起始目录读不到不影响选文件，交给 Windows 自己记的上一处 */ }
+
+                // ShowDialog() 不传 owner：这条线程没有游戏窗口可挂，传了反而会把对话框甩到别的显示器上。
+                // 它照样是模态的（对这条线程自己），游戏主线程不受影响 —— 这正是挪出主线程要的效果。
+                System.Windows.Forms.DialogResult r = dlg.ShowDialog();
+                if (r != System.Windows.Forms.DialogResult.OK) return null;   // 取消：什么都不做
+                string[] names = dlg.FileNames;
+                if (names == null || names.Length == 0) return new string[0];
+
+                // 玩家真正去到的目录：以他选的第一张文件所在目录为准（他可能从别处选的）
+                try
+                {
+                    string dir = Path.GetDirectoryName(names[0]);
+                    if (!string.IsNullOrEmpty(dir)) usedDir = dir;
+                }
+                catch (Exception) { }
+
+                string[] accepted = ShotPickKit.Accept(names, max);
+                int dropped = names.Length - accepted.Length;
+                if (dropped > 0)
+                {
+                    // 只写日志不上界面：界面上那一行由调用方按「已收到几张 / 上限几张」说，
+                    // 而「哪些被丢了、为什么」属于排障信息（《CS2 Mod Dev》硬规则 20：不给玩家做括号解释）
+                    BlueprintHubMod.log.Info("选择文件：" + names.Length + " 个里收 " + accepted.Length
+                        + " 个（丢 " + dropped + "：非图片/重复/超上限）");
+                }
+                return accepted;
+            }
+        }
+
+        /// <summary>
+        /// 玩家「自己的」截图文件夹（v0.11.0 需求 8 的默认路径口径）。
+        /// 顺序是有意的：
+        ///  ① <c>%USERPROFILE%\Pictures\Screenshots</c> —— Windows 自己按 PrintScreen 落图的地方，
+        ///     这才是「玩家自己的截图文件夹」（本机实测存在）；
+        ///  ② 游戏的 Photo Mode 落盘处（<c>persistentDataPath\Screenshots</c>，本机实测也存在）——
+        ///     在游戏里拍过照的玩家有一半图在这儿；
+        ///  ③ 都没有就交回 persistentDataPath（一定存在），再拿不到就空串 = 交给 Windows 自己记。
+        /// 0.10.0 只写了 ②，作者实机看到的是「游戏目录里那个 Screenshots」而不是他自己那张，
+        /// 于是点名要「玩家自己的截图文件夹」。
+        /// </summary>
+        public static string PlayerScreenshotsDir()
+        {
+            try
+            {
+                string pic = Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), "Screenshots");
+                if (!string.IsNullOrEmpty(pic) && Directory.Exists(pic)) return pic;
+            }
+            catch (Exception) { }
+            try
+            {
+                string game = Path.Combine(UnityEngine.Application.persistentDataPath, "Screenshots");
+                if (Directory.Exists(game)) return game;
+            }
+            catch (Exception) { }
+            try { return UnityEngine.Application.persistentDataPath; }
+            catch (Exception) { return string.Empty; }
         }
     }
 }

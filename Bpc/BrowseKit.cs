@@ -149,6 +149,9 @@ namespace BlueprintHub.Bpc
             x.AreaM2 = it.Long("areaM2");
             x.Tiles = it.Long("tiles");
             x.Downloads = it.Long("downloads");
+            // v0.11.0 需求 2：目录里那份 likes 只当**兜底**（真值是 Worker 那份，见 WorkshopWrite.LikesOf）。
+            // 0.8.0 那次「点赞整条撤掉」时这里恒置 0，现在恢复读取；老目录没这个字段就是 0，不影响解析。
+            x.Likes = it.Long("likes");
             x.HotWeekly = it.Long("hotWeekly");
             x.HotTotal = it.Long("hotTotal");
             x.UpdatedAt = it.Str("updatedAt");

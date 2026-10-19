@@ -71,8 +71,8 @@ export const PANEL_CSS = `
   flex:0 1 auto;min-width:0;overflow:hidden;}
 .bph-ver{font-size:11rem;color:#b6c6d6;margin:6rem 0 0 8rem;flex:0 0 auto;
   border:1rem solid rgba(150,178,200,0.28);border-radius:5rem;padding:1rem 6rem;white-space:nowrap;}
-.bph-dev{font-size:11rem;color:#ffeccb;background-color:rgba(255,164,45,0.18);flex:0 0 auto;
-  border:1rem solid rgba(255,164,45,0.65);border-radius:5rem;padding:1rem 6rem;margin-left:8rem;white-space:nowrap;}
+/* v0.11.0 需求 10：原来顶栏那颗「测试数据」小标签整条撤掉 —— 作者定案正式版顶栏不挂状态标签。
+   顶栏图标也改成与左上角入口方块同一份 svg（LAUNCHER_GLYPH_SRC），两边永远对得上。 */
 .bph-spacer{flex:1 1 auto;}
 /* 提示句同样让路：它可以截断，账号按钮与关闭按钮不行（那两颗是 flex:0 0 34rem）。 */
 .bph-hint{font-size:11.5rem;color:#b6c6d6;margin-right:12rem;white-space:nowrap;flex:0 1 auto;min-width:0;overflow:hidden;}
@@ -80,6 +80,12 @@ export const PANEL_CSS = `
 .bph-hbtn{width:34rem;height:34rem;flex:0 0 34rem;border-radius:7rem;display:flex;align-items:center;justify-content:center;
   cursor:pointer;border:1rem solid rgba(150,178,200,0.28);background-color:rgba(255,255,255,0.05);margin-left:8rem;}
 .bph-hbtn:hover{border-color:rgba(122,211,245,0.75);background-color:rgba(255,255,255,0.10);}
+/* v0.11.0 需求 4：详情/上传/个人页底部那颗「返回」撤了之后，这一颗是玩家唯一的退路，
+   所以要**看得出来**：给它一圈强调色描边（与旁边的关闭那颗区分开，两者都是 34rem 方块）。
+   单独一个类名的另一个理由：verify-ui 的断言要按它点（.bph-hbtn 会被关闭那颗共用）。 */
+.bph-hbtn-back{border-top-color:rgba(122,211,245,0.55);border-right-color:rgba(122,211,245,0.55);
+  border-bottom-color:rgba(122,211,245,0.55);border-left-color:rgba(122,211,245,0.55);}
+.bph-hbtn-back:hover{background-color:rgba(75,195,241,0.22);}
 
 /* ---------- 左栏 ---------- */
 .bph-side{width:196rem;flex:0 0 196rem;border-right:1rem solid rgba(150,178,200,0.20);padding:14rem 0 10rem 0;
@@ -183,16 +189,19 @@ export const PANEL_CSS = `
 .bph-btn{display:flex;flex-direction:row;align-items:center;justify-content:center;height:34rem;
   padding:0 16rem;border-radius:8rem;color:#F0FBFF;text-align:center;line-height:1.2;
   border:1rem solid rgba(150,178,200,0.34);cursor:pointer;font-size:13.5rem;background-color:rgba(255,255,255,0.07);background-image:none;white-space:nowrap;}
-/* 0.9.0 需求 3 的一条真根因：面板里有 20 处用的是**真的 <button>**（表单语义要留着），
+/* 0.9.0 需求 3：面板里有 20 处用的是**真的 <button>**（表单语义要留着），
    而 UA 默认给 button 一套浅灰底 + 渐变 + outset 边框，压在深色面板上就是「简陋 / 看不清」。
-   这里只扒**没有任何 class 会用到**的两样（渐变、字体），**不写 background-color 和 color** ——
+   这里只扒渐变，**不写 background-color 和 color** ——
    .bph-panel button 的特异度是 (0,1,1)，比任何单类规则（0,1,0）都高，一旦在这里写死底色和字色，
    它会把 .bph-chip / .bph-shot-add / .bph-btn-lib 那些自己的配色全部盖掉（这一版就差点踩进去）。
-   确实没有底色的那一处（区界下拉里的 .bph-dpick-item）在自己那条规则里写明白。 */
-.bph-panel button{background-image:none;font-family:inherit;}
-/* 输入框与简介框同理：UA 给它们一套 Arial/等宽，和面板其余文字（游戏自己的字体）对不上，
-   同一屏里就会出现两种字形重量。只写 font-family —— 底色与字色上面解释过，不能写在这里。 */
-.bph-panel input,.bph-panel textarea{font-family:inherit;}
+   确实没有底色的那一处（区界下拉里的 .bph-dpick-item）在自己那条规则里写明白。
+   **v0.11.0 需求 6 的方块字根因就在这一条的旧版本里**：0.9.0 曾在这里补过一句 font-family:inherit，
+   本意是让按钮跟随面板字体，实际却是把游戏自己那条「button,input,textarea」上的字体规则
+   （index.css，按 locale 切换的 Noto 回退链）用更高特异度**顶掉**了 —— Cohtml 对 inherit 取的是它内置的
+   拉丁默认字体，于是按钮/输入框里的中文全变方块，而 div/span 正文（走 body 那条链）一切正常。
+   实机截图逐元素核对：方块只出现在 <button>/<input>，正文零方块 —— 判据闭环。
+   修法就是**不再写 font-family**：谁也不覆盖，游戏那条 locale 链自然生效，12 种语言一起修好。 */
+.bph-panel button{background-image:none;}
 .bph-btn:hover{border-top-color:var(--accentColorNormal);border-right-color:var(--accentColorNormal);border-bottom-color:var(--accentColorNormal);border-left-color:var(--accentColorNormal);background-color:rgba(255,255,255,0.12);}
 .bph-btn-warn{color:var(--warningColor);}
 .bph-btn-row{display:flex;flex-direction:row;align-items:center;justify-content:center;margin-top:18rem;}
@@ -262,21 +271,39 @@ export const PANEL_CSS = `
 /* v0.10.0 需求 9（作者点名「输入框不对齐」）：控件高度全统一成 **34rem**，与 .bph-btn 同值。
    原先这里 28、搜索框 32、下拉 32、按钮 34 —— 个人页那一行「输入框 + 保存/取消」并排时
    差出 6rem，垂直居中的容器里就是一条明显的错边；同屏多个控件排一排时更明显。
-   统一高度是最省事的修法，也免得以后每加一个控件都要重新对一次数。
-   flex 只给**收缩**不给生长（0 1 auto）：这一屏的表单是 column，写成 1 1 auto 的输入框会沿主轴长高，
-   实拍里那个「蓝图名称」框被拉成 150rem 的一条空白 —— 宽度本来就有 align-items:stretch 兜着，不需要 grow。 */
-.bph-input{flex:0 1 auto;height:34rem;padding:0 8rem;border-radius:6rem;font-size:12.5rem;color:#F0FBFF;min-width:0;
+   统一高度是最省事的修法，也免得以后每加一个控件都要重新对一次数。 */
+/* v0.11.0 需求 8：作者点名「蓝图名称和简介两个框太窄，右边直接顶到面板边缘」。
+   **根因是宽度，不是边距**：input/textarea 在 flex 里属于「替换元素」，父容器 column 上的
+   「align-items:stretch」对它们**不生效**（浏览器与 Cohtml 都一样），于是它们一直按浏览器的
+   固有宽度（约 150rem）画 —— 看着就是「窄窄一条、右边空一大片」。
+   修法只有两条，缺一不可：① 显式 width:100%（不是 flex-grow，替换元素的 flex-basis:auto 还是固有宽度）；
+   ② box-sizing:border-box —— 本模组的 CSS 里没有全局 reset（游戏那份只对个别组件写），
+   默认是 content-box，width:100% 再加左右各 8rem 内边距会**超出父容器 16rem**，
+   表现成「输入框把右边缘顶出去一点」，那就是换了个形状的同一个 bug。 */
+.bph-input{width:100%;box-sizing:border-box;flex:0 1 auto;height:34rem;padding:0 8rem;border-radius:6rem;font-size:12.5rem;color:#F0FBFF;min-width:0;
   border:1rem solid rgba(150,178,200,0.28);background-color:rgba(255,255,255,0.05);}
 /* 简介框：原来只写了 height/padding，**底色与文字色都没给** → 浏览器与 Cohtml 都按默认画成一块白，
    在深色面板里就是一张刺眼的白纸（0.8.0 实拍抓到的第二条）。写法与 .bph-input 对齐，
    另外把 resize 关掉：玩家拖出一个 600rem 高的框会把整栏顶歪。 */
-.bph-textarea{height:76rem;padding:6rem 8rem;border-radius:6rem;font-size:12.5rem;color:#F0FBFF;
+.bph-textarea{width:100%;box-sizing:border-box;height:76rem;padding:6rem 8rem;border-radius:6rem;font-size:12.5rem;color:#F0FBFF;
   border:1rem solid rgba(150,178,200,0.28);background-color:rgba(255,255,255,0.05);resize:none;line-height:1.5;}
 .bph-chips{display:flex;flex-direction:row;flex-wrap:wrap;flex:1 1 auto;}
 .bph-chip{font-size:11.5rem;padding:3rem 8rem;margin:2rem;border-radius:6rem;cursor:pointer;color:#c9d7e4;
   border:1rem solid rgba(150,178,200,0.24);background-color:rgba(255,255,255,0.04);}
 .bph-chip-on{color:#FFFFFF;font-weight:bold;background-color:rgba(75,195,241,0.30);border-color:rgba(122,211,245,0.55);}
 .bph-form-foot{display:flex;flex-direction:row;align-items:center;justify-content:center;margin-top:9rem;}
+/* v0.11.0 需求 8：「上传成功之后按钮往右移动，给后面的上传留位置」。
+   成功之后底部那一排是「返回 / 预览 / …… / 保存草稿 / 上传工坊 / 再传一张」——
+   原来那几颗**一颗不少**，最右边多出一颗新的（就是「往右挪出来的那个位置」）。
+   margin-left:auto 在这里是保险：前面已经有 .bph-spacer 把整组顶到右边，
+   但万一某次改版把那颗 spacer 挪走，这一颗仍然贴在最右端。 */
+.bph-form-foot-end{margin-left:auto;}
+/* v0.11.0 需求 9：预览那颗不抢主按钮的颜色（它不产出任何东西），但也不能像「返回」那样完全没存在感：
+   给它一层淡蓝底 + 同色描边，夹在两个纯描边按钮中间。 */
+.bph-btn-preview{color:#bfe6f8;background-color:rgba(75,195,241,0.14);
+  border-top:1rem solid rgba(122,211,245,0.42);border-right:1rem solid rgba(122,211,245,0.42);
+  border-bottom:1rem solid rgba(122,211,245,0.42);border-left:1rem solid rgba(122,211,245,0.42);}
+.bph-btn-preview:hover{background-color:rgba(75,195,241,0.28);color:#F0FBFF;}
 /* 表单底下那句「关面板不丢数据」：小字、靠右（它离按钮最近，解释的就是这一排） */
 .bph-form-note{margin-top:7rem;font-size:11rem;color:#b6c6d6;text-align:right;}
 .bph-warn-line{display:flex;flex-direction:row;align-items:center;font-size:11.5rem;color:var(--warningColor);margin-top:5rem;}
@@ -299,29 +326,45 @@ export const PANEL_CSS = `
 .bph-spec-h{font-size:11.5rem;color:#7ec8f2;margin-bottom:4rem;}
 .bph-spec-l{font-size:10.5rem;color:#b6c6d6;line-height:1.5;}
 
-/* ---------- 详情页（需求 7）---------- */
-.bph-detail{flex:1 1 auto;display:flex;flex-direction:row;min-height:0;padding:14rem 16rem;}
-.bph-dleft{width:845rem;flex:0 0 845rem;display:flex;flex-direction:column;margin-right:16rem;min-height:0;overflow-y:auto;}
-.bph-dcover{width:845rem;height:475rem;border-radius:10rem;overflow:hidden;background-color:#0d151f;
+/* ---------- 详情页（需求 7 → v0.11.0 需求 3/4 重排）---------- */
+/* v0.11.0 需求 3：**整页不许出现滚动条**（作者原话）。所以这一屏从「左右两列各自滚」
+   改成四块固定分区：左上封面、左下基本信息、右上名称+按钮、右下评论（只有评论列表在自己肚子里滚）。
+   这一屏一共有 800rem 高，减掉 padding 28rem 与中缝 16rem —— 每一块的高度都在下面那条算式里对上，
+   不留「flex:1 + 滚动」这种万能兜底（那种兜底正是滚动条的来源）。 */
+.bph-detail{flex:1 1 auto;display:flex;flex-direction:row;min-height:0;padding:14rem 16rem;overflow:hidden;}
+/* 左列：封面 + 面积条 + 地形（地形图与基本信息**共享**左列下半，因为不是每张蓝图都有地形）。 */
+.bph-dleft{width:845rem;flex:0 0 845rem;display:flex;flex-direction:column;margin-right:16rem;min-height:0;overflow:hidden;}
+.bph-dcover{width:845rem;flex:0 0 448rem;border-radius:10rem;overflow:hidden;background-color:#0d151f;
   border:1rem solid rgba(150,178,200,0.18);}
 .bph-dcover img{width:100%;height:100%;display:block;}
-.bph-dstrip{display:flex;flex-direction:row;align-items:center;margin-top:9rem;}
-.bph-dstat{display:flex;flex-direction:row;align-items:center;margin-left:12rem;}
+.bph-dstrip{display:flex;flex-direction:row;align-items:center;margin-top:9rem;flex:0 0 auto;}
+.bph-dstat{display:flex;flex-direction:row;align-items:center;margin-left:14rem;cursor:default;}
 .bph-dstat svg{margin-right:4rem;}
 .bph-dstat-n{font-size:12rem;color:#dbe6f0;}
+/* 点赞那颗：是一颗**按钮**，尺寸与文本小一点，与另外两颗纯只读的 stat 分开样式（原作者要点它） */
+.bph-dlike{cursor:pointer;background:none;}
+.bph-dlike:hover .bph-dstat-n{color:#ffb3c2;}
+.bph-dlike-on .bph-dstat-n{color:#ffb3c2;}
 .bph-chip-flat{cursor:default;}
+/* 左下：基本信息（v0.11.0 需求 3 —— 作者点名放「左下」，包含资产清单）。这一块自己滚，
+   因为信息可以很多，而另外三块是**死的**。 */
+.bph-dinfo{flex:1 1 auto;min-height:26rem;margin-top:10rem;overflow-y:auto;padding-right:4rem;}
 .bph-dapply{margin-top:12rem;padding:10rem 12rem;border-radius:9rem;background-color:rgba(255,255,255,0.04);
-  border:1rem solid rgba(150,178,200,0.18);}
+  border:1rem solid rgba(150,178,200,0.18);flex:0 0 auto;}
 .bph-dapply-t{font-size:13rem;color:#F0FBFF;font-weight:bold;}
 .bph-dapply-s{font-size:11.5rem;color:#b6c6d6;line-height:1.45;margin-top:4rem;}
-.bph-dapply-m{display:flex;flex-direction:row;align-items:center;font-size:11.5rem;color:var(--warningColor);margin-top:6rem;}
-.bph-dapply-m svg{margin-right:5rem;}
+/* v0.11.0 需求 4：「缺 MOD」「全是原版资产」这两句实话从独立块挪进了基本信息那一叠的 Row，
+   于是原来那条「MOD 提示行」的规则（bph-dapply-m）没人用了 —— 界面撤掉的东西样式也跟着撤，
+   否则下一个人看到这条规则会满界面找它挂在哪里。 */
 .bph-dapply-ok{color:var(--positiveColor);}
-.bph-dright{flex:1 1 auto;min-width:0;width:407rem;display:flex;flex-direction:column;overflow-y:auto;}
+.bph-dright{flex:1 1 auto;min-width:0;width:627rem;display:flex;flex-direction:column;overflow:hidden;}
+/* 右上：名称 / 作者 / 简介 + 两颗主按钮。它的高度被内容撑出来，剩下的全给评论。 */
+.bph-dhead{flex:0 0 auto;}
 .bph-dname{font-size:21rem;font-weight:bold;color:#F0FBFF;line-height:1.3;}
 .bph-dby{display:flex;flex-direction:row;align-items:center;margin-top:7rem;flex-wrap:wrap;}
 .bph-dby-n{font-size:13rem;color:#cfe6f5;margin:0 8rem 0 6rem;}
-.bph-ddesc{font-size:13rem;color:#c9d7e4;line-height:1.5;margin-top:10rem;}
+.bph-ddesc{font-size:13rem;color:#c9d7e4;line-height:1.5;margin-top:10rem;
+  max-height:66rem;overflow-y:auto;}
 .bph-ddim{color:#9fb2c6;font-style:italic;}
 .bph-dsec-h{font-size:11.5rem;color:#9fb2c6;letter-spacing:1.4rem;margin:14rem 0 4rem 0;}
 .bph-drow2{display:flex;flex-direction:row;align-items:flex-start;padding:3rem 0;border-bottom:1rem solid rgba(150,178,200,0.10);}
@@ -332,6 +375,65 @@ export const PANEL_CSS = `
   background-color:rgba(255,255,255,0.04);border:1rem solid rgba(150,178,200,0.16);}
 .bph-dasset-mod{border-color:rgba(255,164,45,0.55);color:#ffd9a3;}
 .bph-dim{color:#9fb2c6;}
+
+/* ---------- v0.11.0 需求 3：玩家评论面板 ---------- */
+/* 只有**列表**这一块滚（作者点名的「最底下有个输入框」），输入框在滚动区外面钉住。 */
+.bph-dcomments{flex:1 1 auto;min-height:0;display:flex;flex-direction:column;margin-top:12rem;
+  border-top:1rem solid rgba(150,178,200,0.18);}
+/* 列表区的滚动容器：flex:1 + min-height:0 是让 flex 子项可以被压缩到比内容小，
+   少了 min-height:0 它会被内容撑开、把输入框顶出这一屏（flex 默认 min-height:auto）。 */
+.bph-post-scroll{flex:1 1 auto;min-height:0;overflow-y:auto;padding:4rem 2rem 4rem 0;}
+.bph-post-empty{display:flex;flex-direction:row;align-items:center;justify-content:center;height:100%;
+  font-size:12rem;color:#9fb2c6;line-height:1.5;}
+/* 一条顶层评论 */
+.bph-post{display:flex;flex-direction:row;align-items:flex-start;padding:8rem 0;
+  border-bottom:1rem solid rgba(150,178,200,0.08);}
+.bph-post:last-child{border-bottom:none;}
+/* 回复缩进 + 左侧一根竖线：楼中楼的常见记号，直线段即可 */
+.bph-post-sub{margin:4rem 0 0 26rem;padding:6rem 0 4rem 10rem;border-left:2rem solid rgba(150,178,200,0.14);
+  border-bottom:none;}
+.bph-post-av{width:24rem;height:24rem;flex:0 0 24rem;border-radius:6rem;margin-right:8rem;
+  display:flex;align-items:center;justify-content:center;}
+.bph-post-body{flex:1 1 auto;min-width:0;}
+.bph-post-h{display:flex;flex-direction:row;align-items:center;}
+.bph-post-nick{font-size:11.5rem;font-weight:bold;color:#dbe6f0;}
+.bph-post-ago{font-size:10.5rem;color:#8fa4b8;margin-left:8rem;}
+.bph-post-text{font-size:12.5rem;color:#cfe6f5;line-height:1.5;margin-top:3rem;
+  /* C# 那边已把连续换行压成一个，这里的 white-space 按默认 normal 折行即可 */
+  word-break:break-word;}
+.bph-post-ops{display:flex;flex-direction:row;align-items:center;margin-top:5rem;}
+/* 心形按钮与回复按钮共用这一套（尺寸、间距），都做成「无背景小按钮」 */
+.bph-post-like{display:flex;flex-direction:row;align-items:center;background:none;cursor:pointer;
+  font-size:11rem;color:#9fb2c6;margin-right:16rem;background-image:none;}
+.bph-post-like:hover{color:#F0FBFF;}
+.bph-post-like-on{color:#ff9db5;}
+.bph-post-like svg{margin-right:4rem;}
+.bph-post-n{font-size:11rem;}
+.bph-post-off{cursor:default;}
+/* 「回复」那颗与点赞那颗共用一套尺寸，但它要一颗自己的类名：verify-ui 要按它点下去
+   （bph-post-like 那一个类被点赞那颗共用，按序号点会点到谁全看 fixture 的顺序）。 */
+.bph-post-reply-btn{cursor:pointer;}
+.bph-post-del{display:flex;align-items:center;background:none;cursor:pointer;background-image:none;
+  color:#9fb2c6;padding:2rem 4rem;border-radius:5rem;}
+.bph-post-del:hover{color:var(--negativeColor);}
+/* 评论输入框：钉在评论面板最底部（滚动区之外） */
+.bph-post-form{flex:0 0 auto;display:flex;flex-direction:row;align-items:center;padding:8rem 0 2rem 0;}
+.bph-post-in{width:auto;flex:1 1 auto;min-width:0;}
+.bph-post-send{margin-left:8rem;flex:0 0 auto;}
+.bph-post-cancel{margin-left:8rem;flex:0 0 auto;}
+/* 回复的输入框在被回复那条的下面（不是最底部那个），样式同上但收紧 */
+.bph-post-reply{display:flex;flex-direction:row;align-items:center;margin:6rem 0 2rem 34rem;}
+
+/* ---------- v0.11.0 需求 1：卡片封面右下角的删除 ---------- */
+/* 挂在 .bph-strip（面积那一排，绝对定位压在封面底部）的最右端 —— 作者点名的位置是
+   「封面右下角、面积那一排」，不是名字那一排。
+   margin-left:auto 把它顶到最右；半透明深底 + 红描边压在封面上仍然看得清（封面是玩家自己的图，
+   颜色不可预测，所以不能只靠一个红色图标）。 */
+.bph-del{display:flex;align-items:center;justify-content:center;margin-left:auto;
+  width:24rem;height:24rem;flex:0 0 24rem;border-radius:6rem;cursor:pointer;
+  background-color:rgba(9,15,22,0.72);color:#e95f4a;background-image:none;
+  border:1rem solid rgba(233,95,74,0.42);}
+.bph-del:hover{background-color:rgba(233,95,74,0.34);color:#ffd7d0;}
 
 /* ---------- 个人页（需求 4）---------- */
 .bph-profile{flex:1 1 auto;display:flex;flex-direction:column;min-height:0;padding:16rem 18rem;overflow-y:auto;}
@@ -379,9 +481,18 @@ export const PANEL_CSS = `
 /* 图案 = 随包的 .svg 文件（官方 .icon_be5 同口径：100%×100%，白色描边画在文件里，不用 mask 也不用 data URI） */
 .bph-launch-img{width:100%;height:100%;display:block;}
 /* ---------- 地形晕渲预览（0.5.5 需求 5）---------- */
-.bph-terr{margin-top:12rem;}
-.bph-terr-h{font-size:11.5rem;color:#9fb2c6;letter-spacing:1.4rem;margin-bottom:5rem;}
-.bph-terr-img{width:845rem;height:300rem;border-radius:10rem;overflow:hidden;background-color:#0d151f;
+/* 地形这一块现在住在 .bph-dinfo 那个滚动容器**里面**（v0.11.0 需求 3 的最后一段路：
+   封面 448 + 面积条 29 已经把 792 的预算吃掉一半，地形 342 再排在外面，
+   基本信息就只剩 26rem 的缝 —— 那是「整页不滚」被顶穿 158rem 的根因。
+   挪进来之后左列的固定开销只有封面+面积条，地形/信息/资产共用一个内部滚动区，
+   与评论区同一口径：**页面不滚，内容在自己肚子里滚**。固定 300rem 的高度也就回来了
+   （滚动容器里的子项不是 flex 项，别再拿 flex 压它）。 */
+.bph-terr{margin-top:0;flex:0 0 auto;}
+.bph-terr-h{font-size:11.5rem;color:#9fb2c6;letter-spacing:1.4rem;margin-bottom:5rem;flex:0 0 auto;}
+/* 地形图的高度必须能被压：这一屏的预算是死的（整页不许滚），地形是「有则展示」的那一块，
+   信息多的时候它让出空间。固定 height:300rem 在信息一长就把左列顶出 158rem ——
+   那正是「整页不许滚」被破坏的样子（FIT[.bph-dleft] over=158，量得出来才改得了）。 */
+.bph-terr-img{width:845rem;flex:1 1 auto;min-height:96rem;border-radius:10rem;overflow:hidden;background-color:#0d151f;
   border:1rem solid rgba(150,178,200,0.18);}
 .bph-terr-svg{width:100%;height:100%;display:block;}
 .bph-terr-note{font-size:11rem;color:#b6c6d6;margin-top:5rem;}
@@ -417,6 +528,11 @@ export const PANEL_CSS = `
 .bph-up-viz-regen:hover{background-color:rgba(75,195,241,0.55);}
 .bph-up-viz-wait{display:flex;flex-direction:column;align-items:center;justify-content:center;
   color:#b6c6d6;font-size:12rem;}
+/* v0.11.0 需求 6：自动拍失败时的那一态 —— 镜头已经停在斜拍位置上，玩家自己转视角。
+   那两颗按钮（用这一张 / 放弃）排在提示语下面，居中，高度与 .bph-btn 同一套。 */
+.bph-up-viz-manual{color:#dbe6f0;}
+.bph-up-viz-acts{display:flex;flex-direction:row;align-items:center;justify-content:center;margin-top:10rem;}
+.bph-up-viz-acts .bph-btn{margin:0 5rem;}
 /* 0.9.0 需求 5：这一排「区名 + 面积」是**同一排文字**，必须同一条中线。
    原来 align-items:flex-start 且值带 margin-top:4rem —— 11rem 的标签贴顶、14rem 的值往下坐，
    实拍就是一高一低。改成整排居中，两边都不加 margin-top，行高统一。 */
@@ -428,7 +544,11 @@ export const PANEL_CSS = `
 .bph-up-fk svg{margin-right:5rem;}
 .bph-up-fv{font-size:14rem;font-weight:bold;color:#F0FBFF;margin-right:18rem;line-height:1.2;
   flex:0 1 auto;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
-.bph-up-right{flex:1 1 auto;min-width:0;width:407rem;display:flex;flex-direction:column;overflow-y:auto;}
+/* v0.11.0 需求 8：这一栏 407 → **627rem**（作者点名「名称和简介两个框太窄」）。
+   算式：面板内宽 1520 - 左右 padding 32 = 1488；左栏那张实拍图是 845 + 中缝 16 = 861；
+   剩下的 627 全给这一栏 —— 于是两栏铺满一整行，右边不再有那条空出来的黑边。
+   输入框本身还要 width:100%（见 .bph-input 那条注释），两个条件缺一个都不成立。 */
+.bph-up-right{flex:1 1 auto;min-width:0;width:627rem;display:flex;flex-direction:column;overflow-y:auto;}
 
 /* ---------- 昵称编辑（0.6.0）---------- */
 .bph-p-namerow{display:flex;flex-direction:row;align-items:center;}
@@ -476,6 +596,16 @@ export const PANEL_CSS = `
   background-color:#0d151f;
   border-top:1rem solid rgba(150,178,200,0.22);border-right:1rem solid rgba(150,178,200,0.22);
   border-bottom:1rem solid rgba(150,178,200,0.22);border-left:1rem solid rgba(150,178,200,0.22);}
+/* v0.11.0 需求 8：截图这一格**可以拖**（换顺序）。可见提示用**属性选择器**而不是新增类名 ——
+   verify-ui 里有十二条断言按 class="bph-shot" 这个完整串数格子数量，多挂一个后缀类会让它们
+   全部数成 0（改了样式却报「图没出来」，那种假警报最费排查时间）。
+   draggable 这个属性只有截图那格有（封面只有一张，拖它没有意义，给了反而像有两张封面），
+   所以判据天生就只落在截图上，不用界面再传一个类名进来。 */
+.bph-shot[draggable]{cursor:move;}
+/* 拖到别的格子上时给一条高亮边，玩家才知道松手会落到哪。
+   只改边框色，不改尺寸 —— 改了尺寸整排会跳位（这一排的缩略图是定宽 128rem）。 */
+.bph-shot-over{border-top-color:rgba(75,195,241,0.85);border-right-color:rgba(75,195,241,0.85);
+  border-bottom-color:rgba(75,195,241,0.85);border-left-color:rgba(75,195,241,0.85);}
 .bph-shot-img{width:128rem;height:96rem;display:block;cursor:pointer;}
 .bph-shot-bar{position:absolute;left:0;right:0;bottom:0;height:22rem;display:flex;flex-direction:row;align-items:center;
   background-color:rgba(9,15,22,0.78);}

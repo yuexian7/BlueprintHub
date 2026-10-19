@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { C, IconArea, IconBack, IconBox, IconDownload, IconSearch, IconSpinner, IconWarning } from "./icons";
+import { C, IconArea, IconBack, IconBox, IconDownload, IconSearch, IconSpinner, IconTrash, IconWarning } from "./icons";
 import { areaArgs, areaSlugFor, avatarColor, CAT_COLOR, cmd, coverPlan, ItemCard, Option, UiState } from "./api";
 import { LArgs, Translate, prettyCount } from "./l10n";
 
@@ -169,7 +169,17 @@ const agoText = (t: Translate, it: ItemCard): string => {
   return t("AGO_" + it.agoUnit.toUpperCase(), args);
 };
 
-export const Card = ({ it, t, lang }: { it: ItemCard; t: Translate; lang: string }) => {
+/**
+ * 一张卡片。`del` 非空时封面右下角（**面积那一排**，不是名字那一排 —— 作者点名过位置）
+ * 多一颗红色垃圾桶：v0.11.0 需求 1。
+ *  · `mine` = 我发布的（走服务器删，Worker 判 id）；
+ *  · `lib`  = 已下载的（只删本机副本）；
+ *  · 草稿箱那张用的是 profile.tsx 里的 DraftCard，同一条命令、where 写 `draft`。
+ * 点它先弹二次确认（C# 那边的 ConfirmLayer），这里不直接删 —— 删除是不可逆动作。
+ * `stopPropagation` 必须有：卡片整张都是「进详情」的点击区，冒泡上去就会变成
+ * 「按删除的同时打开了详情页」。
+ */
+export const Card = ({ it, t, lang, del }: { it: ItemCard; t: Translate; lang: string; del?: "mine" | "lib" }) => {
   const catColor = CAT_COLOR[((it.cats || "").split(",")[0] || "").trim()] || C.accent;
   const areaText = t(areaSlugFor(it), areaArgs(it));
   const nick = it.author || t("ANONYMOUS");
@@ -181,13 +191,18 @@ export const Card = ({ it, t, lang }: { it: ItemCard; t: Translate; lang: string
         <div className="bph-strip">
           {/* title 是玩家看得见摸得着的悬停提示，必须走词条；面积与卡片脚注同一句（需求 6：按 u 讲） */}
           <span className="bph-area" title={t(areaSlugFor(it), areaArgs(it))}>{areaText}</span>
-          {/* 0.8.0 需求 4：点赞整条撤了（拿不到跨玩家的真实数就别摆一个假数在界面上）。
-              剩下的这一个数是**套用次数**：工坊那份账 + 这台机器自己套过的次数。
-              它不可点 —— 界面上不允许存在「点一下就 +1」这种东西。 */}
           <div className="bph-stat" title={t("APPLIES_TIP")}>
             <IconDownload size={13} color={C.download} />
             <span className="bph-stat-n">{pretty(it.applies || 0, lang)}</span>
           </div>
+          {/* v0.11.0 需求 1：删除。只有调用方给了 `del` 才画（首页工坊列表不给，删不动别人的东西）。 */}
+          {del
+            ? <button type="button" className="bph-del"
+              title={t(del === "mine" ? "DEL_TIP_MINE" : "DEL_TIP_LIB")}
+              onClick={(e) => { e.stopPropagation(); cmd("del", del + ":" + it.id); }}>
+              <IconTrash size={13} />
+            </button>
+            : null}
         </div>
       </div>
       {/* 0.7.0 需求 3：名称 · 作者 · 时间挤同一排，卡片脚注从两行变一行 —— 省下来的竖向空间让封面
@@ -335,7 +350,9 @@ export const BrowseBody = ({ st, t }: { st: UiState; t: Translate }) => (
           {/* 网格放进滚动容器里：一页 20 张本来就超出一屏，让它滚，而不是像 0.4.0 那样被裁到面板底（需求 1） */}
           <div className="bph-scroll">
             <div className="bph-grid">
-              {st.items.map((it) => <Card key={it.id} it={it} t={t} lang={st.lang} />)}
+              {/* v0.11.0 需求 1：只有「本机已下载」那一屏给删除（删的是自己盘上的副本）。
+                  工坊首页那张不给 —— 那不是我们的东西。 */}
+              {st.items.map((it) => <Card key={it.id} it={it} t={t} lang={st.lang} del={st.lib ? "lib" : undefined} />)}
             </div>
           </div>
           <Pager st={st} t={t} />

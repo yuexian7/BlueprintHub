@@ -1,7 +1,7 @@
 import React from "react";
-import { cmd, useUiState, type Shot, type UploadViewState } from "./api";
+import { cmd, useUiState, type Shot, type UiState, type UploadViewState } from "./api";
 import { useT } from "./l10n";
-import { C, IconClose, IconLogo, IconRefresh, IconUpload, IconWarning } from "./icons";
+import { C, IconClose, IconEye, IconLogo, IconRefresh, IconUpload, IconWarning } from "./icons";
 
 /**
  * 上传/编辑那一屏（需求 2/3/5）。
@@ -35,41 +35,62 @@ function shotErrSlug(err: string): string {
 }
 
 /**
- * 左边那块大图（0.9.0 需求 10）：**所选市辖区的 3D 面貌**。
+ * 左边那块大图（0.9.0 需求 10 → **v0.11.0 需求 6**）：所选市辖区的**斜拍实拍**。
  *
- * 为什么是 `<img>` 而不是内联 SVG：这张图由 C# 侧渲染成一份 SVG 文件（Workshop/DistrictViz），
- * 落进已挂成虚拟主机的 %TEMP%\BlueprintHub\，然后**同一个 URL** 同时喂给这里和那颗
- * 「和3D面貌图一样」—— 所以「封面就等于左边这张」不是两句承诺，是同一个文件的同一个地址。
- * 顺带的好处：画图整段跑在后台线程，Cohtml 主线程一帧都不占（README《性能红线》那条）。
+ * 作者这一版的定案（原话）：「直接截一张斜拍视角的图当做上传界面的大图吧（刷新按钮就换个方向截一张，
+ * 整个过程最好不要让玩家有感知，做不到就直接进入相机模式让玩家自己拍照，但你加个确定按钮来返回
+ * 上传蓝图界面），玩家自己选择要不要当封面」。
  *
- * 三态：没选区 / 在采 / 出图了。在采的时候说清楚「正在生成」而不是留一块空白 ——
- * 采集要走一遍四棵四叉树，玩家点一下到看见图之间是有那么一下的。
+ * 于是这一格有四个态（C# 发英文键，句子在词典里）：
+ *  · `none`   没选区 —— 说清楚要先选一块地；
+ *  · `wait`   正在拍 —— 一句话，不留空白（拍摄是主线程上的一次离屏渲染，玩家会看到一瞬间）；
+ *  · `ready`  出图了 —— 一张 PNG，右上角一颗「换一幅」（换个方位再截一张，转 72°）；
+ *  · `manual` **自动拍不成，镜头已经留在斜拍位置** —— 亮出「用这一张 / 放弃」两颗按钮：
+ *             玩家自己转视角、自己按「用这一张」落图；按「放弃」把镜头交还给他并回到自动路径。
+ *             这一态是作者点名的那条兜底，必须有，否则自动拍失败时玩家只剩一块空白。
+ *
+ * 为什么是 `<img>` 而不是内联 SVG：这一版**没有任何 SVG 渲染**了 —— 图是游戏画面的真实截图，
+ * 由 C# 侧离屏渲染 + EncodeToPNG 落进已挂成虚拟主机的 %TEMP%\BlueprintHub\。
+ * 同一个 URL 同时喂给这里和「用这一张当封面」，所以「封面 = 左边这张」是同一个文件的同一个地址。
  */
 const VizCanvas = (p: { uv: UploadViewState }) => {
   const t = useT();
   const v = p.uv.viz || { url: "", state: "none", seed: 0 };
-  // v0.10.0 B2：临时目录里的 viz 文件可能在新请求发出时被收走（DistrictViz.PruneOld），
+  // 临时目录里那份 PNG 可能在新请求发出时被收走（DistrictShot.PruneOld），
   // 若 <img> 恰好还在加载就 404 —— 不能留一块碎图，退回占位面板并保留「换一幅」重试。
   const [broken, setBroken] = React.useState(false);
   React.useEffect(() => { setBroken(false); }, [v.url, v.seed]);
   const ready = v.state === "ready" && !!v.url && !broken;
+  const manual = v.state === "manual";
   return (
     <div className="bph-up-canvas">
       {ready
         ? <>
           <img className="bph-up-viz" src={v.url + "?s=" + v.seed} alt=""
             title={t("VIZ_TITLE")} onError={() => setBroken(true)} />
-          {/* 「换一幅」：种子换一个，同一块地重画。种子每换一次相机方位/楼高/光照都跟着换 */}
+          {/* 「换一幅」：C# 里换一个方位角（每次 +72°）再截一张。玩家感知不到镜头动过 ——
+              挪相机与还原在同一个帧内完成，屏幕上什么都不曾发生（见 DistrictShot.Shoot 的注释）。 */}
           <button type="button" className="bph-up-viz-regen" title={t("VIZ_REGEN")}
             onClick={() => cmd("vizregen")}>
             <IconRefresh size={13} />
           </button>
         </>
-        : <div className="bph-up-viz-wait">
-          <span>{v.state === "wait" ? t("VIZ_WAIT") : t("VIZ_NONE")}</span>
-          {broken
+        : <div className={"bph-up-viz-wait" + (manual ? " bph-up-viz-manual" : "")}>
+          <span>{manual ? t("VIZ_MANUAL") : v.state === "wait" ? t("VIZ_WAIT") : t("VIZ_NONE")}</span>
+          {manual
+            // 手动态那两颗：作者的兜底路径。镜头此刻已经停在斜拍位置上，玩家自己转到满意为止。
+            ? <div className="bph-up-viz-acts">
+              <button type="button" className="bph-btn bph-btn-main" title={t("SHOT_USE_TIP")}
+                onClick={() => cmd("shotmanual")}>
+                <span>{t("SHOT_USE")}</span></button>
+              <button type="button" className="bph-btn" title={t("SHOT_DISCARD_TIP")}
+                onClick={() => cmd("shotdrop")}>
+                <span>{t("SHOT_DISCARD")}</span></button>
+            </div>
+            : null}
+          {broken || (!manual && v.state === "failed")
             ? <button type="button" className="bph-up-viz-regen" title={t("VIZ_REGEN")}
-                onClick={() => cmd("vizregen")}>
+              onClick={() => cmd("vizregen")}>
               <IconRefresh size={13} />
             </button>
             : null}
@@ -91,16 +112,47 @@ const Tri = ({ left }: { left: boolean }) => (
 );
 
 /**
- * 一张收件进来的图：缩略 + 删掉 + （截图才有）左右移。
+ * 一张收件进来的图：缩略 + 删掉 + （截图才有）左右移 + （截图才有）拖拽换位。
  * 点开走大图（滚轮缩放），不在这个小格子里硬看。
+ *
+ * v0.11.0 需求 8：「截图可以拖动调换位置」。两条入口并存是有意的：
+ *  · **拖**：HTML5 draggable，源下标放进**模块级**这一个变量（Cohtml 的 dataTransfer.setData/getData
+ *    没保证，不能像桌面浏览器那样取回），drop 时算 from→to 发一条 `shotmove`；
+ *  · ◀ ▶ 两颗小箭头：给拖不动的场合（触控板、残障辅助输入、或者就是没看见能拖）。
+ *    两条路都走 C# 那一个 MoveThumb，所以不会出现「拖过去 A、按箭头却是 B」。
  */
+let dndFrom = -1;
+
 const ShotCell = (p: {
   shot: Shot; index: number; total: number; isCover: boolean;
   onZoom: (url: string) => void;
 }) => {
   const t = useT();
+  const [over, setOver] = React.useState(false);
+  const drag = (e: any) => {
+    if (p.isCover) { try { if (e && e.preventDefault) e.preventDefault(); } catch (err) { } return; }
+    dndFrom = p.index;
+    try { if (e && e.dataTransfer !== undefined) e.dataTransfer.effectAllowed = "move"; }
+    catch (err) { /* 拿不到 dataTransfer 就当没拖成，dndFrom 仍被置上，drop 那边自己会读 */ }
+  };
   return (
-    <div className="bph-shot">
+    // 类名保持稳定（封面那格就是光一个 bph-shot）：verify-ui 有十二条断言按 `class="bph-shot"`
+    // 这个**完整串**数格子的数量，多挂一个后缀类会让它们全部数成 0（改了样式却报「图没出来」）。
+    // 拖动的可见提示走属性选择器（见样式里 .bph-shot[draggable]）—— 不新增类名也能给到 cursor:move。
+    <div className={"bph-shot" + (over && !p.isCover ? " bph-shot-over" : "")}
+      draggable={!p.isCover}
+      onDragStart={drag}
+      onDragOver={(e: any) => { if (p.isCover || dndFrom < 0) return; try { if (e && e.preventDefault) e.preventDefault(); } catch (err) { } setOver(true); }}
+      onDragLeave={() => setOver(false)}
+      onDrop={(e: any) => {
+        if (p.isCover || dndFrom < 0) return;
+        try { if (e && e.preventDefault) e.preventDefault(); } catch (err) { }
+        setOver(false);
+        const from = dndFrom;
+        dndFrom = -1;
+        // from == to（落在自己身上）= 什么都没做，C# MoveThumb 对 from==to 直接返回，不装作动了。
+        if (from !== p.index) cmd("shotmove", from + ":" + p.index);
+      }}>
       <img className="bph-shot-img" src={p.shot.url} alt="" onClick={() => p.onZoom(p.shot.url)} />
       <div className="bph-shot-bar">
         {p.isCover
@@ -216,6 +268,10 @@ export const UploadBody = () => {
 
   const [pickOpen, setPickOpen] = React.useState(false);
   const [big, setBig] = React.useState("");
+  // v0.11.0 需求 8：「刚传成功」这一格**不在前端存**（判据 = uv.justPublished，C# 那份）。
+  // 以前这里是一个 React state 加两个 useEffect（看 toast 置真、看 uv.bpId 归假），两条都靠不住：
+  //  · toast 三秒二自己没了 ⇒ 那颗按钮会凭空消失，而它是个停留态不是一段动画；
+  //  · 传成功之后这一屏换的是一张**全新表单（新 bpId）**，第二条 effect 在同一帧就把刚置的真抹掉 ⇒ 一辈子出不来。
   // v0.10.0 需求 12：这里原本还有一格 pickFor（面板内那份截图列表为哪个口开着）。
   // 收件改走 Windows 资源管理器之后没有那一层了，也就没有「面板里再开一个选择界面」的状态要存。
   // 表单值由 C# 发下来，输入框只在玩家改动时把新值写回 C#（失焦 / 打字都算；打字用 onChange 但只发 Cmd，不本地攒）
@@ -333,14 +389,35 @@ export const UploadBody = () => {
           <button type="button" className="bph-btn" onClick={() => cmd("back")}>
             <span>{t("BTN_BACK")}</span>
           </button>
+          {/* v0.11.0 需求 9：预览 / 测试一下 —— 把这张表单按当前内容落到草稿目录，然后**关掉模组面板**
+              在游戏里真的生成一遍，右键或 ESC 退出（面板自动回来）。玩家上传之前就能看见效果，
+              不用先存草稿箱再跑去别处找它。
+              它不替代「保存到草稿箱」：预览那一份是临时的，退出时删掉（C# 侧 m_PreviewTempDraft）。 */}
+          <button type="button" className="bph-btn bph-btn-preview" title={t("PREVIEW_TIP")}
+            onClick={() => cmd("preview", "")}>
+            <IconEye size={13} /><span>{t("BTN_PREVIEW")}</span>
+          </button>
           <div className="bph-spacer" />
           <button type="button" className="bph-btn" onClick={() => submit("draft")}>
             <span>{t("BTN_SAVE_DRAFT")}</span>
           </button>
-          <button type="button" className="bph-btn bph-btn-main" disabled={!signed}
+          <button type="button" className="bph-btn bph-btn-main"
+            disabled={!signed}
             title={signed ? "" : t("NEED_LOGIN_UPLOAD")} onClick={() => submit("publish")}>
             <span>{t("BTN_PUBLISH")}</span>
           </button>
+          {/* v0.11.0 需求 8 的原话：「上传成功之后按钮往右移动，给后面的上传留位置」。
+              做法 = 传成功之后**最右边多出一颗**「再传一张」（bph-form-foot-end 把它顶到最右端之外，
+              中间那段空就是「给后面的上传留的位置」），而原来那四颗一颗不少。
+              为什么不能把「上传工坊」替换掉：替换了玩家就传不了第二张 ——
+              他在这张空表单上打字、加截图，按下去的那颗却写着「再传一张」，第二张永远传不出去。
+              判据是 C# 那一格 UploadService.JustPublished（不是前端看 toast 自己记，理由写在那个字段的注释里）。 */}
+          {uv.justPublished
+            ? <button type="button" className="bph-btn bph-btn-main bph-form-foot-end"
+              title={t("UP_AGAIN_TIP")} onClick={() => cmd("upform", "")}>
+              <IconUpload size={13} /><span>{t("BTN_UPLOAD_AGAIN")}</span>
+            </button>
+            : null}
         </div>
         {/* 0.9.0 需求 4：他问过「填到一半关掉面板，写的东西还在不在」—— 这一版答案是「在」
             （前端关面板不再卸载那一棵树），但光做到不够，得在原地告诉玩家一声。 */}

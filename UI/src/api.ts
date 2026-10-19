@@ -59,6 +59,10 @@ export interface ItemCard {
   cover: string;
   /** 0.8.0 需求 4：卡片上只剩这一个数 = 套用次数（工坊那份 + 本机套过的次数）。点赞整条撤了。 */
   applies: number;
+  /** v0.11.0 需求 2：点赞数。写入信道（Worker）通了之后只认真值，目录里那份只当兜底。 */
+  likes: number;
+  /** v0.11.0 需求 2：我点过没有（服务端那份答案，不是 localStorage 的假状态）。 */
+  liked: boolean;
   areaM2: number;
   u: string;            // 面积（单位 u = 一个 8m×8m 单元格）—— 0.4.0 起界面只讲 u
   tiles: string;        // 区块数（已按语言无关形态算好）
@@ -112,6 +116,37 @@ export interface DetailState {
   /** 需求 6/11：本机库里有它才给「套用」，否则先「下载」 */
   downloaded?: boolean;
   apply?: ApplyState;
+  /** v0.11.0 需求 2：我点过这张吗（服务端那份；关掉 Worker 时恒 false，前端整块不显示） */
+  liked?: boolean;
+  /** v0.11.0 需求 2：服务端那份真值还没到 = 1（界面显示「读取中」，别拿空数冒充 0） */
+  likeLoading?: number;
+  /** v0.11.0 需求 3：玩家评论（顶层 + 挂在上面的回复，顺序已由 C# 按点赞/最近回复排好） */
+  posts?: PostRow[];
+  /** v0.11.0 需求 3：评论总数（含回复），那一栏标题上的「共 N 条」 */
+  postTotal?: number;
+}
+
+/**
+ * v0.11.0 需求 3：一条评论或回复。字段与 C# WritePost 一一对上。
+ * 正文与作者名是玩家自己写的：原样渲染，不走词条。时间发的是「数值 + 单位档」，
+ * 句子（各种语言里的「X 分钟前」词形）由词典出。
+ */
+export interface PostRow {
+  id: string;
+  parentId: string;
+  author: string;
+  authorId: string;
+  /** 只有这条是我写的才给删除 */
+  mine: boolean;
+  body: string;
+  /** 软删的只摘正文，楼还在（回复的上下文不能塌） */
+  deleted: boolean;
+  likes: number;
+  likedByMe: boolean;
+  /** 档位令牌（与 BrowseKit.AgoParts 逐字符同一套）：""|now|min|hour|day|month|year → 词典键 AGO_MIN 等 */
+  agoUnit: string;
+  agoN: number;
+  replies: PostRow[];
 }
 
 /**
@@ -138,6 +173,11 @@ export interface ApplyState {
   steps?: number;
   /** "terrain" / "areas" / "terrain,areas"：这两节本版不投，界面上要能解释（不假装成功） */
   skippedSections?: string;
+  /**
+   * v0.11.0 需求 9：这一轮是**预览**（测试套用）。预览的收口只有「退出」——
+   * 撤销那颗按钮在预览里不出现（两种退出方式并排放，玩家不确定按下去是哪个）。
+   */
+  previewing?: boolean;
 }
 
 /**
@@ -150,23 +190,26 @@ export interface Shot { url: string; bytes: number }
 export interface DistrictOption { i: number; name: string; areaU: number; picked: boolean }
 
 /**
- * 0.9.0 需求 10：左边那块「3D 面貌图」。
+ * 0.9.0 需求 10 → **v0.11.0 需求 6**：左边那块大图 = 游戏画面的**斜拍实拍**（不再是 SVG 渲染）。
  *
- * 只有一个 url —— 界面显示的与「和3D面貌图一样」那颗按钮收成封面的，是**同一份文件**
- * （C# 侧 Workshop/DistrictViz 把同一张 SVG 同时喂这两头，一个字节都不转）。
+ * 只有一个 url —— 界面显示的与「用这一张当封面」收成封面的，是**同一份 PNG 文件**
+ * （C# 侧 Workshop/DistrictShot 落一份盘，两头都指它，一个字节都不转）。
  *
- * state 是英文键不是句子：`none` 没选区 / `wait` 正在采 / `ready` / `failed`。
+ * state 是英文键不是句子：`none` 没选区 / `wait` 正在拍 / `ready` / `manual` 自动拍不成、
+ * 镜头已就位让玩家自己拍（那两态界面要亮「用这一张 / 放弃」两颗）/ `failed`。
  * seed 挂在 <img> 上当 cache-buster —— 同名文件换了内容，浏览器不会自动重取。
  */
 export interface VizState {
   url: string;
-  state: "" | "none" | "wait" | "ready" | "failed" | string;
+  state: "" | "none" | "wait" | "ready" | "manual" | "failed" | string;
   seed: number;
 }
 
 export interface UploadViewState {
   /** true = 从个人页那张草稿卡进来的「编辑」：表单里已经带着上一次填的名字/类型/描述 */
   editing: boolean;
+  /** v0.11.0 需求 8：上一张在这块屏上传成功了 → 最右边多一颗「再传一张」。真值只在 C# 那一格 */
+  justPublished?: boolean;
   bpId: string;
   name: string;
   cat: string;
@@ -237,6 +280,8 @@ export interface UiState {
   modVersion: string;
   titleSlug: string;
   hotkey: string;
+  /** v0.11.0 需求 2/3：写入信道（作者部署的 Worker）通了没有。false = 点赞与评论两块整段不显示 */
+  writeOn: boolean;
   status: "loading" | "ready" | "empty" | "error" | "noresult" | string;
   statusSlug: string;
   statusDetail: string;         // 一行技术信息（镜像名 / 文件 / 异常类型），不是句子
@@ -287,6 +332,7 @@ export const EMPTY_STATE: UiState = {
   modVersion: "",               // 空串 = 还没拿到 C# 推来的第一份状态；顶栏那颗版本号此时不渲染（宁可什么都不显示，也不闪一个假版本号）
   titleSlug: "PANEL_TITLE",
   hotkey: "",
+  writeOn: false,
   status: "loading",
   statusSlug: "STATUS_LOADING",
   statusDetail: "",
@@ -309,7 +355,7 @@ export const EMPTY_STATE: UiState = {
   detail: { open: false, loading: false, error: "" },
   profile: { open: false, drafts: [], mine: [], draftsBytes: 0, draftKeep: 12, signedIn: false },
   uploadview: {
-    editing: false, bpId: "", name: "", cat: "", desc: "", created: "",
+    editing: false, justPublished: false, bpId: "", name: "", cat: "", desc: "", created: "",
     districtName: "", areaU: 0, tiles: "", ring: "",
     viz: { url: "", state: "none", seed: 0 },
     districts: [],
@@ -383,6 +429,12 @@ export function useUiState(): UiState {
         : EMPTY_STATE.categories,
       menu: parsed.menu ? { ...EMPTY_STATE.menu!, ...parsed.menu } : EMPTY_STATE.menu!,
       items: Array.isArray(parsed.items) ? parsed.items : [],
+      detail: parsed.detail ? { ...EMPTY_STATE.detail!, ...parsed.detail } : EMPTY_STATE.detail,
+      profile: parsed.profile ? { ...EMPTY_STATE.profile!, ...parsed.profile } : EMPTY_STATE.profile,
+      uploadview: parsed.uploadview
+        ? { ...EMPTY_STATE.uploadview!, ...parsed.uploadview }
+        : EMPTY_STATE.uploadview,
+      district: parsed.district ? { ...EMPTY_STATE.district!, ...parsed.district } : EMPTY_STATE.district,
     };
     return lastParsed;
   } catch (e) {

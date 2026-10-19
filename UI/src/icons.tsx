@@ -17,8 +17,9 @@ export const C = {
   line: "rgba(255,255,255,0.08)",
   accent: "#4bc3f1",
   action: "#ffa42d",
-  // 0.8.0 需求 4：点赞整条撤了，like(#ff6b81) / voted(#8bdb46) 两个键跟着心形图标一起删 ——
-  // 键留着就会有人以为还有一个「已点赞」的状态要画。正向绿在 CSS 里以 --positiveColor 出现。
+  // v0.11.0 需求 2/3：点赞与评论的点赞回到界面上（这次背后是服务端真值），心形那色一并请回来。
+  // 0.8.0 删它的理由是「假计数」，那条理由现在由 Worker 顶掉了 —— 键不留，下个版本又会以为没这状态。
+  like: "#ff6b81",
   download: "#4bc3f1",
   danger: "#e95f4a",
   text: "#F0FBFF",
@@ -79,8 +80,54 @@ export const IconOutbox = ({ size = 16, color = C.dim, style }: P) =>
 export const IconSearch = ({ size = 15, color = C.dim, style }: P) =>
   wrap(size, color, style, <><circle cx="10.5" cy="10.5" r="5.5" /><path d="M15 15l4 4" /></>);
 
-// 0.8.0 需求 4：点赞这条交互整条撤了（客户端没有写通道，那个数永远是 0，摆着一颗心就是在骗人）。
-// 心形图标与 like/voted 两个色值一起删掉 —— 留着它们，下一个版本就会有人以为计数还在。
+// 0.8.0 需求 4 那次「点赞整条撤了」把心形图标一起删了 —— 当时撤的是**假计数**（客户端没有写通道，
+// 那个数永远是 0，摆着一颗心就是在骗人）。v0.11.0 需求 2/3 有了写入信道（作者部署的 Worker，
+// 服务端存每条蓝图/每条评论的所有点赞人 id），这颗心背后是真数字了，图标跟着回来。
+// 画法是**直线段**（与本文件其余图标同一套笔画语言，Cohtml 的 SVG 光栅对曲线命令没把握）。
+
+/** 点赞：一颗空心 / 实心（filled = 服务端说「我点过」）心形，只用直线段画。 */
+export const IconHeart = ({ size = 14, color = C.dim, filled = false, style }: P & { filled?: boolean }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill={filled ? color : "none"} stroke={color}
+       strokeWidth={1.7} strokeLinecap="round" strokeLinejoin="round" style={style} xmlns="http://www.w3.org/2000/svg">
+    <path d="M12 20.5 4.2 13.1V8.4L8 5l4 3.3L16 5l3.8 3.4v4.7L12 20.5Z" />
+  </svg>
+);
+
+/**
+ * v0.11.0 需求 1：卡片封面右下角那颗删除。
+ * 桶身 + 盖 + 盖上那道提手，三道竖纹是桶身的常见记号；全部直线段。
+ * 颜色由调用方给（危险红 C.danger），默认跟随文本色。
+ */
+export const IconTrash = ({ size = 14, color = C.danger, style }: P) =>
+  wrap(size, color, style, <>
+    <path d="M4.5 7h15" />
+    <path d="M9.5 7V4.8h5V7" />
+    <path d="M6.5 7 7.6 20.2h8.8L17.5 7" />
+    <path d="M10.2 10.5v6.4" opacity=".8" />
+    <path d="M13.8 10.5v6.4" opacity=".8" />
+  </>);
+
+/** v0.11.0 需求 3：评论（一个方框 + 一条尾巴，直线段）。 */
+export const IconComment = ({ size = 14, color = C.dim, style }: P) =>
+  wrap(size, color, style, <>
+    <path d="M4 5.5h16v10.5H9.5L5.5 20v-4H4Z" />
+    <path d="M8 9.5h8" opacity=".75" />
+    <path d="M8 12.5h5" opacity=".55" />
+  </>);
+
+/** v0.11.0 需求 3：回复（一支回旋的箭，直线段）。 */
+export const IconReply = ({ size = 13, color = C.dim, style }: P) =>
+  wrap(size, color, style, <>
+    <path d="M9 5.5 4 10.5l5 5" />
+    <path d="M4 10.5h9.5c3 0 5 2 5 5.5" />
+  </>);
+
+/** v0.11.0 需求 9：预览 / 测试一下（一只眼睛：看效果但不落东西）。直线段。 */
+export const IconEye = ({ size = 13, color = C.text, style }: P) =>
+  wrap(size, color, style, <>
+    <path d="M2.5 12S6 6 12 6s9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6Z" />
+    <circle cx="12" cy="12" r="2.6" />
+  </>);
 
 export const IconDownload = ({ size = 14, color = C.download, style }: P) =>
   wrap(size, color, style, <><path d="M12 4v10" /><path d="M7.5 10 12 14.5 16.5 10" /><path d="M5 19h14" /></>);

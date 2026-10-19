@@ -60,6 +60,42 @@ namespace BlueprintHub.Systems.UI
         private string m_View = "list";
 
         /// <summary>
+        /// 「返回」该回哪一屏（v0.11.0 需求 5）。作者点名的症状：个人页 → 草稿 → 上传 → 返回，
+        /// 结果回了首页 —— 因为 0.10.0 之前 GoList 永远写死 "list"，压根没有「从哪来的」这一格。
+        /// 进 detail/profile/upload 之前把人站着的那一屏记在这里；回 list 时清成默认。
+        /// 记的是**视图名**，不是命令流水：面板关再开、toast 过期都不影响它，而它只在按返回那一刻被读。
+        /// </summary>
+        private string m_ReturnView = "list";
+
+        /// <summary>返回目标那一屏当时用的数据源（工坊 / 本机库）。从库里点进详情，返回就该回到库里那一屏。</summary>
+        private bool m_ReturnLib;
+
+        /// <summary>
+        /// 当前这一屏上传表单是**从哪儿进来的**（v0.11.0 需求 7）："" / "panel"（区面板那颗）/
+        /// "draft"（草稿箱卡片）/ "edit"（详情页那颗编辑）/ "new"（面板里的兜底入口）。
+        /// 需求原话：「现在所有入口都显示同一个上传视图」—— 根因就是这一格没存，
+        /// 于是区面板那颗沿用了上一次草稿表单留下的 m_PickedDistrict 与表单内容。
+        /// </summary>
+        private string m_UploadRoute = string.Empty;
+
+        /// <summary>
+        /// v0.11.0 需求 9：正在预览（测试套用）的那一张。空串 = 没有在预览。
+        /// 预览期间模组面板是**关着的**（作者原话「关闭模组 UI，在游戏里生成所有元素」），
+        /// 所以「退出预览」的入口只能是游戏输入本身：右键或 ESC —— 在 GetState 那一条每帧路上读
+        /// 原始输入设备（两条都是一次布尔读，零成本、零 Harmony）。
+        /// </summary>
+        private string m_PreviewBpId = string.Empty;
+
+        /// <summary>预览期间为了落盘才临时存的那张草稿（bpId），退出时删掉：玩家没点过「保存到草稿箱」，不该凭空多一张草稿。</summary>
+        private string m_PreviewTempDraft = string.Empty;
+
+        /// <summary>右键按压的起始时间（用来分清「转视角的拖拽」与「要退出的单击」，见 <see cref="PumpPreviewExit"/>）。</summary>
+        private float m_RightDownAt = -1f;
+
+        /// <summary>预览退出之后要把面板落回哪一屏（进预览之前人站在上传视图，出来就该还在那张表单上）。</summary>
+        private string m_PreviewReturnView = "upload";
+
+        /// <summary>
         /// 左栏下面那颗「已下载的蓝图」（需求 6）：开着的时候，列表的数据源从工坊目录换成本机库，
         /// 筛选/排序/分页仍然走同一条 <see cref="BrowseKit.Run"/> —— 两条列表共用一套算式，
         /// 才不会出现「工坊页能筛、本机页筛不动」这种只有本地才复现的手感差别。
@@ -172,7 +208,7 @@ namespace BlueprintHub.Systems.UI
             try { DetailService.CancelAll(); } catch (Exception ex) { BlueprintHubMod.log.Warn("detail cancel: " + ex.GetType().Name); }
             try { ProfileService.CancelAll(); } catch (Exception ex) { BlueprintHubMod.log.Warn("profile cancel: " + ex.GetType().Name); }
             // 0.9.0 需求 10：3D 面貌图的后台画图也得作废，否则卸载之后还有一条线程往 %TEMP% 里写文件
-            try { Workshop.DistrictViz.Shutdown(); } catch (Exception) { }
+            try { Workshop.DistrictShot.Shutdown(); } catch (Exception) { }
 
             // 本机计数落盘 + 头像删除：头像那张 PNG 只有模组在的时候才有人看，卸载了它就是纯垃圾
             try { LocalLibrary.Flush("UISystem.OnDestroy"); }
@@ -336,6 +372,15 @@ namespace BlueprintHub.Systems.UI
                     // 需求 6/11：卡片与详情页那颗 = **下载**（搬进本机库），不是计数按钮
                     case "dl": DownloadBlueprint(svc, arg); break;
 
+                    // ---- v0.11.0 需求 1：每张卡片右下角那颗垃圾桶 ----
+                    // arg 形状 "<where>:<bpId>"，where = draft（草稿箱）/ mine（我发布的）/ lib（已下载）。
+                    // 三个池子的**删除语义不一样**，所以必须带着是从哪儿按的：
+                    //  · draft / lib 只删本机那一份（工坊上那张不动，界面上那句话也这么说）；
+                    //  · mine 走服务器：由 Worker 判「命令带的 user id 与那条记录带的 id 对不对得上」，
+                    //    对不上就拒（需求 2 的写入模型），客户端这边不设第二套判据。
+                    // 三条都先进二次确认那一层（confirm 的 id 编码了 where），点「确认」才真动手。
+                    case "del": AskDelete(arg); break;
+
                     // ---- 0.5.0 需求 7：详情页（点卡片 = 拉这张蓝图的 meta.json，只在这一屏才发这个请求）----
                     case "detail": OpenDetail(svc, arg); break;
                     case "profile": OpenProfile(); break;
@@ -346,7 +391,7 @@ namespace BlueprintHub.Systems.UI
                     // 0.9.0 需求 5 承诺的「点它直接进本机下载页」因此从未真的达成过。
                     // 左栏那颗仍然保持 toggle 语义（人在列表页，换池子就是它该做的事）。
                     case "libgo": OpenLibrary(); break;
-                    case "back": GoList(); break;
+                    case "back": GoBack(); break;
                     // 0.5.5 需求 4 / 0.8.0 需求 2·3：那颗按钮 = 进上传视图；带参数 = 编辑某一张已有蓝图
                     case "upform": OpenUpload(arg); break;
                     case "pick": PickDistrict(arg); break;
@@ -361,13 +406,16 @@ namespace BlueprintHub.Systems.UI
                     case "shotdel": RemoveShot(arg); break;
                     case "shotmove": MoveShot(arg); break;
 
-                    // ---- 0.9.0 需求 10：左边那张 3D 面貌图 ----
-                    // 两条都不加新绑定：桥接口形状是冻结的（README 最后一行），只在 OnCmd 里加分支。
-                    case "vizregen": Workshop.DistrictViz.Regen(EntityManager, EffectiveDistrict()); Bump(); break;
+                    // ---- 0.9.0 需求 10 → v0.11.0 需求 6：左边那张面貌图改成**实拍**（不再 SVG 渲染）----
+                    // 「换一幅」= 换个方位再截一张（DistrictShot 内部转 72°）；
+                    // 「用这一张」= 手动模式下按玩家当前镜头落图；「放弃」= 把镜头交还玩家。
+                    case "vizregen": Workshop.DistrictShot.Regen(EntityManager, EffectiveDistrict()); Bump(); break;
+                    case "shotmanual": Workshop.DistrictShot.CaptureManual(); Bump(); break;
+                    case "shotdrop": Workshop.DistrictShot.DiscardManual(); Bump(); break;
                     case "coverviz":
                         {
-                            // 按下就是「封面 = 左边那张」，一个字节都不转（同一份文件）
-                            string verr = UploadService.SetCoverFromViz(Workshop.DistrictViz.FilePath);
+                            // 按下就是「封面 = 左边那张」，一个字节都不转（同一份 PNG 文件）
+                            string verr = UploadService.SetCoverFromShot(Workshop.DistrictShot.FilePath);
                             if (!string.IsNullOrEmpty(verr))
                                 Toast(verr == "too-big" ? "SHOT_TOO_BIG" : "SHOT_FAIL", "warn");
                             Bump();
@@ -377,6 +425,19 @@ namespace BlueprintHub.Systems.UI
                     // ---- 需求 11：套用（下载之后才有意义；落点 = 当前选中的那块地）----
                     case "apply": RequestApply(svc, arg); break;
                     case "applyundo": RequestApplyUndo(); break;
+
+                    // ---- v0.11.0 需求 2：点赞 / 取消赞（判据在服务器，这一层只交玩家自己那份 user id）----
+                    // arg = bpId。服务端存「每条蓝图的所有点赞 id」：id 不在 → 回「点赞成功」并加入；
+                    // 已在 → 回「已经点赞过了」。界面上的数字永远取服务端那份，客户端一律不自加。
+                    case "like": WorkshopWrite.ToggleLike(arg, WorkshopWrite.LikedByMe(arg)); break;
+                    case "unlike": WorkshopWrite.ToggleLike(arg, true); break;
+
+                    // ---- v0.11.0 需求 3：玩家评论（正文/回复/删除）。arg 形状见 PostCmd ----
+                    case "post": PostCmd(arg); break;
+
+                    // ---- v0.11.0 需求 9：预览 / 测试套用（不用离开模组界面就能知道套用是什么效果）----
+                    case "preview": RequestPreview(svc, arg); break;
+                    case "previewexit": ExitPreview(); break;
 
                     // ---- 0.4.0：右上角那颗是账号按钮；上传在市辖区面板（需求 2/3/4）----
                     // 前端把它那半条钩子挂上没有：两边都成了才算「市辖区面板里有按钮」
@@ -472,6 +533,11 @@ namespace BlueprintHub.Systems.UI
                 UploadService.FormName = name;
                 if (!string.IsNullOrEmpty(cat)) UploadService.FormCategory = cat;
                 UploadService.FormDesc = desc;
+                // 需求 8：玩家在这一屏动了手（打字 / 失焦 / 换类型），那一排就该回到正常四颗
+                // —— 「刚传完」说的是上一张，不是他正在填的这一张。
+                // 这里敢一律清掉是因为这条只在**玩家交互**时来（sync 挂在失焦与类型那两颗上，
+                // 挂载与状态回传不发），不会自己把自己抹了。
+                UploadService.JustPublished = false;
                 Bump();
                 return;
             }
@@ -498,9 +564,37 @@ namespace BlueprintHub.Systems.UI
             {
                 Toast(publish ? "SUBMIT_OK" : "SAVE_DRAFT_OK", "ok");
                 ProfileService.Refresh(true);        // 刚生成的那张必须立刻出现在个人页的草稿箱里（需求 4）
-                if (!publish) m_View = "profile";    // 存完草稿把人带到草稿箱：看得见摸得着的下一步
-                else GoList();                        // 提交进投递队列之后回首页，别停在一张已经作废的表单上
-                UploadService.Reset();
+                if (!publish)
+                {
+                    m_View = "profile";              // 存完草稿把人带到草稿箱：看得见摸得着的下一步
+                    UploadService.Reset();           // 这张表单到此为止（人在个人页，表单留着反而会把下一张带脏）
+                }
+                else
+                {
+                    // v0.11.0 需求 8：这里原来是 `GoList()`（「别停在一张已经作废的表单上」）+ Reset。
+                    // 作者要的是**接着传下一张**：传成功之后那颗按钮右移改叫「再传一张」，
+                    // 而人被一句「已排进队列」扔回首页的话，那颗按钮根本没机会出现 ——
+                    // 想再传一张得从区面板或列表重新点进来，一趟多三下。
+                    //
+                    // 正解是把这一屏变成**一张真正的新表单**，而不是留着那张已经交出去的：
+                    // 直接走 OpenNew（它内部第一句就是 Reset —— 旧 bpId 作废、字段与截图清空、
+                    // 副本文件删掉，正好是「换一张」要的起点），再把 OpenUpload 的 route=new 那一段
+                    // 缺的三件事补齐（见 663~674 行，那里是玩家从区面板进来的同一条路）：
+                    //  ① 落点回到「当前游戏里选中的那块地」，不锁在刚传完的那一块上；
+                    //  ② 默认名跟着那块地的区名（需求 10），否则第二张表单顶着空输入框，
+                    //     跟第一次进来时不一样 —— 那才是真「作废的表单」；
+                    //  ③ 需求 6 的实拍：Ensure 自己判（同一块地沿用现成那张，换了区才重拍）。
+                    UploadService.OpenNew(NextCategory());
+                    // 需求 8：这一格必须在 OpenNew **之后**置真 —— OpenNew 第一句就是 Reset，
+                    // 而 Reset 把它归假（那才是对的位置：任何一次重新起表单都不算「刚传完」）。
+                    UploadService.JustPublished = true;
+                    m_PickedDistrict = Unity.Entities.Entity.Null;
+                    string dname = EffectiveDistrictName();
+                    if (dname.Length > 0) UploadService.ApplyDistrictName(dname);
+                    m_UploadRoute = "new";    // 之后玩家再走区面板那颗 = 同一张反复进出，保留他的输入
+                    m_View = "upload";
+                    Workshop.DistrictShot.Ensure(EntityManager, EffectiveDistrict());
+                }
             }
             else if (err == "busy") { /* 正在采集：上一次点击还没跑完，不叠第二次 */ }
             else Toast(err != null && err.StartsWith("too-big", StringComparison.Ordinal)
@@ -530,33 +624,109 @@ namespace BlueprintHub.Systems.UI
         // ---------------- 0.8.0 需求 2/3：表单与区的关系 ----------------
 
         /// <summary>
-        /// 打开上传视图。arg 空 = 新建一张蓝图；arg = 蓝图 ID（详情页那颗「编辑」）= 带着那一张的字段重新进表单。
-        /// 0.7.0 及以前这里会在「没有选中市辖区」时一句 DUPLOAD_NONE 顶回去 —— 那是一条死路：
-        /// 玩家不知道要先选中区，或者压根是从顶栏进来的。现在照样打开，表单里那块「重新选择区域」
-        /// 就是给他一个不用回区面板也能挑地方的入口（需求 3：整条流程要按正常习惯走得通）。
+        /// 打开上传视图。arg 决定**从哪儿进来**（v0.11.0 需求 7），这也是本轮唯一改动的语义：
+        ///
+        ///  · <c>arg</c> 空 = 区面板那颗「上传蓝图」/ 面板里的兜底入口 → **全新的表单**。
+        ///    需求原话「现在所有入口都显示同一个上传视图」：根因是这一格没区分入口，
+        ///    区面板那颗沿用了上一次草稿表单留下的 m_PickedDistrict 与表单内容（甚至一个旧 bpId）。
+        ///    现在一律 OpenNew：新 bpId、新表单、默认名跟着当前选中的区。
+        ///    唯一的例外是**上一次也是从区面板进来的**（<c>m_UploadRoute == "panel"</c>）：那种情况下
+        ///    玩家就是在同一张表单上反复进出，保留他的输入才是他要的（否则他刚填的名字会被清掉）。
+        ///  · <c>arg = "draft:&lt;bpId&gt;"</c> = 草稿箱卡片 → 读本机 meta 回填。
+        ///  · <c>arg = "edit:&lt;bpId&gt;"</c>  = 详情页那颗「编辑」→ 从目录/草稿读字段。
+        ///  · <c>arg = "&lt;bpId&gt;"</c>（老形状，保留兼容）= 等同 edit。
+        ///
+        /// 「草稿箱点击不重新生成」「重开表单不重拍」那条纪律不变：面貌图仍走 Ensure（判据 Bpc.ShotGate）。
         /// </summary>
-        private void OpenUpload(string bpId)
+        private void OpenUpload(string arg)
         {
             // 需求 3「点上传蓝图就自动进上传视图」的最后一环：区面板那颗按钮长在**游戏自己的**面板里，
             // 玩家完全可能一次都没打开过模组面板。以前这里只改 m_View 不碰 Visible，
             // 于是从区面板点下去 = 状态换了而画面没开 = 玩家看到的「点了没反应」。
             SetVisible(true);
+
+            // 需求 7 的路由判据：先把「这次是哪种入口」解出来，再决定表单怎么建。
+            string route = "new";
+            string bpId = string.Empty;
+            string raw = arg ?? string.Empty;
+            if (raw.StartsWith("draft:", StringComparison.Ordinal)) { route = "draft"; bpId = raw.Substring(6); }
+            else if (raw.StartsWith("edit:", StringComparison.Ordinal)) { route = "edit"; bpId = raw.Substring(5); }
+            else if (raw.Length > 0) { route = "edit"; bpId = raw; }
+
+            // 区面板 / 兜底入口这一支：判断是不是「同一张表单上的反复进出」
+            bool samePanelForm = route == "new" && m_UploadRoute == "new"
+                && m_View == "upload" && !string.IsNullOrEmpty(UploadService.EditBpId);
+
+            // 返回目标（需求 5）：进上传之前人在哪一屏就回哪一屏。
+            // 从区面板进来时面板可能是刚被打开的（m_View 还是 list），那就回 list —— 这是对的。
+            PushReturn();
+
             RescanDistricts();
             // v0.10.0 需求 12：这里原来是 `ShotPicker.Refresh()`（面板内那份截图目录列表），
             // 收件改走资源管理器之后那份列表整个退场，进来什么都不用预热 ——
             // 少一次后台扫盘，也少一处「玩家没点选图却已经在读他的图片目录」的隐私面。
-            // 0.9.0 需求 10 + v0.10.0 需求 15：**按需**出图。
-            // 0.9.0 这里是无条件 `Request`：每按一次上传按钮、每回一次表单，都把这块地的四叉树重采一遍、
-            // 把那张 SVG 重画一遍 —— 作者点名的「渲染后不要自动重新渲染」「草稿箱点击不重新生成」就是这个。
-            // Ensure 只在「没有图 / 换了区 / 手上那张的文件已经不在了」时才真的发起（判据见 Bpc.VizGate）。
-            // 需求 12「每次点击都是独立的新蓝图」不受影响：那是 bpId（OpenNew 每次新分配），与这张预览图无关。
-            if (string.IsNullOrEmpty(bpId)) UploadService.OpenNew(NextCategory());
+            if (route == "new")
+            {
+                if (!samePanelForm)
+                {
+                    // 新表单：bpId 重新分配，上一次草稿/编辑留下的字段与截图一并清掉（Reset 会删副本文件）
+                    UploadService.OpenNew(NextCategory());
+                    m_PickedDistrict = Unity.Entities.Entity.Null;   // 落点重新跟着「当前选中的区」
+                }
+            }
             else PrepareEdit(bpId);
+
             string dname = EffectiveDistrictName();
             if (dname.Length > 0) UploadService.ApplyDistrictName(dname);   // 需求 10：默认名跟着区名
-            Workshop.DistrictViz.Ensure(EntityManager, EffectiveDistrict());
+            Workshop.DistrictShot.Ensure(EntityManager, EffectiveDistrict());
+            m_UploadRoute = route;
             m_View = "upload";
             Bump();
+        }
+
+        /// <summary>
+        /// 顶栏那颗「返回」（v0.11.0 需求 5）：回到**来源视图**，不是永远回首页。
+        /// 作者点名的症状：个人页 → 草稿 → 上传 → 返回，结果回了首页。
+        /// 上传视图这一屏特殊：表单还在（没 Reset），返回就是回到进来之前那一屏，
+        /// 再按一次才继续往回退一层（detail → list 那一条天然由 m_ReturnView 记着）。
+        /// </summary>
+        private void GoBack()
+        {
+            if (string.IsNullOrEmpty(m_ReturnView) || m_ReturnView == m_View)
+            {
+                GoList();
+                return;
+            }
+            string to = m_ReturnView;
+            bool lib = m_ReturnLib;
+            // 退一层之后，返回目标回到默认：连续按两次返回 = 回到首页，符合「一路退回起点」的直觉
+            m_ReturnView = "list";
+            m_ReturnLib = false;
+
+            if (to == "detail")
+            {
+                if (DetailService.BpId.Length > 0 || DetailService.Current != null) { m_View = "detail"; Bump(); return; }
+                m_View = "list"; m_Lib = lib; DetailService.Close(); Bump(); return;
+            }
+            if (to == "profile") { m_View = "profile"; ProfileService.Refresh(false); Bump(); return; }
+            if (to == "upload") { m_View = "upload"; Workshop.DistrictShot.Ensure(EntityManager, EffectiveDistrict()); Bump(); return; }
+            m_Lib = lib;
+            GoList();
+        }
+
+        /// <summary>
+        /// 记下「返回该回哪一屏」（v0.11.0 需求 5）。只在**真正换屏**时压一次，
+        /// 免得详情页 → 编辑 → 返回 一路把返回目标冲成自己。
+        /// </summary>
+        private void PushReturn()
+        {
+            if (m_View == "detail" || m_View == "profile" || m_View == "upload")
+            {
+                // 已经在子视图里了：保留更早那个返回目标（详情 → 编辑 → 返回 应该回详情）
+                return;
+            }
+            m_ReturnView = m_View;
+            m_ReturnLib = m_Lib;
         }
 
         /// <summary>表单默认类型：跟着左栏当前选中的那一类走（玩家刚在找住宅区蓝图，表单就先给住宅区）。</summary>
@@ -628,10 +798,9 @@ namespace BlueprintHub.Systems.UI
             // 需求 10：换一块地 = 默认名换成那块地的名字，但**只在玩家没自己起过名字的时候**
             // （判据是 UploadService.FormNameTouched 那一格，理由写在那里）。
             UploadService.ApplyDistrictName(m_Districts[i].Name ?? string.Empty);
-            // 0.9.0 需求 10 + v0.10.0 需求 15：换一块地就换一幅面貌图。
-            // 「换了区」正是 Ensure 该放行那一支（签名不一样 → 真的重采重画）；
-            // 而对**同一块地**重复点一次，Ensure 什么都不做 —— 重采是主线程重活，白跑一次就卡一次（需求 8）。
-            Workshop.DistrictViz.Ensure(EntityManager, m_PickedDistrict);
+            // v0.11.0 需求 6：换一块地就换一张实拍（「换了区」正是 Ensure 该放行那一支：签名不一样 → 真的重拍）；
+            // 而对**同一块地**重复点一次，Ensure 什么都不做 —— 重拍要动相机与渲染，白跑一次就是一次可感知卡顿（需求 8）。
+            Workshop.DistrictShot.Ensure(EntityManager, m_PickedDistrict);
             BlueprintHubMod.log.Info("表单换块地：" + m_Districts[i].Name + "（" + m_Districts[i].AreaU + "u）");
             Bump();
         }
@@ -685,14 +854,10 @@ namespace BlueprintHub.Systems.UI
         /// 弹一次 Windows 资源管理器收图（需求 12，作者原话「从资源管理器选，一次多张、最多 7 张，
         /// 不是游戏内部文件选择器」）。
         ///
-        /// 三条路的取舍（为什么不是 0.9.0 那两个）：
-        ///  · <c>Game.UI.Editor.DirectoryBrowserPanel</c>（0.8.0）与面板内自列目录（0.9.0）都不是资源管理器，
-        ///    作者实机看过之后点名要换掉；
-        ///  · 原生对话框必须**在主线程**弹（WinForms 的消息循环），而 <c>OnCmd</c> 正是主线程跑的路径，
-        ///    不需要跨线程调度，也不会把 COM/窗口站的状态带到别的线程上；
-        ///  · 弹出来那一段时间游戏帧是停的（原生模态循环）。这是**玩家自己按下去的一次动作**，
-        ///    不是每帧/定时成本，而且取消就在原地等 —— 与《性能红线》里「不许有轮询/每帧重活」不冲突。
-        ///    会停的是渲染与模拟帧，不是存档写入（存档那条路本来就不在这条路上）。
+        /// v0.11.0 需求 8 改的是**线程**而不是流程：实机日志（Player.log 三条「调用线程不是 STA」）
+        /// 证明 CS2 主线程是 MTA，0.10.0 那句「OnCmd 在主线程所以能弹」把前提搞反了 —— 那颗按钮
+        /// 在任何玩家机器上都弹不出来。现在对话框开在自建的 STA 线程上（<see cref="Platform.NativeOpenDialog.BeginPick"/>），
+        /// 结果由每帧的 <see cref="PumpShotPick"/> 取一次再走 AddShot（AddShot 留主线程：它会 Bump 前端绑定）。
         ///
         /// arg = "1" → 挑封面（**单选**：封面只有一张，多选了也只能用第一张，那就别给一个会让人误会的多选框）；
         ///       其它 → 挑截图（**多选**，上限按表单里还没占掉的额度算）。
@@ -706,13 +871,36 @@ namespace BlueprintHub.Systems.UI
                 Toast("SHOT_FULL", "warn");       // 已经收满：一句话挡住，不弹一个注定什么都收不进的对话框
                 return;
             }
+            if (Platform.NativeOpenDialog.Busy) return;   // 已经开着：不叠第二个对话框
 
-            string[] files = Platform.NativeOpenDialog.PickImages(ShotStartDir(), max);
-            if (files == null || files.Length == 0)
+            // 起始目录（需求 8 的后半句）：上一次玩家真正用过的目录优先，第一次才落到「玩家自己的截图文件夹」
+            string start = Platform.NativeOpenDialog.LastDir;
+            if (string.IsNullOrEmpty(start)) start = Platform.NativeOpenDialog.PlayerScreenshotsDir();
+            m_PickCover = cover;
+            Platform.NativeOpenDialog.BeginPick(start, max);
+            Bump();
+        }
+
+        /// <summary>这一次对话框是为封面开的还是为截图开的（结果回来时要用，AddShot 的第二个参数）。</summary>
+        private bool m_PickCover;
+
+        /// <summary>
+        /// 每帧在 GetState 里取一次对话框结果（限流本来就有：这条 getter 只在 seq 变了才重算，
+        /// 而 TakeResult 本身只是一次锁 + 两个字段读，没结果时零成本）。
+        /// 拿到非 null 才走 AddShot 那一段；null = 还在弹或没有对话框。
+        /// </summary>
+        private void PumpShotPick()
+        {
+            string[] files = Platform.NativeOpenDialog.TakeResult();
+            if (files == null) return;
+            bool cover = m_PickCover;
+
+            if (files.Length == 0)
             {
-                // null = 取消或对话框失败。两种情况给的反馈是同一句「没拿到图片」，
-                // 因为对玩家来说要做的动作一样：再看一眼是不是选错了/没选。表单其余部分维持原样。
-                if (files == null) Toast("SHOT_FAIL", "warn");
+                // 取消与失败在这一版要分开说：0.10.0 把两者混成一句 SHOT_FAIL，玩家取消一次就被说成出错。
+                // 取消 = 什么都不说（表单原样留着）；只有对话框真失败才给一句。
+                // 判据：失败路径 Deliver 的是 null，取消回的是空数组 —— 走到这里 files 一定非 null，
+                // 也就是「弹出来了但没选」，所以这一支**不再** Toast。
                 Bump();
                 return;
             }
@@ -739,20 +927,6 @@ namespace BlueprintHub.Systems.UI
             if (err == "too-big") return "SHOT_TOO_BIG";
             if (err == "full") return "SHOT_FULL";
             return "SHOT_FAIL";       // bad-file / io 都归这一句
-        }
-
-        /// <summary>起始目录：Photo Mode 落盘的那一处优先（玩家最常去），不存在就退回游戏的持久目录。</summary>
-        private string ShotStartDir()
-        {
-            try
-            {
-                string screenshots = System.IO.Path.Combine(
-                    UnityEngine.Application.persistentDataPath, "Screenshots");
-                if (System.IO.Directory.Exists(screenshots)) return screenshots;
-            }
-            catch (Exception) { }
-            try { return UnityEngine.Application.persistentDataPath; }
-            catch (Exception) { return string.Empty; }
         }
 
         private void RemoveShot(string arg)
@@ -891,20 +1065,33 @@ namespace BlueprintHub.Systems.UI
         }
 
         /// <summary>
-        /// 「确认」按下：目前是登出这一条。
+        /// 「确认」按下：登出 + v0.11.0 需求 1 的三条删除。
         ///
-        /// v0.10.0 需求 11：整条动作交回 <see cref="Platform.AccountKit.SignOut"/>，这里只管「人往哪走」与「说一句」。
+        /// v0.10.0 需求 11：登出整条动作交回 <see cref="Platform.AccountKit.SignOut"/>，这里只管「人往哪走」与「说一句」。
         /// 为什么搬走（审查 C1 的后半）：判据需要知道「这次退出是玩家要求的」这一格上下文，
         /// 而那一格必须与读平台态的 <c>AccountKit.Tick</c> 待在同一个类里 —— 留在桥层就等于把判据劈成两半，
         /// 下一轮又会有人只改一边。
         /// FACT（research/api-PlatformManager.txt:785）：<c>PlatformManager.SignOut()</c> 转给
         /// <c>m_PrincipalPlatform.SignOut()</c> —— 这是**整个游戏的**平台登出，不是模组自己的会话，
         /// 界面上那句确认文案与这个事实一致（我们不假装只退了模组）。
+        ///
+        /// v0.11.0 需求 10 的另一半（「退出登录之后什么都没变」）：SignOut 只改了平台状态，
+        /// 而**头像文件还躺在临时目录里**、个人页那一屏的快照也还是登录时那份 ——
+        /// 于是玩家看到的是「点了退出，头像还在那儿」。现在退出这一步同时：
+        ///  · 删本机头像（<see cref="Platform.AccountKit.DeleteAvatar"/>，开机那条路本来就在删它，退出这条路却漏了）；
+        ///  · 让个人页缓存作废（ProfileService.InvalidateServerName 那条同类动作，昵称与「我发布的」都来自服务端）；
+        ///  · 把人送回首页（不留在一张已经没有权限的个人页上）。
+        /// 这三件事少一件，界面上就还剩一件「没退干净」的证据。
         /// </summary>
         private void ResolveConfirm(string id)
         {
             if (id != m_ConfirmId) { CloseConfirm(); return; }
             CloseConfirm();
+            if (string.IsNullOrEmpty(id)) return;
+
+            // v0.11.0 需求 1：删除那三条走同一扇门，id 形状 "del:<where>:<bpId>"
+            if (id.StartsWith("del:", StringComparison.Ordinal)) { ResolveDelete(id.Substring(4)); Bump(); return; }
+
             if (id != "logout") return;
             bool called = false;
             try { called = Platform.AccountKit.SignOut(); }
@@ -913,10 +1100,258 @@ namespace BlueprintHub.Systems.UI
                 BlueprintHubMod.log.Warn("SignOut: " + ex.GetType().Name + " " + ex.Message);
                 called = false;
             }
-            GoList();      // 需求 9 + 11：退出登录之后回到首页（不留在一张已经没有权限的个人页上）
-            if (called) Toast("LOGOUT_DONE", "ok");
+            if (called)
+            {
+                // 这三步只在平台**真的**答应退出之后做：没退成却把头像删了，玩家看到的是「退出失败还掉了登录照」
+                try { Platform.AccountKit.DeleteAvatar(); } catch (Exception) { }
+                try { Workshop.ProfileService.InvalidateServerName(); } catch (Exception) { }
+                Toast("LOGOUT_DONE", "ok");
+            }
             else Toast("LOGOUT_FAIL", "warn");
+            GoList();      // 需求 9 + 11：退出登录之后回到首页
             Bump();
+        }
+
+        /// <summary>
+        /// 评论区那四条动作共用一条命令（桥的形状是冻结的：一条 Cmd，只在 OnCmd 里加分支）。
+        /// arg 形状 <c>"&lt;op&gt;:&lt;bpId&gt;:&lt;targetId&gt;:&lt;正文&gt;"</c>，缺位的段留空：
+        ///  · <c>add</c>    = 发一条顶层评论（正文在第四段）；
+        ///  · <c>reply</c>  = 回复某条评论（第三段是父 id）；
+        ///  · <c>like</c>   = 给评论点赞/撤赞（第三段是那条的 id，第四段是 0/1 = 当前我点过没有）；
+        ///  · <c>del</c>    = 删自己的评论/回复（第三段是 id）。
+        /// 正文里的冒号不参与切分（只切前三段），玩家打「12:30 收工」不会被切成两截。
+        /// </summary>
+        private void PostCmd(string arg)
+        {
+            if (string.IsNullOrEmpty(arg)) return;
+            string[] parts = arg.Split(new[] { ':' }, 4);
+            if (parts.Length < 2) return;
+            string op = parts[0];
+            string bpId = parts[1];
+            if (string.IsNullOrEmpty(bpId) || !BlueprintId.IsValid(bpId)) return;
+            string target = parts.Length > 2 ? parts[2] : string.Empty;
+
+            if (op == "add")
+            {
+                string body = parts.Length > 3 ? parts[3] : string.Empty;
+                if (!WorkshopWrite.Comment(bpId, body)) { Toast("POST_EMPTY", "warn"); return; }
+                Toast("POST_SENT", "ok");
+                return;
+            }
+            if (op == "reply")
+            {
+                string body = parts.Length > 3 ? parts[3] : string.Empty;
+                if (!WorkshopWrite.Reply(bpId, target, body)) { Toast("POST_EMPTY", "warn"); return; }
+                Toast("POST_SENT", "ok");
+                return;
+            }
+            if (op == "like")
+            {
+                bool likedByMe = parts.Length > 3 && parts[3] == "1";
+                WorkshopWrite.SetCommentLike(bpId, target, likedByMe);
+                return;
+            }
+            if (op == "del") { WorkshopWrite.DeleteComment(bpId, target); Toast("POST_DELETED", "ok"); return; }
+        }
+
+        // ---------------- v0.11.0 需求 1：卡片右下角那颗垃圾桶 ----------------
+
+        /// <summary>
+        /// 按下垃圾桶 = 先问一句。arg 形状 "<where>:<bpId>"（where = draft / mine / lib）。
+        /// 确认文案按 where 换：删草稿、撤回自己发布的、删本机副本，是三件不一样的事，
+        /// 用同一句「确定删除吗」就是把选择做成陷阱。
+        /// </summary>
+        private void AskDelete(string arg)
+        {
+            if (string.IsNullOrEmpty(arg)) return;
+            int colon = arg.IndexOf(':');
+            if (colon <= 0 || colon == arg.Length - 1) return;
+            string where = arg.Substring(0, colon);
+            string bpId = arg.Substring(colon + 1);
+            if (!BlueprintId.IsValid(bpId)) return;     // 界面来的字符串不当路径用（安全审查第一条）
+
+            string body;
+            if (where == "draft") body = "DEL_DRAFT_BODY";
+            else if (where == "mine") body = "DEL_MINE_BODY";
+            else if (where == "lib") body = "DEL_LIB_BODY";
+            else return;
+
+            AskConfirm("del:" + where + ":" + bpId, "DEL_TITLE", body);
+        }
+
+        /// <summary>确认之后真动手：三个池子三条语义（见 OnCmd 那段注释）。判据只在服务端有一处（需求 2）。</summary>
+        private void ResolveDelete(string rest)
+        {
+            int colon = rest.IndexOf(':');
+            if (colon <= 0) return;
+            string where = rest.Substring(0, colon);
+            string bpId = rest.Substring(colon + 1);
+            if (!BlueprintId.IsValid(bpId)) return;
+
+            if (where == "draft")
+            {
+                string err = UploadService.RemoveDraft(bpId);
+                Toast(err.Length == 0 ? "DEL_DONE" : "DEL_FAIL", err.Length == 0 ? "ok" : "warn");
+                ProfileService.Refresh(true);
+                return;
+            }
+            if (where == "lib")
+            {
+                string err = LibraryService.Remove(bpId);
+                Toast(err.Length == 0 ? "DEL_DONE" : "DEL_FAIL", err.Length == 0 ? "ok" : "warn");
+                if (m_Lib) PrepareLibrary(true);
+                return;
+            }
+            if (where == "mine")
+            {
+                // 服务器那条：Worker 判 id 对不对得上，对得上才删（需求 2 的写入模型）。
+                // 这里不预先「本地先删掉好看一点」—— 服务端还没答应就把卡片摘了，
+                // 万一它回「你不是作者」，玩家看到的是一张凭空消失又复活的卡。
+                //
+                // 写信道没开（作者还没部署 Worker）时**一句 DEL_SENT 都不能说**：
+                // WorkshopWrite.Enqueue 在那种状态下直接 return，什么都发不出去，
+                // 而 DEL_SENT 那句话的意思是「服务器处理完就看不到了」—— 说了就是撒谎。
+                // 界面那边这颗按钮本来也跟着 writeOn 藏起来了（需求 2 的边界），
+                // 这一条是兜底：状态翻转、面板数据过期那类情况下仍然不许给假回执。
+                if (!Workshop.WorkshopWrite.Enabled) { Toast("WRITE_FAIL", "warn"); return; }
+                Workshop.WorkshopWrite.Delete(bpId);
+                Toast("DEL_SENT", "ok");
+                return;
+            }
+        }
+
+        // ---------------- v0.11.0 需求 9：预览 / 测试一下 ----------------
+
+        /// <summary>
+        /// 「预览 / 测试一下」：把这一张表单先落到草稿目录（复用 Save 那条采集+编码+落盘的路），
+        /// 再从**草稿目录**起一次套用，同时把模组面板关掉 —— 作者点名的原话是
+        /// 「下载模组数据，关闭模组 UI，在游戏里生成所有元素」。
+        ///
+        /// 为什么要先落盘：套用那条解码路径吃的就是「meta.json + blob/」这个形状，
+        /// 现成有一份（Save）比再造一条内存版解码路径便宜，而且草稿的形状与仓库/下载三份本来就是同构的
+        /// （见 LocalLibrary.DraftOf 的注释）。代价是这一次会**真的**在草稿目录留一份，
+        /// 所以这里记进 <see cref="m_PreviewTempDraft"/>，退出预览时删掉 ——
+        /// 玩家没点过「保存到草稿箱」，就不该凭空多出一张草稿（那条路会让他以为自己的草稿箱里有东西）。
+        ///
+        /// 退出方式是**游戏输入**，不是我们面板上的按钮：面板都关了，按钮就不存在了。
+        /// 右键（按住不超过半秒，免得和转视角的拖拽搞混）或 ESC 都能退（见 <see cref="PumpPreviewExit"/>）。
+        /// 退出 = 撤销这批实体 + 重开模组 UI + 那张临时草稿删掉。
+        /// 真到玩家直接退游戏怎么办：<see cref="BlueprintHubMod"/> 的退出钩子会调
+        /// <see cref="ApplyService.DiscardPreviewOnQuit"/>，需求里那句「关闭游戏时自动删除」由那儿兜住。
+        /// </summary>
+        private void RequestPreview(CatalogService svc, string arg)
+        {
+            // arg = 编辑对象（"draft:<id>" / "<id>"）时空串都行：预览吃的永远是**当前表单**
+            if (UploadService.State == UploadService.Phase.Busy) { Toast("PREVIEW_BUSY", "warn"); return; }
+            if (!DistrictSelected() && m_PickedDistrict == Unity.Entities.Entity.Null
+                && UploadService.ReadyDistrict == Unity.Entities.Entity.Null)
+            {
+                // 没有落点：预览与套用同一条规矩 —— 宁可不生成，也不猜个坐标把一片城区糊在玩家脸上
+                Toast("DUPLOAD_NONE", "warn");
+                return;
+            }
+
+            Entity target = EffectiveDistrict();
+            if (target == Unity.Entities.Entity.Null) { Toast("DUPLOAD_NONE", "warn"); return; }
+
+            string name = UploadService.FormName, cat = UploadService.FormCategory, desc = UploadService.FormDesc;
+            string err = UploadService.Save(target, name, cat, desc, false);   // publish=false：只落盘，不进投递队列
+            if (err.Length != 0)
+            {
+                Toast(err.StartsWith("too-big", StringComparison.Ordinal) ? "DUPLOAD_TOO_BIG" : "DUPLOAD_FAIL", "warn");
+                Bump();
+                return;
+            }
+            string bpId = UploadService.EditBpId;
+            if (!BlueprintId.IsValid(bpId)) { Toast("DUPLOAD_FAIL", "warn"); Bump(); return; }
+            m_PreviewTempDraft = bpId;      // 这一次为预览落的那份，退出时删
+
+            m_PreviewReturnView = m_View;
+            m_PreviewBpId = bpId;
+            if (!ApplyService.RequestPreview(bpId, target))
+            {
+                m_PreviewBpId = string.Empty;
+                CleanupPreviewDraft();
+                Bump();
+                return;
+            }
+            SetVisible(false);              // 关闭模组 UI：让玩家在真实游戏画面里看效果
+            BlueprintHubMod.log.Info("预览开始：" + bpId);
+            Bump();
+        }
+
+        /// <summary>退出预览（命令那条路给前端的「退出预览」按钮用；右键/ESC 走 <see cref="PumpPreviewExit"/>）。</summary>
+        private void ExitPreview()
+        {
+            if (string.IsNullOrEmpty(m_PreviewBpId)) return;
+            m_PreviewBpId = string.Empty;
+            ApplyService.ExitPreview();
+            CleanupPreviewDraft();
+            // 回到预览之前那一屏（上传表单）：表单还在（Reset 没跑），玩家改完就能接着存/传
+            m_View = string.IsNullOrEmpty(m_PreviewReturnView) ? "upload" : m_PreviewReturnView;
+            m_PreviewReturnView = "upload";
+            SetVisible(true);
+            Toast("PREVIEW_EXIT", "ok");
+            Bump();
+        }
+
+        /// <summary>为预览落的那份草稿：玩家没点过「保存到草稿箱」，退预览就删掉。</summary>
+        private void CleanupPreviewDraft()
+        {
+            string id = m_PreviewTempDraft;
+            m_PreviewTempDraft = string.Empty;
+            if (string.IsNullOrEmpty(id)) return;
+            try
+            {
+                // 表单正在编辑这一张时**不删**：那是玩家刚点「保存到草稿箱」留下的，不是预览的临时件
+                if (UploadService.EditBpId == id) return;
+                UploadService.RemoveDraft(id);
+            }
+            catch (Exception ex) { BlueprintHubMod.log.Warn("预览草稿回收: " + ex.GetType().Name); }
+        }
+
+        /// <summary>
+        /// 预览期间的退出判据：**右键单击**或 **ESC**。
+        ///
+        /// 为什么读原始设备而不是游戏的 action：游戏那个「Cancel」动作（ToolBaseSystem 用的
+        /// toolActionCollection.GetActionState("Cancel", …)）挂在**工具**上，我们没有工具，
+        /// 而 <c>UIInputActionCollection</c> 与 <c>InputManager.toolActionCollection</c> 都是 internal —— 碰不到。
+        /// 用 Unity.InputSystem 的 <c>Keyboard.current.escapeKey.wasPressedThisFrame</c> 与
+        /// <c>Mouse.current.rightButton</c> 是零 hook、零反射的公开 API（本模组已经引了 Unity.InputSystem，
+        /// 见 BlueprintHubMod.cs 的 using），且这条 getter 每帧本来就要跑，成本 = 两次布尔读。
+        ///
+        /// 右键那一条要**分清拖拽**：右键按住拖动是玩家转视角的动作（游戏的相机控制就这么设计的），
+        /// 所以只在「按下到松开不超过 500ms」时算一次退出意图。
+        /// ESC 没有这个问题，按一下就是按一下。
+        /// </summary>
+        private void PumpPreviewExit()
+        {
+            if (string.IsNullOrEmpty(m_PreviewBpId)) return;
+
+            bool esc = false, rmbExit = false;
+            try
+            {
+                UnityEngine.InputSystem.Keyboard k = UnityEngine.InputSystem.Keyboard.current;
+                if (k != null && k.escapeKey.isPressed) esc = true;
+            }
+            catch (Exception) { /* 设备还没枚举上：这一帧什么都不判，绝不抛 */ }
+            try
+            {
+                UnityEngine.InputSystem.Mouse m = UnityEngine.InputSystem.Mouse.current;
+                if (m != null)
+                {
+                    bool down = m.rightButton.isPressed;
+                    if (down && m_RightDownAt < 0f) m_RightDownAt = UnityEngine.Time.unscaledTime;
+                    else if (!down && m_RightDownAt >= 0f)
+                    {
+                        if (UnityEngine.Time.unscaledTime - m_RightDownAt <= 0.5f) rmbExit = true;
+                        m_RightDownAt = -1f;
+                    }
+                }
+            }
+            catch (Exception) { }
+
+            if (esc || rmbExit) { m_RightDownAt = -1f; ExitPreview(); }
         }
 
         // ---------------- 三个视图（需求 4 / 7）----------------
@@ -941,8 +1376,12 @@ namespace BlueprintHub.Systems.UI
                 Toast("DETAIL_ERR", "warn");
                 return;
             }
+            PushReturn();          // 必须先记来源再改 m_View：PushReturn 读的就是「人现在站在哪一屏」
             m_View = "detail";
             DetailService.Show(bpId, found);
+            // v0.11.0 需求 2/3：这一屏的点赞数、「我点过没有」与评论区都只认真值（Worker 那份）。
+            // 一次进详情拉一次；没部署 Worker 时这条立刻返回，界面上那块整段不出现。
+            WorkshopWrite.FetchRead(bpId);
             Bump();
         }
 
@@ -953,6 +1392,7 @@ namespace BlueprintHub.Systems.UI
         /// </summary>
         private void OpenProfile()
         {
+            PushReturn();
             m_View = "profile";
             ProfileService.Refresh(false);
             Bump();
@@ -997,13 +1437,27 @@ namespace BlueprintHub.Systems.UI
             Platform.AccountKit.Tick();
             ProbeSelectionFallback();
 
-            // 0.9.0 需求 10：3D 面貌图的采集/调度。没有待办时 DistrictViz.Tick **立刻返回**
-            //（一个算术都不做），所以这里不是「每帧遍历」；有待办时它把采集推到这一帧跑。
-            // 画图那整段在 DistrictViz 内部丢给后台线程，Cohtml 主线程一帧都不占。
+            // v0.11.0 需求 9：预览期间面板是关着的（作者点名「关闭模组 UI」），
+            // 退出预览只能靠游戏输入本身 —— 右键单击或 ESC。这条判据是两次布尔读（见 PumpPreviewExit 的注释），
+            // 而且只有预览开着时才走到。这条 getter 在面板关着时**照样每帧跑**（AccountKit.Tick 就是证据），
+            // 所以这一段不需要另找一个每帧钩子。
+            if (!string.IsNullOrEmpty(m_PreviewBpId))
+            {
+                try { PumpPreviewExit(); }
+                catch (Exception ex) { BlueprintHubMod.log.Warn("preview exit: " + ex.GetType().Name); }
+            }
+
+            // v0.11.0 需求 6：实拍面貌图的调度。没有待办时 DistrictShot.Tick **立刻返回**
+            //（一个算术都不做），所以这里不是「每帧遍历」；有待办时它把拍摄推到这一帧跑，
+            // PNG 落盘那一段在内部丢给后台线程，Cohtml 主线程一帧都不占。
             if (Visible && m_View == "upload")
             {
-                try { Workshop.DistrictViz.Tick(EntityManager); }
-                catch (Exception ex) { BlueprintHubMod.log.Warn("viz tick: " + ex.GetType().Name); }
+                try { Workshop.DistrictShot.Tick(EntityManager); }
+                catch (Exception ex) { BlueprintHubMod.log.Warn("shot tick: " + ex.GetType().Name); }
+                // 资源管理器对话框开在 STA 线程上（需求 8），结果在这里取一次再走 AddShot。
+                // 没结果时 TakeResult 只是一次锁 + 一个 bool 读，零成本。
+                try { PumpShotPick(); }
+                catch (Exception ex) { BlueprintHubMod.log.Warn("shot pick: " + ex.GetType().Name); }
             }
 
             CatalogService svc = CatalogService.Instance;
@@ -1018,9 +1472,22 @@ namespace BlueprintHub.Systems.UI
             int seq = (svc == null ? 0 : svc.Seq) * 4 + (Visible ? 2 : 0);
             int opacity = (int)Math.Round(BlueprintHubSetting.s_PanelOpacity * 100f);
             seq += opacity;
+            // v0.11.0 需求 2/3：写入侧（点赞、评论、删除回执）是**后台线程**发出去的，
+            // 主线程这边只有 WorkshopWrite 那两个计数器能看出「变了」。不把它算进缓存判据，
+            // 玩家点完赞数字不动、评论发出去不出现 —— 与当初面貌图/实拍那一代号同一个病。
+            string noticeKind;
+            string notice = WorkshopWrite.TakeNotice(out noticeKind);
+            if (!string.IsNullOrEmpty(notice))
+            {
+                // 回执只在**面板开着**的时候转成一句 toast：预览期间玩家人在游戏里，
+                // 后台一条写入回来的话不该隔着一层看不见的面板往他脸上弹。
+                if (Visible) Toast(notice, noticeKind);
+            }
+            seq = seq * 31 + WorkshopWrite.Seq;
             // 3D 面貌图是在**后台线程**画完的，主线程这边只有一个世代号能看出「变了」——
             // 不把它算进缓存判据，界面就永远停在「生成中」。
-            int vizVer = Workshop.DistrictViz.Version;
+            // 实拍那一代号：不把它算进缓存判据，界面就永远停在「拍摄中」。
+            int vizVer = Workshop.DistrictShot.Version;
             seq = seq * 1021 + vizVer;
 
             // 区面板那一行的按钮/面积跟着**玩家的选中动作**变，而玩家选区不会经过我们的任何命令通道，
@@ -1069,6 +1536,9 @@ namespace BlueprintHub.Systems.UI
             w.Num("opacity", opacityPercent / 100d);
             w.Str("lang", LocaleTable.ActiveLocale);
             w.Bool("dev", WorkshopClient.UsingDevCatalog);
+            // v0.11.0 需求 2/3：写入信道开没开（作者部署了 Worker 才有 true）。
+            // 前端据此决定点赞/评论那两块显示真数据还是整段不出现 —— 半成品不给玩家看。
+            w.Bool("writeOn", WorkshopWrite.Enabled);
             w.Str("modVersion", BlueprintHubMod.kVersion);
             w.Str("titleSlug", "PANEL_TITLE");
             w.Str("hotkey", BlueprintHubSetting.BoundKeyText);
@@ -1300,17 +1770,31 @@ namespace BlueprintHub.Systems.UI
                 w.Num("zones", d.Zones);
                 w.End();
 
-                // 节名是**数据键**不是句子：前端拿它拼 SECTION_&lt;name&gt; 词条，五个名字的清单只有一份（BpcCodec）
-                w.BeginArr("sections");
-                for (int i = 0; i < BpcCodec.kSectionNames.Length; i++)
+                // v0.11.0 需求 4：「分节」那一整块从界面上撤了（作者点名「不重要就去掉」），
+                // 所以这里也不再发那五个节名与字节数 —— 留着 JSON 只会让详情页那一屏白白变胖。
+                // 体积这件事玩家看得见（下面的 totalBytes 那一行有），怎么切的分节他看不见也不需要看见。
+
+                // ---- v0.11.0 需求 2/3：点赞（服务端那份真值）+ 玩家评论（服务端给的扁平列表，排序在客户端纯函数里）----
+                // 这一块的数字一律取自服务端：客户端不自加、不缓存「本机点过」的假状态。
+                // 没部署 Worker 时 likes 回目录里那个数、posts 为空、writeOn=false，前端整块不出现。
+                string readId = it == null ? string.Empty : it.Id;
+                WorkshopWrite.ReadState rs = WorkshopWrite.ReadOf(readId);
+                w.Bool("liked", rs != null ? rs.LikedByMe : false);
+                w.Num("likeLoading", rs == null ? 1 : 0);
+                List<PostKit.Post> thread = WorkshopWrite.ThreadOf(readId);
+                w.BeginArr("posts");
+                if (thread != null)
                 {
-                    w.BeginObj();
-                    w.Str("name", BpcCodec.kSectionNames[i]);
-                    w.Num("bytes", d.SectionBytes[i]);
-                    w.Str("sha16", d.SectionSha16[i] ?? string.Empty);
-                    w.End();
+                    for (int i = 0; i < thread.Count; i++) WritePost(w, thread[i], key, now);
                 }
                 w.End();
+                // 评论总数（含回复）：那一栏的标题要说「共 N 条」，而 N 必须是服务端那份
+                int postTotal = 0;
+                if (thread != null)
+                {
+                    for (int i = 0; i < thread.Count; i++) postTotal += 1 + (thread[i].Replies == null ? 0 : thread[i].Replies.Count);
+                }
+                w.Num("postTotal", postTotal);
 
                 w.BeginArr("assets");
                 int cap = d.Assets.Count < MAX_DETAIL_ASSETS ? d.Assets.Count : MAX_DETAIL_ASSETS;
@@ -1362,6 +1846,10 @@ namespace BlueprintHub.Systems.UI
             try
             {
                 w.Bool("editing", UploadService.Editing);
+             // v0.11.0 需求 8：「刚在这块屏传成功」——界面据此在最右边多摆一颗「再传一张」。
+             // 这一格必须在 C#（理由写在 UploadService.JustPublished 的注释里：toast 三秒二就没了，
+             // 而玩家可能盯两秒才看见那颗按钮，而且传成功之后这一屏换的是新 bpId 的一张空表单）。
+             w.Bool("justPublished", UploadService.JustPublished);
                 w.Str("bpId", UploadService.EditBpId ?? string.Empty);
                 w.Str("name", UploadService.FormName ?? string.Empty);
                 w.Str("cat", UploadService.FormCategory ?? string.Empty);
@@ -1380,13 +1868,13 @@ namespace BlueprintHub.Systems.UI
                 // 轮廓：只有正在表单这一屏才发（一串 0..1000 的坐标，最多 128 个点）
                 w.Str("ring", DistrictUploadSection.ReadyRingPts ?? string.Empty);
 
-                // 0.9.0 需求 10：左边那块「3D 面貌图」。
-                // state：none=没选区 / wait=在采 / ready / failed（英文键，句子由前端按 slug 取）。
-                // seed 发出去是为了让前端在 <img> 上挂 cache-buster —— 同名文件换内容时浏览器会拿旧的。
+                // v0.11.0 需求 6：左边那块大图 = **实拍**（游戏画面斜拍截图，不再 SVG 渲染）。
+                // state：none=没选区 / wait=在拍 / ready / manual=自动拍失败、镜头已就位让玩家自己拍 / failed（英文键）。
+                // seed 发出去是为前端 <img> 的 cache-buster；manual 那一态前端要亮出「用这一张 / 放弃」两颗按钮。
                 w.BeginObj("viz");
-                w.Str("url", Workshop.DistrictViz.Url ?? string.Empty);
-                w.Str("state", Workshop.DistrictViz.State ?? "none");
-                w.Num("seed", Workshop.DistrictViz.Seed);
+                w.Str("url", Workshop.DistrictShot.Url ?? string.Empty);
+                w.Str("state", Workshop.DistrictShot.State ?? "none");
+                w.Num("seed", Workshop.DistrictShot.Seed);
                 w.End();
 
                 w.BeginArr("districts");
@@ -1545,11 +2033,19 @@ namespace BlueprintHub.Systems.UI
         {
             // 0.8.0 需求 4：卡片上只剩一个数 = **套用次数**。
             // 工坊那份（stats/<作者>/<蓝图>.json，跨玩家）+ 这台机器自己套过的次数（ApplyLedger）。
-            // 等中转写服务真的接上，本机那一份要停止相加（改这一行），否则同一次套用会被数两遍。
-            long applies = it.Downloads + (svc == null ? 0 : svc.LocalApplies(it.Id));
+            // v0.11.0 需求 2 把这条改了：写入信道（Worker）**通了**之后，套用次数与点赞数都只取服务端那份，
+            // 本机账本不再相加 —— 同一次套用被数两遍的口子就是这里，判据只留一处。
+            // 没通（作者还没部署 Worker）时维持 0.8.0 的算法，界面上的数字仍然有东西可显示。
+            long applies = WorkshopWrite.Enabled
+                ? it.Downloads
+                : it.Downloads + (svc == null ? 0 : svc.LocalApplies(it.Id));
 
             string unit; int n;
             bool hasAgo = BrowseKit.AgoParts(it.UpdatedAt, now, out unit, out n);
+
+            // v0.11.0 需求 2：点赞数优先取服务端确认过的那份（缓存没有就退回目录里那个数）。
+            int serverLikes = WorkshopWrite.LikesOf(it.Id);
+            long likes = serverLikes >= 0 ? serverLikes : it.Likes;
 
             w.BeginObj();
             w.Str("id", it.Id);
@@ -1558,6 +2054,8 @@ namespace BlueprintHub.Systems.UI
             w.Str("authorId", it.AuthorId);
             w.Str("cover", it.CoverUrl ?? string.Empty);
             w.Num("applies", applies);
+            w.Num("likes", likes);
+            w.Bool("liked", WorkshopWrite.LikedByMe(it.Id));
             w.Num("areaM2", it.AreaM2);
             // 面积一律按 u 讲（需求 6）；tiles 只在满 1 区块时作为「有多大块」的补充量
             w.Str("u", BrowseKit.UValue(it.AreaM2));
@@ -1569,6 +2067,35 @@ namespace BlueprintHub.Systems.UI
             w.Num("assets", it.AssetCount);
             w.Str("desc", it.Description ?? string.Empty);
             w.Str("cats", string.Join(",", it.Categories ?? new string[0]));   // 前端按 id 取色与取词
+            w.End();
+        }
+
+        /// <summary>
+        /// 一条帖子（评论或回复）写进 JSON（v0.11.0 需求 3）。
+        /// 正文与作者名是**玩家自己写的**：原样发，不翻译、不进词条（与详情页那一条纪律同源）。
+        /// 时间发的是「数值 + 单位档」，句子（「3 分钟前」在各种语言里的词形）由词典出 ——
+        /// 本文件仍然不出现一句玩家可见文案。
+        /// </summary>
+        private static void WritePost(JsonWriter w, PostKit.Post p, string myKey, DateTime now)
+        {
+            if (p == null) return;
+            w.BeginObj();
+            w.Str("id", p.Id);
+            w.Str("parentId", p.ParentId ?? string.Empty);
+            w.Str("author", p.AuthorName ?? string.Empty);
+            w.Str("authorId", p.AuthorId ?? string.Empty);
+            w.Bool("mine", p.AuthorId == myKey && myKey.Length > 0);   // 只有自己写的才给那颗删除
+            w.Str("body", p.Body ?? string.Empty);
+            w.Bool("deleted", p.Deleted);
+            w.Num("likes", p.Likes);
+            w.Bool("likedByMe", p.LikedByMe);
+            int rn; string ru;
+            bool ago = PostKit.RelativeTime(p.CreatedAt, now, out rn, out ru);
+            w.Str("agoUnit", ago ? ru : string.Empty);
+            w.Num("agoN", rn);
+            w.BeginArr("replies");
+            for (int i = 0; i < p.Replies.Count; i++) WritePost(w, p.Replies[i], myKey, now);
+            w.End();
             w.End();
         }
 

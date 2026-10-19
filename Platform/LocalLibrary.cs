@@ -47,6 +47,13 @@ namespace BlueprintHub.Platform
         /// <summary>每张已下载蓝图的一个目录：meta.json + 五个分节 + 封面。</summary>
         public static string ContentOf(string bpId) { return Path.Combine(ContentDir, SafeSegment(bpId)); }
 
+        /// <summary>
+        /// 一张**草稿**的目录（v0.11.0 需求 9 的预览读这里，不用先下载）。
+        /// 布局与 content/&lt;bpId&gt; 完全同形（meta.json + blob/ + preview/）：那是 UploadService.Save
+        /// 按仓库的目录形状直接写的，所以套用那条解码路径可以原封不动复用。
+        /// </summary>
+        public static string DraftOf(string bpId) { return Path.Combine(DraftsDir, SafeSegment(bpId)); }
+
         /// <summary>截图收件（0.8.0 需求 5）：从本机图片拷进来的副本，跟着草稿走，不进 Mods 目录。</summary>
         public static string PreviewOf(string bpId) { return Path.Combine(ContentOf(bpId), "preview"); }
 

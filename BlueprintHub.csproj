@@ -108,6 +108,12 @@
 		<!--AccountKit 打开官方 ModsUI 个人资料页要用 PdxSdk 平台实例（FACT：research/PdxSdkPlatform.cs 的 ShowModsUIProfilePage）-->
 		<Reference Include="Colossal.PSI.PdxSdk"><Private>false</Private></Reference>
 		<Reference Include="UnityEngine.CoreModule"><Private>false</Private></Reference>
+		<!--
+		  v0.11.0 需求 6：实拍面貌图要把 RenderTexture 回读出来的 Texture2D 编成 PNG，
+		  EncodeToPNG() 不在 CoreModule 里，在 UnityEngine.ImageConversionModule.dll。
+		  FACT：那个 DLL 就在游戏 Managed 目录里（本机列目录实测），所以 Private=false 只引用不打包。
+		-->
+		<Reference Include="UnityEngine.ImageConversionModule"><Private>false</Private></Reference>
 		<Reference Include="UnityEngine.UIElementsModule"><Private>false</Private></Reference>
 		<Reference Include="Unity.InputSystem"><Private>false</Private></Reference>
 		<Reference Include="Unity.Burst"><Private>false</Private></Reference>

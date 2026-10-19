@@ -77,15 +77,28 @@ const EXTRA_LOCALES = ["de-DE", "fr-FR", "es-ES", "it-IT", "ja-JP", "ko-KR", "pl
 const ALL_TABLES = [["zh-HANS", ZH], ["zh-HANT", TW], ["en-US", EN],
   ...EXTRA.map((fn, i) => [EXTRA_LOCALES[i], tableOf(fn)])];
 
-console.log("\n[1] 十二份面板词条表键集一致");
+console.log("\n[1] 面板词条表键集：zh-HANS / en-US 两份必须完全一致，其余十份只能少不能多");
+/**
+ * v0.11.0 作者定案「这个版本先不加多语言」：新增那批句子（点赞 / 评论 / 删除 / 预览 / 实拍
+ * 共 60 余条）这一轮**只进 zh-HANS 与 en-US**。其余十份 —— 含 zh-HANT —— 不补。
+ *
+ * 这里为什么不是简单把门禁关掉：`Locale.BuildPanelMap` 在拼装时**缺的键用英文补**
+ * （`if (!d.ContainsKey(kv.Key)) d[kv.Key] = kv.Value;`），所以繁体/德语玩家看到的是
+ * 「自己那份界面里夹几句英文」，不是裸 slug —— 缺键是有兜底的、可发布的状态。
+ * 但**多出来的键没有兜底**：某份表里躺着一个 en-US 没有的键，那份表就是拼错了名字
+ * （比如 PANEL_TIPLE），那种错永远不会自己露头，必须让门禁挡住。
+ * 所以这一条改成：① zh-HANS 与 en-US 严格等集（兜底那份漂了才是真事故）；
+ * ② 其余十份 ⊆ en-US，缺多少条如实报出来（不判失败），作者补翻译时同名键一存在英文就让位。
+ */
+const CORE = [["zh-HANS", ZH], ["en-US", EN]];
+const AUX = ALL_TABLES.filter(([loc]) => !CORE.some((c) => c[0] === loc));
 const keysOf = (t) => Object.keys(t).sort().join(",");
 {
   const base = Object.keys(EN);
   const drift = [];
-  for (const [loc, tbl] of ALL_TABLES) {
+  for (const [loc, tbl] of CORE) {
     const have = Object.keys(tbl);
     if (!have.length) { drift.push(loc + "：一份都没解析出来（函数名写错或表是空的）"); continue; }
-    if (keysOf(tbl) === keysOf({})) { drift.push(loc + "：空表"); continue; }
     const set = new Set(have);
     const miss = base.filter((k) => !set.has(k));
     const want = new Set(base);
@@ -93,8 +106,21 @@ const keysOf = (t) => Object.keys(t).sort().join(",");
     if (miss.length || extra.length)
       drift.push(`${loc}：缺 ${miss.length ? miss.join("|") : "—"} / 多 ${extra.length ? extra.join("|") : "—"}`);
   }
-  if (!drift.length) ok(`${ALL_TABLES.length} 份表都是 ${base.length} 条，键集与 en-US 完全一致`);
-  else bad("键集漂移:" + String.fromCharCode(10) + "      " + drift.join(String.fromCharCode(10) + "      "));
+  if (!drift.length) ok(`核心两份（zh-HANS / en-US）都是 ${base.length} 条，键集完全一致`);
+  else bad("核心两份键集漂移:" + String.fromCharCode(10) + "      " + drift.join(String.fromCharCode(10) + "      "));
+
+  const thin = [];
+  for (const [loc, tbl] of AUX) {
+    const have = Object.keys(tbl);
+    if (!have.length) { thin.push(loc + "：空表"); continue; }
+    const want = new Set(base);
+    const extra = have.filter((k) => !want.has(k));
+    if (extra.length) thin.push(`${loc}：有 ${extra.length} 个 en-US 里没有的键（拼错名字，永远不会有兜底）：${extra.slice(0, 6).join("|")}`);
+  }
+  if (!thin.length) {
+    const gaps = AUX.map(([, tbl]) => base.length - Object.keys(tbl).length);
+    ok(`其余十份（含 zh-HANT）都是 en-US 的子集，最多缺 ${Math.max(...gaps)} 条 —— 待补翻译，现在由英文兜底`);
+  } else bad("辅助语种表有多余键:\n      " + thin.join("\n      "));
 }
 
 console.log("\n[2] 用到的 slug 都在表里，表里也没有躺着不用的");
@@ -108,7 +134,23 @@ const walk = (d) => {
   }
 };
 walk(UI_SRC);
-files.push(UISYS);
+/**
+ * v0.11.0：C# 侧扫的不再是「只有 UISystem 那一个文件」—— 写入通道（WorkshopWrite）与
+ * 实拍（DistrictShot）这些新模块自己会发 slug（Notice("WRITE_NO_ID")），
+ * 只扫 UISystem 就等于给「新文件里漏配词条」开了一条免检通道。
+ */
+for (const dir of ["Systems", "Workshop", "Platform", "Bpc"]) {
+  const abs = path.join(ROOT, dir);
+  if (!fs.existsSync(abs)) continue;
+  const walkCs = (d) => {
+    for (const f of fs.readdirSync(d)) {
+      const p = path.join(d, f);
+      if (fs.statSync(p).isDirectory()) walkCs(p);
+      else if (/\.cs$/.test(f)) files.push(p);
+    }
+  };
+  walkCs(abs);
+}
 
 const stripComments = (s) => s
   .replace(/\/\*[\s\S]*?\*\//g, "")
@@ -136,12 +178,54 @@ for (const f of files) {
 }
 for (const s of [...used]) if (/_$/.test(s)) used.delete(s);     // "AGO_" 这类拼接前缀本身不是 slug
 
-const missing = [...used].filter((s) => !ZH[s]);
-if (!missing.length) ok(`前端与 C# 用到的 ${used.size} 个 slug 全部有词条`);
+/**
+ * 「服务端回执」那一类 slug：Worker 回一个 slug、客户端原样递到界面上（WorkshopWrite.Notice）。
+ * 代码里 grep 不到 Worker 那侧，所以这份清单必须**显式声明**，而不是靠 grep 兜。
+ * 客户端自己起的那几个（连不上 / 没有作者编号 / 对象已不在）也归在这里，同一套口径。
+ *
+ * 为什么允许「没人引用」：这些句子由 Worker 决定发不发。LIKE_DUP 只在有人重复点赞时出现，
+ * 跑一遍门禁不可能触发它；把它算成死键删掉，界面就会在下次有人重复点赞时露出裸 slug。
+ */
+const SERVER_SLUGS = new Set([
+  "LIKE_OK", "LIKE_DUP", "LIKE_CAP", "UNLIKE_OK", "UNLIKE_NOTYET",
+  "DEL_OK", "DEL_DENIED", "POST_OK", "REPLY_OK", "POST_DEL_OK", "POST_DENIED",
+  "POST_EMPTY", "POST_TOO_LONG", "POST_CAP", "POSTLIKE_CAP",
+  "WRITE_OK", "WRITE_REJECTED", "WRITE_FAIL", "WRITE_GONE", "WRITE_NO_ID",
+]);
+
+const missing = [...used].filter((s) => !ZH[s] && !EN[s]);
+if (!missing.length) ok(`前端与 C# 用到的 ${used.size} 个 slug 全部有词条（zh 或 en 兜底）`);
 else bad("这些 slug 被引用但表里没有: " + missing.join(", "));
-const unused = Object.keys(ZH).filter((s) => !used.has(s));
-if (!unused.length) ok("表里没有躺着没人用的键");
+/**
+ * v0.11.0：作者定案「这一版先不加多语言」，新句子的**简体中文优先、英文兜底**，
+ * 所以「表里没有」的判据从「zh 没有」放宽成「zh 与 en 都没有」——
+ * 真正致命的是两条都没有（那种才是裸 slug），只缺 zh 属于「这句显示英文」，是这一轮的预期状态。
+ */
+const zhOnly = [...used].filter((s) => !ZH[s] && EN[s]);
+if (zhOnly.length) console.log("  · 注意：这些引用在简体中文表里没有，会显示英文兜底：" + zhOnly.join(", "));
+else ok("简体中文表覆盖全部引用（没有落到英文兜底的）");
+const unused = Object.keys(ZH).filter((s) => !used.has(s) && !SERVER_SLUGS.has(s));
+if (!unused.length) ok("表里没有躺着没人用的键（服务端回执那一类除外）");
 else bad("这些词条没人引用（要么删掉，要么确实是漏接）: " + unused.join(", "));
+
+console.log("\n[2a] 服务端回执 slug 与 worker/README.md 那张表对得上");
+/**
+ * 写入通道的句子有一半**不是客户端起的**：Worker 回一个 `{ok,slug,…}`，客户端把那个 slug 原样
+ * 递到界面上（WorkshopWrite.Notice）。所以代码里 grep 不到它们 —— 上面 [2] 那条「没人引用」
+ * 会把它们全部误报成死键，而真正的风险在另一头：**Worker 改了名字，客户端这边词条就成了孤儿**，
+ * 玩家看到裸 slug。这里把 worker/README.md 的那张表读进来双向对一遍。
+ */
+const README = path.join(ROOT, "blueprinthub-workshop", "worker", "README.md");
+if (fs.existsSync(README)) {
+  const md = fs.readFileSync(README, "utf8");
+  const table = new Set([...md.matchAll(/^\|\s*`?([A-Z][A-Z0-9_]{2,})`?\s*\|/gm)].map((m) => m[1]));
+  table.delete("slug");
+  const notHere = [...table].filter((k) => !ZH[k] && !EN[k]);
+  const notThere = [...SERVER_SLUGS].filter((k) => !table.has(k) && !EN[k]);
+  if (notHere.length) bad("Worker 会发这些 slug，但客户端没有词条（玩家会看到裸键）: " + notHere.join(", "));
+  if (notThere.length) bad("标了「服务端回执」的键不在 Worker 的表里（名字漂了）: " + notThere.join(", "));
+  if (!notHere.length && !notThere.length) ok(`Worker 那张表的 ${table.size} 个 slug 客户端全都有词条`);
+} else ok("没有 worker/README.md（未部署状态），跳过服务端对表");
 
 console.log("\n[2b] 每一条 toast 都要有词条，而且句子里不许有占位符");
 /**
@@ -185,8 +269,10 @@ console.log("\n[2b] 每一条 toast 都要有词条，而且句子里不许有�
   const noLocale = [];
   const leaky = [];
   for (const [slug, where] of toastSlugs) {
-    for (const [loc, tbl] of ALL_TABLES) if (!tbl[slug]) { noLocale.push(`${slug}（${loc}，${where}）`); break; }
-    const v = ZH[slug];
+    // v0.11.0：判据同样放宽成「zh 或 en 至少有一个」。toast 走的是 BuildPanelMap 那套英文兜底，
+    // 只缺 zh 时德语玩家看到英文句子（可发布），两份都缺才是裸 slug（不可发布）。
+    if (!ZH[slug] && !EN[slug]) noLocale.push(`${slug}（${where}）`);
+    const v = ZH[slug] || EN[slug];
     if (v && /\{\w+\}/.test(v)) leaky.push(`${slug} = 「${v}」（${where}）`);
   }
   const n = toastSlugs.size;

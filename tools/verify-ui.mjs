@@ -120,42 +120,61 @@ const CASES = [
 
   // ---------------- 0.8.0 需求 2/3/5：上传那一屏 ----------------
   {
-    // 0.9.0 需求 10：左边那块从「2D 区界轮廓」换成了「3D 面貌图」，类名跟着换（bph-up-svg → bph-up-viz）
-    name: "上传视图：3D 面貌图 + 表单 + 规格（0.9.0 需求 10）", q: "?view=upload&logged=1&demo=24",
+    // 0.9.0 需求 10：左边那块从「2D 区界轮廓」换成了「3D 面貌图」（bph-up-svg → bph-up-viz）；
+    // v0.11.0 需求 6 再把 SVG 渲染整个撤掉、改成**斜拍实拍** —— 类名留着（那是桥层字段名 viz，
+    // 改名要动 C# 的 BeginObj 与前端结构，与玩家无关），但界面上的句子全部跟着改成「拍照 / 换一张」。
+    name: "上传视图：实拍大图 + 表单 + 规格（0.9.0 需求 10 → v0.11.0 需求 6）", q: "?view=upload&logged=1&demo=24",
     has: ["bph-upload", "bph-up-viz", "采集这块地", "封面与截图", "封面 · 2048 KB", "截图 · 7 · 6144 KB", "图片按 16:9 拍", "保存至草稿箱", "上传工坊"],
-    not: ["bph-grid", "SPEC_", "DUPLOAD_", "SHOT_"],
+    not: ["bph-grid", "SPEC_", "DUPLOAD_", "SHOT_", "3D 面貌", "和3D面貌图一样"],
   },
-  // ---- 0.9.0 需求 10：3D 面貌图 ----
+  // ---- 0.9.0 需求 10 → v0.11.0 需求 6：那块大图是斜拍实拍 ----
   {
-    name: "左边那块是 3D 面貌图，且带着「换一幅」（0.9.0 需求 10）", q: "?view=upload&logged=1",
-    has: ["bph-up-viz", "bph-up-viz-regen"], not: ["bph-up-noring"],
+    name: "左边那块带着「换一张」（0.9.0 需求 10 → v0.11.0 需求 6）", q: "?view=upload&logged=1",
+    has: ["bph-up-viz", "bph-up-viz-regen", "换一张"], not: ["bph-up-noring", "换一幅"],
   },
   {
-    // 换一幅 = 换种子 = 换一个文件：图必须真的换掉，不能只换那颗按钮的样子
-    name: "「换一幅」按下去图真的换了（0.9.0 需求 10）",
+    // 换一张 = 换个方位 = 换一个文件：图必须真的换掉，不能只换那颗按钮的样子
+    name: "「换一张」按下去图真的换了（0.9.0 需求 10）",
     q: "?view=upload&logged=1&act=click:.bph-up-viz-regen;wait:600",
-    has: ["bph-up-viz"], not: ["正在生成"], budget: 4600,
+    has: ["bph-up-viz"], not: ["正在拍照"], budget: 4600,
   },
   {
-    name: "3D 面貌图还在生成时说实话，不留一块空白（0.9.0 需求 10）", q: "?view=upload&logged=1&viz=wait",
-    has: ["bph-up-viz-wait", "正在生成"], not: ["bph-up-viz-regen"],
+    name: "还在拍的时候说实话，不留一块空白（0.9.0 需求 10）", q: "?view=upload&logged=1&viz=wait",
+    has: ["bph-up-viz-wait", "正在拍照"], not: ["bph-up-viz-regen"],
   },
   {
     name: "没选区时那一块给一句人话（0.9.0 需求 10）", q: "?view=upload&logged=1&viz=none",
     has: ["bph-up-viz-wait", "先选一块市辖区"], not: ["bph-up-viz-regen"],
   },
   {
+    // v0.11.0 需求 6 作者点名的兜底路径：自动拍不成 → 镜头停在斜俯视位置，玩家自己转、自己按。
+    // 那一格只出两颗按钮（用这一张 / 放弃）；那颗「换一张」不许出现 —— 自动路径正在让位给玩家。
+    // 注意 not 里不能写「用左边那张当封面」：那颗按钮在这一屏**永远渲染**（图没出来时是 disabled 态，
+    // 句子还在），断言要判的是手动那一态多出来的两颗，不是它少了什么。
+    name: "自动拍不成时把相机交给玩家，并给「用这一张 / 放弃」（v0.11.0 需求 6）", q: "?view=upload&logged=1&viz=manual",
+    has: ["bph-up-viz-manual", "bph-up-viz-acts", "用这一张", "放弃", "自动拍摄没成功"],
+    not: ["bph-up-viz-regen", "SHOT_USE", "VIZ_MANUAL"],
+  },
+  {
+    // 按「用这一张」之后那一格从手动态变成出图态（真机 = 拍下来 + 镜头交还；台子里 = 换成 ready）
+    name: "按下「用这一张」之后图落进来、相机还回来（v0.11.0 需求 6）",
+    q: "?view=upload&logged=1&viz=manual&act=click:.bph-up-viz-acts .bph-btn-main;wait:600",
+    has: ["bph-up-viz"], not: ["bph-up-viz-manual"], budget: 5200,
+  },
+  {
     // 图没出来时那颗按钮必须**看起来**就是按不了的：这一屏里唯一的 disabled 元素就是它
     // （发布那颗有 logged=1，所以不是），且写明原因 —— 不给一颗按了没反应的按钮
-    name: "图没出来时「和3D面貌图一样」按不了（0.9.0 需求 10）", q: "?view=upload&logged=1&viz=wait",
-    has: ["和3D面貌图一样", "disabled"], counts: [["bph-shot-add-viz", 1]],
+    name: "图没出来时「用左边那张当封面」按不了（0.9.0 需求 10 → v0.11.0 需求 6）", q: "?view=upload&logged=1&viz=wait",
+    has: ["用左边那张当封面", "disabled"], counts: [["bph-shot-add-viz", 1]],
     not: ["bph-up-viz-regen"],
   },
   {
-    // 「和3D面貌图一样」按下去之后，封面格里的 <img src> 与左边那张**同一个地址**
+    // 「用左边那张」按下去之后，封面格里的 <img src> 与左边那张**同一个地址**
     // （数法：class="bph-shot" 才是一张封面卡；"bph-shot" 光数前缀会连 bar/add/x 一起数进去）
-    name: "图出来了「和3D面貌图一样」就能按，且封面用的就是左边那张（0.9.0 需求 10）", q: "?view=upload&logged=1&coverviz=1",
-    has: ["bph-up-viz", "和3D面貌图一样", "封面", "viz-1.svg"], not: ["选择封面"],
+    // v0.11.0 需求 6：文件名跟着那边一起改了 —— 台子给的是 shot-<种子 8 位十六进制>，
+    // 与 DistrictShot 落进临时目录的那个名字逐字符相同（那边是 .png，台子里换成同尺寸的 SVG 替身）。
+    name: "图出来了「用左边那张」就能按，且封面用的就是左边那张（0.9.0 需求 10 → v0.11.0 需求 6）", q: "?view=upload&logged=1&coverviz=1",
+    has: ["bph-up-viz", "用左边那张当封面", "封面", "shot-00000001"], not: ["选择封面"],
     counts: [['class="bph-shot"', 1]], budget: 3200,
   },
   { name: "那一屏没有「蓝图已生成」那种常驻状态（0.8.0 需求 2）", q: "?view=upload&uphase=done", not: ["正在采集", "bph-done", "bph-path"] },
@@ -173,11 +192,11 @@ const CASES = [
     has: ["旧城中心", "820u · 0.14"], not: ["12480u", "bph-dpick-list"], budget: 4600,
   },
   {
-    // 0.9.0 需求 10 起是**三个**收件口：选封面 / 和3D面貌图一样 / 选截图。
+    // 0.9.0 需求 10 起是**三个**收件口：选封面 / 用左边那张当封面 / 选截图。
     // 数法要说清：verify 的 counts 是**子串计数**，所以数带引号的那个尾巴 ——
     // "bph-shot-add" 是 "bph-shot-add-viz" 的前缀，光数前缀会把那颗算两遍。
     name: "封面与截图是两个独立的收件口（0.8.0 需求 5）", q: "?view=upload&logged=1",
-    has: ["选择封面", "选择截图", "和3D面貌图一样"],
+    has: ["选择封面", "选择截图", "用左边那张当封面"],
     counts: [['bph-shot-add"', 2], ['bph-shot-add-viz"', 1], ['class="bph-shots"', 2]],
   },
   {
@@ -201,14 +220,55 @@ const CASES = [
     has: ["bph-warn-line", "这张图太大了，换一张小一点的。"], not: ["SHOT_TOO_BIG", "bph-fail"],
   },
   {
+    // v0.11.0 需求 9 在那一排插了一颗「预览 / 测试一下」，所以「保存至草稿箱」的下标从 1 变成 2
+    // （那一排现在是 返回 0 / 预览 1 / 保存草稿 2 / 上传工坊 3）。
+    // 下标这种东西本来就该少用，但台子里没有「按文字点」这一条，所以改下标 + 把顺序写在这里。
     name: "保存至草稿箱 → 立刻在个人页的草稿箱里（0.8.0 需求 3/5）",
-    q: "?view=upload&logged=1&act=text:.bph-input=试点区甲;wait:300;clickN:.bph-form-foot .bph-btn=1;wait:700",
+    q: "?view=upload&logged=1&act=text:.bph-input=试点区甲;wait:300;clickN:.bph-form-foot .bph-btn=2;wait:700",
     has: ["bph-profile", "草稿箱（1）", "试点区甲", "已存进草稿箱"], not: ["bph-upload", "SAVE_DRAFT_OK"], budget: 5200,
   },
   {
-    name: "上传工坊 = 排进上传队列并回首页（0.8.0 需求 3）",
+    name: "上传那一屏有「预览 / 测试一下」那颗（v0.11.0 需求 9）", q: "?view=upload&logged=1",
+    has: ["bph-btn-preview", "预览 / 测试一下", "bph-form-foot"],
+    not: ["BTN_PREVIEW", "PREVIEW_TIP", "PREVIEW_BUSY"],
+  },
+  {
+    // 按下去：面板关掉，左上角入口方块回来。判据与 0.9.0 需求 4 那条关面板的用例同一套
+    // （关面板**不卸载那棵树**，只把 .bph-root 置 display:none —— 所以不能判「bph-btn-preview 不见了」，
+    //  它在 DOM 里还在；判的是 display:none 与入口方块这两件真实发生的事）。
+    // 真机上这一按之后游戏里会真的生成东西、右键/ESC 退出；台子里没有 ECS，只拍到「面板让位」这一步。
+    name: "按「预览」= 让位给游戏画面（v0.11.0 需求 9）",
+    q: "?view=upload&logged=1&act=click:.bph-btn-preview;wait:600",
+    has: ["bph-toggle", "display: none"], not: ["正在生成预览"], budget: 5200,
+  },
+  {
+    // v0.11.0 需求 8 改了这一条：传成功**不再回首页**，而是留在这一屏换一张全新表单，
+    // 最右边多出一颗「再传一张」。作者的原文就是「上传成功后按钮往右挪，给后面的上传留位置」，
+    // 把人赶走的话那颗按钮根本没有出现的场合（想再传得从区面板重新点进来，一趟多三下）。
+    // 判据三件一起成立才算数：回执那句话 + 人还在上传屏 + 表单被洗空（区名回到默认名、旧 bpId 没了）。
+    name: "上传工坊 = 排进队列、留在这一屏并换一张新表单（0.8.0 需求 3 → v0.11.0 需求 8）",
     q: "?view=upload&logged=1&act=click:.bph-btn-main;wait:700",
-    has: ["已经排进上传队列", "bph-grid"], not: ["bph-upload", "SUBMIT_OK"], budget: 5200,
+    has: ["已经排进上传队列", "bph-upload", "再传一张", "bph-form-foot-end"],
+    not: ["bph-grid", "SUBMIT_OK", "BTN_UPLOAD_AGAIN"], budget: 5600,
+  },
+  {
+    // 那一排**没少东西**：把「上传工坊」替换掉的话玩家传不了第二张（他在新表单上打字，
+    // 按下去那颗却写着「再传一张」）。所以传成功之后 = 原来四颗 + 最右多一颗。
+    // 数法用完整 class 串（bph-btn-main 那三颗各不同形状），数不出来就是真少了一颗。
+    name: "传成功之后那一排照常能传第二张（需求 8 不锁死）",
+    q: "?view=upload&logged=1&act=click:.bph-btn-main;wait:700",
+    has: ["保存至草稿箱", "上传工坊", "再传一张"],
+    counts: [['class="bph-btn bph-btn-main"', 1], ['class="bph-btn bph-btn-main bph-form-foot-end"', 1]],
+    budget: 5600,
+  },
+  {
+    // 按「再传一张」= cmd("upform","") = 重新进一次表单 → 那一颗消失（玩家已经在新的一张上），
+    // 而这一屏仍然是上传屏。toast 三秒二自己会没，所以判据不能只靠句子。
+    name: "按「再传一张」之后那一颗收回去（需求 8 的反向）",
+    q: "?view=upload&logged=1&act=click:.bph-btn-main;wait:700;click:.bph-form-foot-end;wait:700",
+    has: ["bph-upload", "上传工坊"],
+    counts: [['class="bph-btn bph-btn-main bph-form-foot-end"', 0]],
+    not: ["再传一张"], budget: 6600,
   },
   {
     name: "草稿点开回到那张表单，带着原来的名字（0.8.0 需求 5）",
@@ -234,12 +294,50 @@ const CASES = [
 
   // ---------------- 0.8.0 需求 11：下载 / 套用 / 撤销 ----------------
   { name: "点卡片进详情（需求 7）", q: "?demo=24&act=clickN:.bph-card=0;wait:600", has: ["bph-detail", "构成", "放进你的城市"], budget: 4200 },
-  { name: "详情页列分节与资产（需求 7）", q: "?view=detail&demo=24", has: ["地形", "路网", "物件", "功能区", "区界", "资产（"], not: ["SECTION_terrain"] },
+  {
+    // v0.11.0 需求 4：「分节（内容寻址）」那一整块撤了 —— 五个内部节名加一串哈希对玩家没有决策价值，
+    // 而详情页右下角的位置要给评论。资产清单留着（同一批里作者点名保留的那一项）。
+    // 那五个词名（路网 / 物件 / 区界…）本来是分节块的标签，跟着一起从词典里删了，
+    // 所以这里的 has 全部换成**基本信息那一叠**自己的行名（路段 / 划分地块…）。
+    name: "详情页有基本信息与资产，但没有分节那一块（需求 7 → v0.11.0 需求 4）", q: "?view=detail&demo=24",
+    has: ["构成", "资产（", "路段", "划分地块", "建筑", "外接尺寸"],
+    not: ["分节", "SECTION_", "内容寻址", "sha16", "游戏版本", "DETAIL_GAMEBUILD"],
+  },
+  {
+    // v0.11.0 需求 3：版面的四块分配（作者点名）：左上封面、左下基本信息、右上名字+按钮、右下评论。
+    // 判据用 DOM 顺序：封面与基本信息在 .bph-dleft 里，名字与按钮在 .bph-dright 里。
+    // 标题里的条数 = 楼 + 回复（postsPayload 那个 total），不是 ?posts= 的那个数 —— 写 3 的时候
+    // fixture 的回复数按种子算（这张种子的 (H+i)%3 恒为 0，一条回复都没有），所以标题是 3 不是 4。
+    name: "版面按需求 3 分配：左列图+信息，右列名字+按钮（v0.11.0 需求 3）", q: "?view=detail&demo=24&write=1&posts=3&did=demo-12-transit",
+    has: ["bph-dleft", "bph-dinfo", "bph-dhead", "bph-dright", "bph-dcomments", "玩家评论 · 3"],
+    not: ["DETAIL_SECTIONS", "bph-dapply-m"],
+  },
+  {
+    // 整页不许出现滚动条（作者原话）。这条只能**量**出来：overflow:hidden 把超出的部分直接裁掉，
+    // 「看不见」在 DOM 里和「正好放下」一模一样。fit: 量的就是 scrollHeight − clientHeight。
+    name: "详情页整页不滚（v0.11.0 需求 3：不允许出现滚动条）",
+    q: "?view=detail&demo=24&write=1&posts=6&logged=1&dl=demo-12-transit&did=demo-12-transit&act=fit:.bph-detail;fit:.bph-dleft;fit:.bph-dright",
+    has: ["FIT[.bph-detail] over=0", "FIT[.bph-dleft] over=0", "FIT[.bph-dright] over=0"], budget: 5600,
+  },
   { name: "详情页带地形晕渲预览（0.5.5 需求 5）", q: "?view=detail&demo=24", has: ["bph-terr-svg", "地形晕渲预览", "高程"], not: ["TERRAIN_"] },
   { name: "地形预览是等距 3D 块（0.9.0 需求 7）", q: "?view=detail&demo=24", has: ["polygon", "bph-terr-svg"], counts: [["bph-terr-svg", 1]] },
-  // 返回那颗在**信息列**那一排里（左列那几颗是 下载/套用/编辑/撤销/回库，DOM 顺序在前，选择器得指准）
-  { name: "详情页返回键回列表（需求 7）", q: "?demo=24&act=clickN:.bph-card=0;wait:500;click:.bph-dright .bph-btn;wait:500", has: ["bph-grid"], not: ["bph-detail"], budget: 5200 },
-  { name: "详情失败态给一句人话（需求 7）", q: "?view=detail&derr=no-response", has: ["详情没拿到", "bph-btn"] },
+  // v0.11.0 需求 4：详情页右下角那颗「返回」撤了（顶栏右上角本来就有，两个出口做同一件事）。
+  // 所以这一条改成点**顶栏**那颗：它现在是玩家唯一的退路，必须钉得住；
+  // 顺手钉一条「那一屏的 DOM 里再也没有第二条回列表的路」（旧写法点的是 .bph-dright 里最后一颗 .bph-btn，
+  // 那颗现在是「已下载的蓝图」，点它会进本机库 —— 断言不改就会悄悄变成假通过）。
+  { name: "顶栏那颗返回键回列表（需求 5 → v0.11.0 需求 4：唯一的退路）", q: "?demo=24&act=clickN:.bph-card=0;wait:500;click:.bph-hbtn-back;wait:500", has: ["bph-grid"], not: ["bph-detail"], budget: 5200 },
+  {
+    // 这一屏不许出现**写着「返回」二字**的按钮：顶栏那颗是纯图标（title 里才有那句），
+    // 所以判据取 `>返回<` 这个文本形状 —— 数 bph-btn 那种写法会被 apply 那一排的五颗带跑。
+    name: "详情页没有第二颗写着「返回」的按钮（v0.11.0 需求 4）", q: "?view=detail&demo=24&write=1&posts=2",
+    has: ["bph-hbtn-back"], not: [">返回<", "bph-dapply-m", "BTN_BACK"],
+  },
+  {
+    // 失败态那一屏：一句人话 + 那行原始键，**不自己挂返回**（v0.11.0 需求 4：顶栏那颗在任何非列表屏都画着）。
+    // 「bph-btn」这条原来判的是它自带的那颗返回，现在改成判顶栏那条退路在不在（bph-hbtn-back）。
+    name: "详情失败态给一句人话，退路只有顶栏那颗（需求 7 → v0.11.0 需求 4）",
+    q: "?view=detail&derr=no-response", has: ["详情没拿到", "bph-hbtn-back"], not: ["bph-btn", "DETAIL_ERR"],
+  },
   {
     name: "没下载时那颗写「下载」（0.8.0 需求 11）", q: "?view=detail&demo=24&logged=1",
     has: [">下载<", "bph-dapply"], not: [">套用<", "已放下"],
@@ -416,20 +514,22 @@ const CASES = [
     has: ["bph-grid"], counts: [["bph-card", 20]], budget: 6200,
   },
 
-  // ---------------- v0.10.0 需求 15：面貌图不自动重渲染 ----------------
+  // ---------------- v0.10.0 需求 15 → v0.11.0 需求 6：实拍图不自动重拍 ----------------
   {
     // 作者点名「渲染后不要自动重新渲染」「草稿箱点击不重新生成」。
-    // 判据用种子：同一块地重开上传视图，图上挂的 cache-buster 必须还是同一颗（viz-2.svg）。
-    name: "同一块地重开上传视图 = 面貌图不换（需求 15）",
+    // 判据用种子：同一块地重开上传视图，图上挂的文件名必须还是同一颗。
+    // v0.11.0 需求 6 之后那个名字是 shot-<种子 8 位十六进制>（= DistrictShot 落盘那个文件的名字形状），
+    // 种子 2 → shot-00000002。cache-buster 也跟着换成「换个方位重拍」的表现。
+    name: "同一块地重开上传视图 = 实拍图不重拍（需求 15 → v0.11.0 需求 6）",
     q: "?dpanel=1&logged=1&fresh=1&vizseed=2&act=click:.bph-act-btn;wait:700;clickN:.bph-form-foot .bph-btn=0;wait:600;click:.bph-act-btn;wait:700",
-    has: ["viz-2.svg", "bph-up-canvas"], not: ["viz-3.svg"], budget: 7000,
+    has: ["shot-00000002", "bph-up-canvas"], not: ["shot-00000003"], budget: 7000,
   },
   {
-    // 反面对照：**换了区**就必须重画（种子换掉），否则「按需」会变成「永远不更新」。
-    // 「换一幅」那颗按钮走的是另一条命令（vizregen），那边永远换种子，不受这条影响。
-    name: "换一块地才重画面貌图（需求 15 的另一半）",
+    // 反面对照：**换了区**就必须重拍（种子换掉），否则「按需」会变成「永远不更新」。
+    // 「换一张」那颗按钮走的是另一条命令（vizregen），那边永远换种子，不受这条影响。
+    name: "换一块地才重拍实拍图（需求 15 的另一半 → v0.11.0 需求 6）",
     q: "?view=upload&logged=1&fresh=1&vizseed=2&act=click:.bph-dpick .bph-btn;wait:400;clickN:.bph-dpick-item=1;wait:700",
-    has: ["viz-3.svg", "旧城中心"], not: ["viz-2.svg"], budget: 6200,
+    has: ["shot-00000003", "旧城中心"], not: ["shot-00000002"], budget: 6200,
   },
 
   // ---------------- v0.10.0 需求 10：蓝图名默认跟着区域名称 ----------------
@@ -462,6 +562,182 @@ const CASES = [
     name: "一排正好 4 张、右边不留成片空白（需求 8）",
     q: "?demo=28&act=geom:.bph-grid",
     has: ["perRow=4"], budget: 4600,
+  },
+
+  // ---------------- v0.11.0 需求 1：卡片封面右下角那颗垃圾桶 ----------------
+  {
+    // 作者点名的位置：**封面右下角那一排（面积那一排）**，不是名字那一排；
+    // 三个池子里只有「已下载的蓝图」那一池由这张 Card 带删除（草稿箱与自己发的在个人页，另有两条）。
+    name: "已下载那一池：封面那排有垃圾桶（需求 1）",
+    q: "?lib=1&demo=24&dl=demo-0-residential,demo-3-park",
+    has: ["bph-del", "bph-strip", "从这台机器移除"], not: ["DEL_TIP_LIB", "DEL_"],
+    counts: [['class="bph-card"', 2], ['class="bph-del"', 2]],
+    budget: 4600,
+  },
+  {
+    // 首页工坊那一池**不给**删除：那颗删的是「这台机器上的东西」，公共目录里的条目不归本机删。
+    // 个人页与已下载那一池才画得出来 —— 这一条钉的是「不该出现的地方真的没出现」。
+    name: "工坊首页那张卡上没有垃圾桶（需求 1 的边界）",
+    q: "?demo=24",
+    has: ["bph-card"], not: ["bph-del", "DEL_TIP"],
+    counts: [['class="bph-card"', 20]], budget: 4600,
+  },
+  {
+    // 「垃圾桶在封面那一排」= 挂在 .bph-strip（面积那一排）里。用带引号的完整串数按钮，
+    // 免得把 details 里的 bph-del-* 别的类算进来；卡片那 11 张 mine + 草稿一起也是 stripping 的假象。
+    name: "草稿箱那张卡的封面那排也有垃圾桶（需求 1）",
+    q: "?view=profile&logged=1&demo=24&drafts=3",
+    has: ["bph-del", "删除这张草稿"], not: ["DEL_TIP_DRAFT"],
+    counts: [['class="bph-del" title="删除这张草稿"', 3]],
+    budget: 4600,
+  },
+  {
+    // 「我发布的」那颗删的是**服务器上的那张**，所以它跟着 writeOn 出现（需求 2 的边界：
+    // 没部署 Worker 时按下去只会失败，C# 那边 Enqueue 直接 return）。草稿与本机那两份不受这条影响。
+    name: "「我发布的」那一栏每张都带下架那颗（需求 1，且只在写信道开着时）",
+    q: "?view=profile&logged=1&demo=24&write=1",
+    has: ["bph-del", "从工坊下架这张蓝图"], not: ["DEL_TIP_MINE"], budget: 4600,
+  },
+  {
+    name: "没部署 Worker 时「我发布的」不给那颗下架（需求 1 的边界 → 需求 2 的开关）",
+    q: "?view=profile&logged=1&demo=24",
+    has: ["bph-p-col-r", "草稿箱"], not: ["从工坊下架这张蓝图", "DEL_TIP_MINE"], budget: 4600,
+  },
+  {
+    // 没有 Worker 时硬按下架（状态翻转/数据过期那条兜底路）：C# 与台子都说同一句 WRITE_FAIL，
+    // **绝不说 DEL_SENT** —— 「请求已发出」在这种状态下是假话。
+    name: "写信道开着才许说「已发出」（需求 2：不给假回执）",
+    q: "?view=profile&logged=1&demo=24&write=1&act=clickN:.bph-p-col-r .bph-del=0;wait:300;click:.bph-btn-danger;wait:600",
+    has: ["下架请求已发出"], not: ["没能连上服务器"], budget: 6200,
+  },
+  {
+    // 按下去**不直接删**：先摊开二次确认，而且三种池子是三句不一样的话（需求 1 + 0.8.0 需求 9 那一条口径）。
+    name: "按草稿那颗垃圾桶 = 先问一句，说清删的是本机文件（需求 1）",
+    q: "?view=profile&logged=1&demo=24&drafts=2&act=clickN:.bph-p-col-l .bph-del=0;wait:500",
+    has: ["bph-modal", "要删除吗", "这张草稿连同它在本机的文件一起删掉"], not: ["bph-detail"], budget: 5200,
+  },
+  {
+    name: "按下架那颗问的是另一句（只有作者删得掉，需求 1/2）",
+    q: "?view=profile&logged=1&demo=24&write=1&act=clickN:.bph-p-col-r .bph-del=0;wait:500",
+    has: ["bph-modal", "从工坊上消失", "只有作者本人删得掉"], not: ["DEL_MINE_BODY"], budget: 5200,
+  },
+
+  // ---------------- v0.11.0 需求 2：点赞那颗（服务端那份答案）----------------
+  {
+    // writeOn=false（没配 Worker）时**整块不出现**：作者定案「部署前不给玩家看半成品」，
+    // 而 0.8.0 那条「拿不到真数就别摆个假数」的纪律也是这一条。
+    name: "没配写入通道时不出现点赞那颗（需求 2 的开关）",
+    q: "?demo=24&view=detail", has: ["bph-dstrip"], not: ["bph-dlike", "LIKE_TIP"],
+  },
+  {
+    name: "配了写入通道才有那颗心，数字是服务端那份（需求 2）",
+    q: "?view=detail&demo=24&write=1&serverlikes=7&did=demo-12-transit",
+    has: ["bph-dlike", ">7<"], not: ["bph-dstat-off"], counts: [["bph-dlike", 1]],
+  },
+  {
+    name: "点过赞的那颗是亮的，句子跟着换（需求 2）",
+    q: "?view=detail&demo=24&write=1&liked=1&serverlikes=7&did=demo-12-transit",
+    has: ["bph-dlike-on", "取消点赞"], not: ["UNLIKE_TIP"],
+  },
+  {
+    // 点下去之后两件事同时成立：数字是服务端那份（+1）与**回执那句话**。
+    // 回执走 toast（C# 是 Worker 的 slug 原样上屏：LIKE_OK =「点赞成功。」、LIKE_DUP =「已经点赞过了。」），
+    // 所以这一条也顺手把需求 2 那句「再点一次要说已经点过」拍下来。
+    name: "点赞按下去数字真的动了，并给回执（需求 2：台子当假服务端）",
+    q: "?view=detail&demo=24&write=1&serverlikes=7&did=demo-12-transit&act=click:.bph-dlike;wait:600",
+    has: [">8<", "bph-dlike-on", "点赞成功"], not: ["bph-dlike-off"], budget: 5200,
+  },
+  {
+    name: "再点一次 = 取消赞，数字回去（需求 2 的反向）",
+    q: "?view=detail&demo=24&write=1&liked=1&serverlikes=7&did=demo-12-transit&act=click:.bph-dlike;wait:600",
+    has: [">6<", "已取消点赞"], not: ["bph-dlike-on"], budget: 5200,
+  },
+
+  // ---------------- v0.11.0 需求 3：玩家评论 ----------------
+  {
+    name: "评论区那块：标题带总数、底下钉着输入框（需求 3）",
+    q: "?view=detail&demo=24&write=1&posts=4",
+    has: ["bph-dcomments", "玩家评论", "bph-post-scroll", "bph-post-form", "bph-post-in", "发送"],
+    not: ["POST_", "bph-post-off"],
+  },
+  {
+    name: "一条评论：署名 / 相对时间 / 正文 / 点赞那颗（需求 3）",
+    q: "?view=detail&demo=24&write=1&posts=3",
+    has: ["bph-post", "bph-post-nick", "bph-post-ago", "bph-post-text", "bph-post-like"],
+    // 相对时间的句子走 AGO_* 那六条（3 分钟前），不是原始 ISO 串、也不是裸单位令牌
+    not: ["T12:00:00Z", "agoUnit", "agoN"],
+  },
+  {
+    // 回复条数由 fixture 按 id 哈希决定（0~2 条），所以这条**不数数量**，只判「缩进那一格真的画得出来」。
+    // 数量那种判据绑在一个随 id 变的数上，改一个 fixture 就会把断言带崩 —— 判形状就够。
+    // 用 demo-3-park 这一张：它的 H 让 i%3==0 的每条都挂 1 条回复（换成别的条目可能一条回复都没有，
+    // 那不是界面的 bug，是 fixture 的种子）。用 ?did= 钉住这一张，断言才不随运气翻。
+    name: "楼中楼挂在下面、有缩进（需求 3）",
+    q: "?view=detail&demo=24&write=1&posts=3&did=demo-3-park",
+    has: ["bph-post-sub"], budget: 4600,
+  },
+  {
+    // 作者点名「整个界面不允许出现滚动条」：滚动只许发生在评论列表那一块里面。
+    // fit: 量的就是那个容器装不下多少 —— >0 才叫「它自己滚」，等于 0 说明这块根本没生效。
+    name: "评论在自己的容器里滚，而不是整页滚（需求 3）",
+    q: "?view=detail&demo=24&write=1&posts=12&act=fit:.bph-post-scroll;fit:.bph-detail",
+    has: ["FIT[.bph-detail] over=0"], budget: 6200,
+  },
+  {
+    name: "自己的评论才有那颗删除（需求 3）",
+    q: "?view=detail&demo=24&write=1&posts=8",
+    has: ["bph-post-del", "删除自己这条评论"], counts: [['class="bph-post-del"', 2]], budget: 4600,
+  },
+  {
+    name: "输入一句话按发送，它立刻出现在列表里（需求 3）",
+    q: "?view=detail&demo=24&write=1&posts=2&act=text:.bph-post-in=这条是我刚发的评论;wait:200;clickN:.bph-post-form .bph-btn=0;wait:600",
+    has: ["这条是我刚发的评论"], not: ["POST_SENT"], budget: 6200,
+  },
+  {
+    name: "按「回复」才出那一条的输入框（需求 3）",
+    q: "?view=detail&demo=24&write=1&posts=3&act=clickN:.bph-post-reply-btn=0;wait:500",
+    has: ["bph-post-reply", "回复 玩家1"], not: ["POST_REPLY_HINT"], budget: 5600,
+  },
+  {
+    // 软删掉的那条：楼还留着、正文摘掉，给一句「已被作者删除」（需求 3 的口径：回复的上下文不能塌）。
+    name: "被删的评论留骨架并说一句（需求 3）",
+    q: "?view=detail&demo=24&write=1&posts=7",
+    has: ["bph-post-text", "该评论已被作者删除"], not: ["POST_DELETED_NOTE"], budget: 4600,
+  },
+  {
+    name: "服务端还没读回来时说「在读」，不冒充零条（需求 3）",
+    q: "?view=detail&demo=24&write=1&posts=0&postloading=1",
+    has: ["评论在读"], not: ["还没有人评论", "POST_LOADING", "POST_EMPTY"],
+  },
+  {
+    name: "没评论时那句是「还没有人评论」（需求 3）",
+    q: "?view=detail&demo=24&write=1&posts=0",
+    has: ["还没有人评论"], not: ["评论在读", "POST_EMPTY_LIST"],
+  },
+  {
+    // 关着写入通道时**整块不出现**（连标题、输入框都不许留）：那是半成品，作者定案不给玩家看。
+    name: "没配 Worker 时评论区整块不出现（需求 3 的开关）",
+    q: "?view=detail&demo=24&posts=5", has: ["bph-dright"], not: ["bph-dcomments", "bph-post", "玩家评论"],
+  },
+
+  // ---------------- v0.11.0 需求 8：表单那两个框太窄 ----------------
+  {
+    // 「太窄」是几何问题，DOM 断言看不见：量 .bph-up-right 与它里面那个 .bph-input 的宽度。
+    // 作者点名「右边直接顶到面板边缘」= 框没吃满栏目宽度，所以判的是**宽度对得上**。
+    // fit: 顺带钉「这一栏不许超出」（width:100% + box-sizing:border-box 两条一起成立才不超）。
+    name: "表单那一栏铺满、输入框吃满栏宽（v0.11.0 需求 8）",
+    q: "?view=upload&logged=1&act=geom:.bph-up-right;fit:.bph-form",
+    has: ["width=627", "FIT[.bph-form] over=0"], budget: 5200,
+  },
+  {
+    // 两栏的算式：845（左）+ 16（中缝）+ 627（右）= 1488 = 面板内宽 1520 − 32 padding。
+    // rows=1 是 .bph-up-cols 那一层的判据（它是一行两列）；.bph-up-left 自己是**列**，
+    // 它的子元素纵向排好几行，在它身上数 rows 永远 = 它自己的行数，不是「一行两列」那个 1。
+    // （这一条写错过一次：把列容器当成行容器数，断言红得毫无信息量。）
+    name: "两栏加起来正好是面板内宽（需求 8 的算式）",
+    q: "?view=upload&logged=1&act=geom:.bph-up-cols;geom:.bph-up-right;fit:.bph-up-left",
+    has: ["GEOM[.bph-up-cols] rows=1 perRow=2", "GEOM[.bph-up-right]", "width=627", "FIT[.bph-up-left] over=0"],
+    not: ["width=640rem", "width=628"], budget: 5200,
   },
 ];
 

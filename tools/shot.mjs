@@ -63,17 +63,18 @@ const SHOTS = [
   { name: "17-nohook", q: "?nohook=1&noact=1", note: "两条腿都没挂上时主面板的兜底入口（不是死路）" },
   // 需求 2/3：那颗按钮点下去 = 直接进上传视图（不再要求先做什么）
   { name: "18-upform", q: `?dpanel=1&logged=1&act=click:.bph-act-btn;wait:600`, note: "需求 3：点按钮自动打开上传视图", budget: 3200 },
-  { name: "19-upload", q: "?view=upload&logged=1&demo=24", note: "0.9.0 需求 10：左边是 3D 面貌图 + 表单 + 规格（数字来自 C# 的常量）" },
+  { name: "19-upload", q: "?view=upload&logged=1&demo=24", note: "需求 6：左边是斜拍实拍 + 表单 + 规格（数字来自 C# 的常量）" },
   { name: "20-upload-shots", q: "?view=upload&logged=1&shot=1", note: "需求 5：封面一格 + 截图两格，各带删除/左右移" },
   { name: "21-lightbox", q: "?view=upload&logged=1&shot=1&act=click:.bph-shot-img;wait:500", note: "需求 5：点开大图（滚轮缩放，右上角百分比）", budget: 3200 },
   { name: "22-district-pick", q: "?view=upload&logged=1&act=click:.bph-dpick .bph-btn;wait:500", note: "需求 2：「重新选择区域」那一列（选完面积立刻重算）", budget: 3200 },
   { name: "23-shot-err", q: "?view=upload&logged=1&shot=1&shoterr=too-big", note: "需求 5：收件超限那一行" },
   { name: "24-edit-draft", q: "?view=upload&logged=1&demo=24&edit=demo-12-transit", note: "需求 2：详情页那颗「编辑」带着原来的字段回表单" },
-  // 0.9.0 需求 10：3D 面貌图的四态 + 「换一幅」+ 封面用 3D 面貌图
-  { name: "24b-viz-regen", q: "?view=upload&logged=1&vizseed=3", note: "需求 10：换一幅（换一个种子 = 换一张图）" },
-  { name: "24c-viz-wait", q: "?view=upload&logged=1&viz=wait", note: "需求 10：还在生成时说清楚，不留一块空白" },
-  { name: "24d-viz-none", q: "?view=upload&logged=1&viz=none", note: "需求 10：没选区时给一句人话" },
-  { name: "24e-cover-viz", q: "?view=upload&logged=1&coverviz=1", note: "需求 10：封面已经用上左边那张 3D 面貌图" },
+  // 0.9.0 需求 10 → **v0.11.0 需求 6**：那块大图从「SVG 渲染的 3D 面貌图」换成**斜拍实拍**，
+  // 四态（wait/none/manual/ready）与「换一张」都还在，只是拍的句子跟着改了；下面这几张拍的是这五态。
+  { name: "24b-viz-regen", q: "?view=upload&logged=1&vizseed=3", note: "需求 6：换一张（换一个方位种子 = 换一张照片）" },
+  { name: "24c-viz-wait", q: "?view=upload&logged=1&viz=wait", note: "需求 6：还在拍的时候说清楚，不留一块空白" },
+  { name: "24d-viz-none", q: "?view=upload&logged=1&viz=none", note: "需求 6：没选区时给一句人话" },
+  { name: "24e-cover-viz", q: "?view=upload&logged=1&coverviz=1", note: "需求 6：封面已经用上左边那张实拍（玩家自己按的，不自动占）" },
   // 需求 11：下载 / 套用 / 撤销 那一块
   { name: "25-detail", q: "?view=detail&demo=24", note: "需求 11：详情页（还没下载 → 那颗写「下载」）" },
   { name: "26-detail-apply", q: "?view=detail&demo=24&dl=demo-12-transit&did=demo-12-transit&logged=1", note: "需求 11：已下载 + 选中了区 → 那颗写「套用」" },
@@ -107,8 +108,33 @@ const SHOTS = [
   { name: "46-detail-lib", q: "?view=detail&demo=24&dl=demo-12-transit&did=demo-12-transit&fresh=1&act=click:.bph-btn-lib;wait:800", note: "需求 13：详情页那颗「已下载的蓝图」= 真的进本机库那一屏", budget: 6200 },
   // 需求 9：控件高度统一成 34rem（个人页那一行「输入框 + 按钮」原来差 6rem）
   { name: "47-nick-align", q: "?view=profile&logged=1&demo=24&act=click:.bph-nick-btn;wait:500", note: "需求 9：输入框与按钮同高，那一排不再有错边", budget: 4200 },
-  // 需求 15：同一块地重开上传视图不重画面貌图（看图与上一张是不是同一颗种子）
-  { name: "48-viz-reuse", q: "?dpanel=1&logged=1&fresh=1&vizseed=2&act=click:.bph-act-btn;wait:700;clickN:.bph-form-foot .bph-btn=0;wait:600;click:.bph-act-btn;wait:700", note: "需求 15：重开表单还是那一幅（viz-2.svg），没有自动重渲染", budget: 7200 },
+  // 需求 15（→ v0.11.0 需求 6 换了实现）：同一块地重开上传视图不重拍（看图与上一张是不是同一颗种子）
+  { name: "48-viz-reuse", q: "?dpanel=1&logged=1&fresh=1&vizseed=2&act=click:.bph-act-btn;wait:700;clickN:.bph-form-foot .bph-btn=0;wait:600;click:.bph-act-btn;wait:700", note: "需求 6：重开表单还是那一张（shot-00000002），没有自动重拍", budget: 7200 },
+
+  // ---------------- v0.11.0：十条需求的画面凭据 ----------------
+  // 需求 1：三池各一颗垃圾桶 + 三种不一样的确认句
+  { name: "49-del-draft", q: "?view=profile&logged=1&demo=24&drafts=2&act=clickN:.bph-p-col-l .bph-del=0;wait:500", note: "需求 1：删草稿问的那句（连本机的文件一起没了）", budget: 5200 },
+  { name: "50-del-mine", q: "?view=profile&logged=1&demo=24&write=1&act=clickN:.bph-p-col-r .bph-del=0;wait:500", note: "需求 1/2：自己发布的走服务器下架，只有作者删得掉", budget: 5200 },
+  { name: "51-del-lib", q: "?lib=1&demo=24&dl=demo-0-residential,demo-3-park&act=clickN:.bph-card .bph-del=0;wait:500", note: "需求 1：已下载那一池只删本机那一份", budget: 5200 },
+  // 需求 2：点赞那颗 + 服务端那份数字（台子里台子就是那个假服务端）
+  { name: "52-like-on", q: "?view=detail&demo=24&write=1&liked=1&serverlikes=7&did=demo-12-transit", note: "需求 2：点过的样子（亮色 + 数字是服务端那份）", budget: 4600 },
+  { name: "53-like-toast", q: "?view=detail&demo=24&write=1&serverlikes=7&did=demo-12-transit&act=click:.bph-dlike;wait:600", note: "需求 2：按下去之后回执与数字（客户端不自己 +1，等回执）", budget: 5200 },
+  // 需求 3：详情页那一整屏的新版面 + 评论区
+  { name: "54-detail-v11", q: "?view=detail&demo=24&write=1&posts=8&logged=1&dl=demo-12-transit&did=demo-12-transit", note: "需求 3：四块分区（左上封面 / 左下信息 / 右上名字+按钮 / 右下评论），整页不滚", budget: 5200 },
+  { name: "55-comments-reply", q: "?view=detail&demo=24&write=1&posts=3&did=demo-3-park&act=clickN:.bph-post-reply-btn=0;wait:500", note: "需求 3：按「回复」才出那一条的输入框（带署名提示）", budget: 5600 },
+  { name: "56-comments-empty", q: "?view=detail&demo=24&write=1&posts=0", note: "需求 3：没人评论时那句是「占个楼」，不是空白", budget: 4600 },
+  { name: "57-comments-loading", q: "?view=detail&demo=24&write=1&posts=0&postloading=1", note: "需求 3：服务端那份还没读回来时说「在读」，不冒充零条", budget: 4600 },
+  { name: "58-comments-off", q: "?view=detail&demo=24&posts=5", note: "需求 2/3 的开关：没部署 Worker 时这两块整块不出现", budget: 4600 },
+  // 需求 6：拍不成那一态 —— 作者点名的兜底路径（镜头留给玩家）
+  { name: "59-shot-manual", q: "?view=upload&logged=1&viz=manual", note: "需求 6：自动拍不成 → 相机停在斜俯视交给玩家，两颗按钮（用这一张 / 放弃）", budget: 4600 },
+  // 需求 8：表单铺满那一栏（「太窄」只能靠看图复核，verify-ui 已经量过宽度）
+  { name: "60-up-input", q: "?view=upload&logged=1&demo=24&act=geom:.bph-up-right", note: "需求 8：名称/简介输入框吃满右栏（627rem），不再挤在左边一小截", budget: 5200 },
+  { name: "61-shot-drag", q: "?view=upload&logged=1&fresh=1&dialog=4&act=clickN:.bph-shot-add=2;wait:900", note: "需求 8：四张截图 + 左右移那两颗（拖动没有静态画面，靠那两颗与高亮边框）", budget: 5200 },
+  // 需求 9：预览那颗（面板关掉之后游戏画面里的东西机器拍不到，这里只拍按钮与让位那一下）
+  { name: "62-preview-btn", q: "?view=upload&logged=1&demo=24", note: "需求 9：那一排第四颗「预览 / 测试一下」" },
+  { name: "63-preview-gone", q: "?view=upload&logged=1&act=click:.bph-btn-preview;wait:600", note: "需求 9：按下去面板让位给游戏画面（真机上这一帧开始生成东西）", budget: 5200 },
+  // 需求 8：上传成功之后那颗变「再传一张」
+  { name: "64-upload-again", q: "?view=upload&logged=1&uphase=done&act=click:.bph-btn-main;wait:700", note: "需求 8：传成功之后那颗右移并改叫「再传一张」", budget: 6200 },
 ];
 
 const only = opt("only", "");

@@ -191,6 +191,9 @@ function demoItems(n) {
       name: NAMES_ZH[i % NAMES_ZH.length] + " " + (i + 1), categories: [cat],
       areaClass: areaClassOf(u * U_M2), areaM2: u * U_M2,
       // 0.8.0 需求 4：catalog 里那个数就叫 downloads（= 套用次数），点赞字段整条没有了
+      // v0.11.0 需求 2 又把它加回来了：目录里的 likes 是**兜底**字段（服务端没答案时界面用它），
+      // 所以 fixture 里得有一份，且要能拍出「服务端答案与目录字段不一样」那一格。
+      likes: (i * 7) % 53,
       downloads: i * 11 % 97, hotTotal: i * 31, hotWeekly: (i * 17) % 41,
       createdAt: new Date(Date.now() - (i * 47 + 3) * 864e5).toISOString(),
       updatedAt: new Date(Date.now() - (i * 11 + 1) * 36e5).toISOString(),
@@ -233,6 +236,13 @@ function cardOf(it, src) {
     id: it.id, name: it.name, author: it.authorName || "", authorId: it.author,
     cover: src.from === "demo" ? "" : (it.cover ? "files/" + it.cover : ""),
     applies,
+    // v0.11.0 需求 2：与 C# 的 WriteItem 逐条同口径 ——
+    //   likes = 服务端有答案就用那份，没答案才退回目录字段；
+    //   liked = 只有写入通道开着时才可能为真（没配 Worker 时整颗心不出现）。
+    // 台子**不自加**：点一次只改 liked 集合，人数照旧（那条纪律在 WorkshopWrite.ApplyResult 里）。
+    // 上面那句「服务端有答案」在真机是 LikesOf(id) >= 0（没读过 = -1），这里用 Map 有没有这个键表示同一件事。
+    likes: session.serverLikes.has(it.id) ? session.serverLikes.get(it.id) : (it.likes || 0),
+    liked: session.writeOn && session.liked.has(it.id),
     areaM2: it.areaM2, tiles: tilesValue(it.areaM2), u: uValue(it.areaM2),
     areaClass: it.areaClass || areaClassOf(it.areaM2),
     areaClassSlug: "AREA_" + (it.areaClass || areaClassOf(it.areaM2)),
@@ -280,6 +290,9 @@ const session = {
   // 需求 10：玩家有没有自己动过蓝图名字（= UploadService.FormNameTouched）。
   // 判据与 C# 完全一致：只有 submit("form") 交回来的名字**与存的这份不一样**才置真，置真之后换区不再覆盖。
   formTouched: false,
+  // v0.11.0 需求 8：上一张在这块屏传成功了（= UploadService.JustPublished）。
+  // 界面据此在最右边多摆一颗「再传一张」；C# 那份是唯一真值，这里只是镜像它的行为。
+  justPublished: false,
   cover: "", shots: [], shotErr: "",
   // v0.10.0 需求 12：预览台弹不出真的资源管理器，所以「对话框交回来几个文件」做成 URL 可驱动的：
   // ?dialog=N（默认封面 1 张 / 截图 3 张）；?dialogfail=1 = 对话框失败（C# 那边返回 null）。
@@ -290,9 +303,31 @@ const session = {
   // v0.10.0 需求 15：vizFor = 手上这张图是为**哪一块地**画的（-1 = 没有图）。
   // 台子用它复现 DistrictViz.Ensure 的按需语义：同一块地重开表单不重画，换区才重画。
   vizState: "ready", vizSeed: 1, vizFor: -1,
+  // v0.11.0 需求 2/3：**写入通道**（点赞 / 评论 / 删除）的三个开关。
+  // writeOn 复现的是 C# 那条 `WorkshopWrite.Enabled`（有没有配 write-config.json）——
+  // 关掉时评论与点赞整块不出现（作者定案「部署前不给玩家看半成品」），
+  // 所以台子必须能拍出这一关的**两面**，否则「关掉时藏干净」这条永远没人验。
+  writeOn: false, likedFlag: false, serverLikeRaw: "", appliedTo: "",
+  // 这台假机器点过赞的蓝图；serverLikes 是「服务端那份答案」（Map<bpId, 人数>，**没有这一项 = 未知**）。
+  // 关键口径与 WorkshopWrite.ApplyResult 一致：没有答案时界面退回目录里的 likes 字段；
+  // 客户端永远不自己 +1（台子同样不自加：点一次只改 liked 集合，人数照旧）。
+  liked: new Set(), serverLikes: new Map(),
+  // v0.11.0 需求 3：评论区。?posts=N 造 N 条顶层评论（各带若干回复），?postlike=1 让第一条显示成「我赞过」，
+  // ?postloading=1 = 服务端那份还没读回来（界面说「评论在读」，不拿空列表冒充「还没有评论」）。
+  // 排序**不在这里做** —— 界面拿到的顺序就该是 C# PostKit.Arrange 排好的，
+  // 台子按 fixture 的数组顺序原样送出去（排错的断言由 tests/t3 钉，那边是真代码）。
+  postCount: 0, postLikedFirst: false, postLoading: false,
+  // 台子里「服务端」那份楼：Map<bpId, 顶层评论[]>。按过发送 / 点赞 / 删除都要留在下一帧，
+  // 否则「点了没反应」这一整类问题在台子里永远拍不出来（那正是 0.10.0 需求 13 的根因形状）。
+  threads: new Map(),
+  // v0.11.0 需求 9：预览那一份临时草稿的 id（"" = 现在没有在预览）。
+  previewDraft: "", previewSeq: 0,
   // 个人页草稿箱：?drafts=N 造 N 张合成草稿（两栏各 50% 的版面要能拍到「一排两张」）；
   // savedDrafts 是这台「假机器」按过保存至草稿箱之后真攒下来的那几张
   draftCount: 0, savedDrafts: [],
+  // 需求 1：按过删除的草稿 id（墓碑）。?drafts=N 那几行是按序号现生成的，不在 savedDrafts 里，
+  // 所以「删掉一张」必须有这份名单才表达得出来（否则点删除按钮画面一动不动，像前端的 bug）。
+  draftGone: new Set(),
 };
 let source = null;   // { index, items, from }
 let sourceAt = 0;
@@ -425,6 +460,9 @@ async function buildState() {
       page, pages, total, pageSize,
     },
     items: status === "ready" ? slice : [],
+    // v0.11.0 需求 2/3：写入通道开没开（= C# 那句 WorkshopWrite.Enabled）。
+    // 关着的时候界面整块不出现点赞与评论 —— 作者定案「部署前不给玩家看半成品」。
+    writeOn: session.writeOn,
     // 需求 4/7：三屏的路由与那两屏的数据（列表屏不带 detail/profile，和 C# 的「只在站那一屏才发」同口径）
     view: session.view,
     detail: session.view === "detail" ? detailPayload(src) : undefined,
@@ -450,16 +488,114 @@ function ringOf(index) {
  * 采集状态不再出现在这一屏的常驻文字里（需求 2）；图片是封面 + 截图两条独立的路（需求 5）。
  */
 /**
- * 左边那块「3D 面貌图」的状态（0.9.0 需求 10）。
+ * 左边那块图的状态（0.9.0 需求 10 → **v0.11.0 需求 6**：不再 SVG 渲染，改成斜拍实拍）。
  *
- * 台子里没有模组在跑，采不到真的区，所以按名字哈希造一张**形状对得上**的等距图 ——
- * 要看的是「图铺满那块 845×520 的框、区界描边在、换一幅真的换了一张」，
- * 渲染算法本身由 tests/t3 钉（那边能离线跑真的 Bpc/VizSvg）。
+ * 台子里没有模组在跑、也没有游戏画面可截，所以给一张**形状对得上**的替身图，
+ * 要看的是「图铺满那块 845×520 的框、换一幅真的换了一张、manual 那一态两颗按钮出得来」。
+ * 拍摄与落盘那条路（Workshop/DistrictShot.cs）全是游戏类型，只能实机验；
+ * 但它那条「重开表单不许再拍 / 手动态不许被抢走」的判据剥成了 Bpc/ShotGate.cs，tests/t3 钉着。
+ *
+ * 五个态与 C# 的 DistrictShot.State 一字不差：none / wait / ready / **failed** / manual
+ * （台子以前写的是 "fail"，界面按 C# 的字面量判，所以那边是什么这里就得是什么）。
+ * 文件名也照那边：`shot-<种子 x8 位十六进制>`（DistrictShot 的第 390 行），
+ * 台子给的是替身 SVG，扩展名留着 .svg 才能被浏览器按图片渲染。
+ *
+ * ?viz=manual 这一态是作者点名的兜底路径（自动拍不成 → 镜头留给玩家自己拍 + 两颗按钮）。
  */
 function vizPayload() {
   const st = session.vizState || "ready";
-  if (st === "none" || st === "wait" || st === "fail") return { url: "", state: st, seed: session.vizSeed };
-  return { url: `coui://blueprinthubcovers/viz-${session.vizSeed}.svg`, state: "ready", seed: session.vizSeed };
+  if (st !== "ready") return { url: "", state: st, seed: session.vizSeed };
+  const hex = (session.vizSeed >>> 0).toString(16).padStart(8, "0");
+  return { url: `coui://blueprinthubcovers/shot-${hex}.svg`, state: "ready", seed: session.vizSeed };
+}
+
+/**
+ * v0.11.0 需求 3：评论区那份 fixture。**顺序原样不动**（那是 C# PostKit.Arrange 的活，t3 那边用真代码钉），
+ * 台子只负责把「有评论 / 没评论 / 我点过赞 / 我自己发的（才有删除）」四种长相拍出来。
+ * 正文与署名是玩家自己写的东西：原样送，不进词条（需求 5 那条纪律）。
+ *
+ * 台子里台子**就是那个假服务端**，所以按 bpId 存一份可写的楼（session.threads）：
+ * 发一条、点一次赞都要能留在下一帧里，否则「按了没反应」这一整类问题在台子里永远拍不出来。
+ * ?posts=N 只是**造 fixture 的开关**：这张蓝图还没有楼时按 N 条铺出来，已经有了就原样继续用。
+ */
+function postsPayload(bpId) {
+  let threads = session.threads.get(bpId);
+  if (!threads) {
+    threads = buildFixturePosts(bpId, session.postCount);
+    if (threads.length) session.threads.set(bpId, threads);
+  }
+  const total = threads.reduce((a, x) => a + 1 + (x.replies || []).length, 0);
+  return { posts: threads, postTotal: total };
+}
+
+/** onCmd 里也要动同一份楼：没有就照 ?posts= 铺一份（= 真机上「读回来的是空列表」那条路）。 */
+function ensureThreads(bpId) {
+  let t = session.threads.get(bpId);
+  if (!t) { t = buildFixturePosts(bpId, session.postCount); session.threads.set(bpId, t); }
+  return t;
+}
+
+/** 按 id 哈希造一份**确定的**服务端点赞数（没读过 = 未知，走目录字段；见 cardOf 那条加法）。 */
+function demoLikes(id) {
+  const h = Math.abs(parseInt(String(id).replace(/[^0-9a-f]/gi, "").slice(-4) || "0", 16) || 97);
+  return h % 41;
+}
+
+/** 与 Bpc/PostKit.CleanComment 同口径的最小版：丢控制字符、连续换行压一个、剃首尾、300 字封顶。 */
+function PostKitClean(raw) {
+  if (!raw) return "";
+  let out = "", lastNl = true;
+  for (const c of String(raw)) {
+    // 换行的三种写法都要认：\n 是我们要留的那个，U+2028/U+2029 是行/段分隔符
+    // （Cohtml 按 \n 折行，那两种会让那一行的高度算歪）。写成 \u 转义而不是字面字符：
+    // 它们在编辑器与 diff 里是隐形的，写成 `c === " "` 谁都看不出比的是哪一个。
+    const nl = c === "\n" || c === "\u2028" || c === "\u2029";
+    if (c === "\r" || c === "\uFEFF") continue;                 // 回车与 BOM 丢掉
+    if (nl) { if (lastNl) continue; out += "\n"; lastNl = true; continue; }
+    if (c < " " || c === "\u007F") continue;                     // 其余控制字符直接丢
+    out += c; lastNl = false;
+    if (out.length >= 300) break;
+  }
+  return out.replace(/^[\s\n]+|[\s\n]+$/g, "");
+}
+
+let threadSeq = 0;
+
+function buildFixturePosts(bpId, n) {
+  if (n <= 0) return [];
+  const H = Math.abs(parseInt(String(bpId).replace(/[^0-9a-f]/gi, "").slice(-4) || "0", 16) || 97);
+  const ago = (min) => new Date(Date.now() - min * 60000).toISOString().replace(/\.\d+Z$/, "Z");
+  const ZH = [
+    "这套绿化配得很舒服，直接照搬了。", "道路转角那里是不是少了一段？我套完有个缺口。",
+    "请问住宅密度调过吗，想参考一下。", "好看，但是缺了两个 MOD，装了才套得动。",
+    "第一次用这个，谢谢分享。", "路灯间距可以再大一点，夜里有点晃。",
+  ];
+  const RE = ["同问。", "作者回过了，在简介里。", "我装上那个 MOD 就正常了。", "我这里也一样。"];
+  const top = [];
+  for (let i = 0; i < n; i++) {
+    const id = "c" + i;
+    const mine = i % 4 === 3;                       // 每四条留一条是「我」发的（才有那颗删除）
+    const replies = [];
+    if (i % 3 === 0) {
+      const rc = (H + i) % 3;
+      for (let j = 0; j < rc; j++) {
+        replies.push({
+          id: id + "-r" + j, parentId: id, author: "玩家" + (j + 2 + i), authorId: "u" + (j + 2 + i),
+          mine: false, body: RE[(i + j) % RE.length], deleted: false,
+          likes: (i * 3 + j) % 5, likedByMe: false, agoUnit: "min", agoN: 10 + j, createdAt: ago(10 + j),
+        });
+      }
+    }
+    top.push({
+      id, parentId: "", author: mine ? session.nick : "玩家" + (i + 1), authorId: mine ? session.authorId : "u9" + i,
+      mine, body: ZH[i % ZH.length],
+      deleted: i % 7 === 6,                         // 每七条留一条软删的（那句「已被作者删除」要有东西可拍）
+      likes: (n - i) * 2 + (H % 3), likedByMe: i === 0 && session.postLikedFirst,
+      agoUnit: i < 2 ? "min" : i < 4 ? "hour" : "day", agoN: i + 1,
+      createdAt: ago((i + 1) * 37), replies,
+    });
+  }
+  return top;
 }
 
 function uploadViewPayload(src) {
@@ -488,6 +624,7 @@ function uploadViewPayload(src) {
     // v0.10.0 需求 12：pickErr / pickScan / pickTotal / picks 四条跟着面板内选择器一起退场
     //（与 C# 的 WriteUpload 同一口径：那边不发，这里也不能发 —— 少一边就是「预览台能跑、游戏里画不出来」）。
     loggedIn: session.loggedIn ? "1" : "0",
+    justPublished: !!session.justPublished,      // = C# 那句 w.Bool("justPublished", ...)
     bytes: String(session.upload.bytes || 0), missing: String(session.upload.missing || 0),
   };
 }
@@ -557,7 +694,37 @@ function detailPayload(src) {
     mine: it.author === session.authorId,
     downloaded: session.downloaded.has(it.id),
     apply: applyPayload(it.id),
+    // v0.11.0 需求 2/3：详情页那两颗 —— 点赞的服务端答案 + 评论区。
+    // 上面那两个开关是按 URL 存的「有没有 / 是几」，这里才是它们落到「正在看的那一张」的地方：
+    // ?did= 没给时 detailPayload 自己退回目录第一张，所以只有在这里才知道 id 是谁。
+    // liked 只有写入通道开着才有意义（关着时整块不画）；likeLoading=1 复现 C# 那条
+    // 「服务端还没给答案」，界面显示「评论在读」而不是「还没有评论」—— 拿空数冒充 0 是假话。
+    ...resolveWriteFlags(it.id),
+    liked: session.writeOn && session.liked.has(it.id),
+    likeLoading: session.writeOn ? (session.postLoading ? 1 : 0) : 0,
+    ...postsPayload(it.id),
   };
+}
+
+/**
+ * 把「?liked=1 / ?serverlikes=N」这两个 URL 开关落到**正在看的那一张**上。
+ * 必须在 detailPayload 里调，因为只有那边知道 ?did= 没给时实际用的是哪一张
+ * —— 在 URL 解析那段用 g("did") 的话，`?view=detail&liked=1`（不给 did）会对着空串置位，
+ * 界面上那颗心就是灭的，而玩家看到的明明是另一张有赞的：台子自己骗自己，那条断言就白写了。
+ *
+ * 已经**点过**的那一张不许被 URL 顶回去（session.appliedTo 记的就是那一张）：
+ * 每一次 buildState 都会重跑一遍 URL 驱动，照原样重放的话「按下去心亮了」这条
+ * 在下一帧就被抹掉，verify-ui 永远拍不到点赞生效后的样子 —— 而那不界面的错，是台子的。
+ */
+function resolveWriteFlags(bpId) {
+  const clicked = session.appliedTo === bpId;
+  if (!clicked) session.liked = new Set(session.writeOn && session.likedFlag && bpId ? [bpId] : []);
+  if (!clicked && session.writeOn && bpId && session.serverLikeRaw !== "") {
+    const n = Math.max(0, Number(session.serverLikeRaw) || 0);
+    session.serverLikes.set(bpId, n);
+  }
+  if (!session.writeOn) { session.liked = new Set(); session.serverLikes = new Map(); }
+  return {};
 }
 
 /**
@@ -572,6 +739,9 @@ function applyPayload(bpId) {
     phase: a.bpId === bpId || !a.bpId ? a.phase : "idle",
     bpId: a.bpId || "", detail: a.detail || "", planTotal: a.planTotal || 0, queued: a.queued || 0,
     skipped: a.skipped || 0, canUndo: !!a.canUndo, undoCount: a.undoCount || 0, anchor: p.name,
+    // v0.11.0 需求 9：预览那一态。真机由 ApplyService.WriteBlock 发（State.Previewing），
+    // 表现是「这一趟不算套用次数、也不给撤销按钮」—— 台子里同样按那条走（见 finishApply）。
+    previewing: !!a.previewing,
   };
   if (out.phase === "done" || out.phase === "busy") {
     out.objects = a.objects || 0; out.edges = a.edges || 0; out.zones = a.zones || 0;
@@ -638,7 +808,9 @@ function draftRows() {
       areaU: du, queued: i % 5 === 0 ? "1" : "0",
     });
   }
-  return out;
+  // 需求 1：按过删除的那几张不再出现（两条来源一起过，见 session.draftGone 那条注释）。
+  // 真机上这一步等价于「目录已经不在了，LocalLibrary 扫不到」。
+  return session.draftGone.size ? out.filter((d) => !session.draftGone.has(d.bpId)) : out;
 }
 
 async function onCmd(raw) {
@@ -682,12 +854,40 @@ async function onCmd(raw) {
   else if (kind === "logout") { session.confirm = { id: "logout", titleSlug: "LOGOUT_TITLE", bodySlug: "LOGOUT_BODY" }; }
   else if (kind === "confirmno") { session.confirm = EMPTY_CONFIRM; }
   else if (kind === "confirm") {
-    if (arg === session.confirm.id) {
-      session.confirm = EMPTY_CONFIRM;
-      session.loggedIn = false;
-      session.view = "list";                          // 需求 9：退出之后回到首页
-      session.toast = { id: ++toastId, slug: "LOGOUT_DONE", kind: "ok" };
-    } else session.confirm = EMPTY_CONFIRM;           // 对不上号（过期的一次确认）：什么都不做
+    if (arg !== session.confirm.id) { session.confirm = EMPTY_CONFIRM; return; }   // 对不上号（过期的一次确认）：什么都不做
+    session.confirm = EMPTY_CONFIRM;
+    // v0.11.0 需求 1：二次确认之后有三个池子要分别兑现（与 C# ResolveDelete 逐条同构）。
+    if (String(arg).indexOf("del:") === 0) {
+      const rest = String(arg).slice(4);
+      const i2 = rest.indexOf(":");
+      const where = i2 > 0 ? rest.slice(0, i2) : "";
+      const bpId = i2 > 0 ? rest.slice(i2 + 1) : "";
+      if (where === "mine") {
+        // 与 C# 那条兜底一模一样：写信道没开时**一句 DEL_SENT 都不能说**。
+        // 台子里 writeOn 就是「Worker 部署了没有」那一格（?write=1 才开）。
+        if (!session.writeOn) { session.toast = { id: ++toastId, slug: "WRITE_FAIL", kind: "warn" }; return; }
+        session.toast = { id: ++toastId, slug: "DEL_SENT", kind: "ok" };
+        return;
+      }
+      if (where === "draft") {
+        // ?drafts=N 那些是**按序号现生成**的（不是 savedDrafts 里的对象），所以只 filter 那份数组删不掉它们。
+        // 台子用一份墓碑集合记「这张已经被删了」，draftRows 两条来源都过一遍它 ——
+        // 真机对应的是文件真没了，个人页那一份列表下次刷新就数不到它。
+        session.draftGone.add(bpId);
+        session.savedDrafts = session.savedDrafts.filter((d) => d.bpId !== bpId);
+        session.toast = { id: ++toastId, slug: "DEL_DONE", kind: "ok" };
+        return;
+      }
+      if (where === "lib") {
+        session.downloaded.delete(bpId);     // 是个 Set（见 session 那行），不是数组
+        session.toast = { id: ++toastId, slug: "DEL_DONE", kind: "ok" };
+        return;
+      }
+      return;
+    }
+    session.loggedIn = false;                          // 需求 9：退出之后回到首页
+    session.view = "list";
+    session.toast = { id: ++toastId, slug: "LOGOUT_DONE", kind: "ok" };
   }
   // 0.6.0：改昵称。判据与 C# 的 UploadService.SanitizeNick + CheckNick 逐条一致：
   // 去掉控制字符与 | " 反斜杠 → 两端 trim → 4..48 字 → **首字符必须是英文字母、其余只用 ASCII 白名单**
@@ -748,9 +948,17 @@ async function onCmd(raw) {
       session.toast = { id: ++toastId, slug: dropped > 0 ? "SHOT_FULL" : "SHOT_OK", kind: dropped > 0 ? "warn" : "ok" };
     }
   }
-  // 0.9.0 需求 10：「换一幅」= 换种子；「和3D面貌图一样」= 封面直接用左边那张那个地址
+  // 0.9.0 需求 10 → v0.11.0 需求 6：「换一幅」= 换个方位再拍一张（台子里换成换种子）；
+  // 「用左边那张」= 封面直接用左边那个地址。manual 那一态的两颗按钮在下面另两条。
   else if (kind === "vizregen") { session.vizSeed = (session.vizSeed % 4) + 1; session.vizState = "ready"; session.vizFor = session.picked; }
-  else if (kind === "coverviz") {
+  else if (kind === "shotmanual") {
+    // 「用这一张」：手动态收成一张 ready 的图（真机是 CaptureManual 拍当前画面 + 镜头交还）。
+    session.vizState = "ready"; session.vizFor = session.picked;
+    session.toast = { id: ++toastId, slug: "SHOT_OK", kind: "ok" };
+  } else if (kind === "shotdrop") {
+    // 「放弃」：不拍了。真机这边把镜头还原给玩家并回到自动路径，台子里就退回 wait。
+    session.vizState = "wait"; session.vizFor = -1;
+  } else if (kind === "coverviz") {
     const v = vizPayload();
     if (v.state === "ready" && v.url) { session.cover = v.url; session.shotErr = ""; session.toast = { id: ++toastId, slug: "SHOT_OK", kind: "ok" }; }
     else session.shotErr = "io";
@@ -765,6 +973,104 @@ async function onCmd(raw) {
     if (Number.isFinite(a) && Number.isFinite(b) && a >= 0 && b >= 0 && a < session.shots.length && b < session.shots.length) {
       const t = session.shots[a]; session.shots[a] = session.shots[b]; session.shots[b] = t;
     }
+  }
+
+  // ---- v0.11.0 需求 1：右下角那颗垃圾桶 ----
+  // 与 C# 的 AskDelete 逐条同形：三种池子三句确认文案（删的是本机文件 / 从工坊下架 / 只删本机副本），
+  // 按下**不直接删**，先摊开二次确认；确认文案的 slug 就是那三条之一。
+  else if (kind === "del") {
+    const i2 = String(arg).indexOf(":");
+    const where = i2 > 0 ? arg.slice(0, i2) : "";
+    const bpId = i2 > 0 ? arg.slice(i2 + 1) : "";
+    const body = where === "draft" ? "DEL_DRAFT_BODY" : where === "mine" ? "DEL_MINE_BODY"
+      : where === "lib" ? "DEL_LIB_BODY" : "";
+    if (body) session.confirm = { id: "del:" + where + ":" + bpId, titleSlug: "DEL_TITLE", bodySlug: body };
+  }
+
+  // ---- v0.11.0 需求 2/3：写入通道。台子里台子**就是那个假服务端** ----
+  // 所以这一组允许直接改数字 —— 改的是「服务端那份答案」，客户端那份永远不自加
+  // （真机上 ToggleLike 只是把请求投进队列，数字要等 Worker 回执；台子把这一趟压成一次同步）。
+  else if (kind === "like" || kind === "unlike") {
+    if (session.writeOn) {                              // 关着的时候界面上根本没有这两颗，真机同样拒
+      const want = kind === "like";
+      const has = session.liked.has(arg);
+      const base = session.serverLikes.has(arg) ? session.serverLikes.get(arg) : demoLikes(arg);
+      if (want && has) session.toast = { id: ++toastId, slug: "LIKE_DUP", kind: "ok" };      // Worker：重复点赞 = ok:true + LIKE_DUP（语气是「没事」，不是错误）
+      else if (!want && !has) session.toast = { id: ++toastId, slug: "UNLIKE_NOTYET", kind: "warn" };
+      else {
+        if (want) { session.liked.add(arg); session.serverLikes.set(arg, base + 1); }
+        else { session.liked.delete(arg); session.serverLikes.set(arg, Math.max(0, base - 1)); }
+        session.appliedTo = arg;                        // 告诉 resolveWriteFlags：这一张的答案由点击决定，别再按 URL 重放
+        session.toast = { id: ++toastId, slug: want ? "LIKE_OK" : "UNLIKE_OK", kind: "ok" };
+      }
+    }
+  }
+  // post 的 arg 形状与 C# 一模一样："op:bpId:postId:body"（body 里可以有冒号，split 限 4 段）。
+  else if (kind === "post") {
+    const parts = String(arg).split(":");
+    const op = parts[0] || "";
+    const bpId = parts[1] || "";
+    const targetId = parts[2] || "";
+    const body = parts.slice(3).join(":") || "";
+    const list = ensureThreads(bpId);
+    if (op === "add" || op === "reply") {
+      const t = PostKitClean(body);
+      if (!t) session.toast = { id: ++toastId, slug: "POST_EMPTY", kind: "warn" };
+      else {
+        const now = new Date().toISOString().replace(/\.\d+Z$/, "Z");
+        const one = {
+          id: "me" + (++threadSeq), parentId: op === "reply" ? targetId : "", author: session.nick,
+          authorId: session.authorId, mine: true, body: t, deleted: false, likes: 0, likedByMe: false,
+          agoUnit: "now", agoN: 0, createdAt: now, replies: op === "reply" ? undefined : [],
+        };
+        if (op === "reply") {
+          const parent = list.find((x) => x.id === targetId);
+          if (parent) parent.replies.push(one); else list.push(one);   // 找不到父亲 = 当顶层（与 PostKit.Arrange 同口径）
+        } else list.unshift(one);                                      // 新评论排最前：排序是 Arrange 的活，台子按「刚发的先看见」摆
+        session.toast = { id: ++toastId, slug: op === "reply" ? "REPLY_OK" : "POST_OK", kind: "ok" };
+      }
+    } else if (op === "like") {
+      const want = body === "1";                        // 前端把「现在是不是已赞」当第四个字段发过来
+      for (const x of list) {
+        const hit = x.id === targetId ? x : (x.replies || []).find((r) => r.id === targetId);
+        if (hit) {
+          if (hit.likedByMe === want) break;            // 状态没变 = 什么都不做（服务端也会回同样的数）
+          hit.likedByMe = want; hit.likes = Math.max(0, (hit.likes || 0) + (want ? 1 : -1));
+          session.toast = { id: ++toastId, slug: want ? "LIKE_OK" : "UNLIKE_OK", kind: "ok" };
+          break;
+        }
+      }
+    } else if (op === "del") {
+      for (const x of list) {
+        const hit = x.id === targetId ? x : (x.replies || []).find((r) => r.id === targetId);
+        if (hit) { hit.deleted = true; hit.body = ""; session.toast = { id: ++toastId, slug: "POST_DEL_OK", kind: "ok" }; break; }
+      }
+    }
+  }
+
+  // ---- v0.11.0 需求 9：预览 / 测试一下 ----
+  // 与 C# 的 RequestPreview / ExitPreview 同形：落一份**临时**草稿 → 关面板 → 套用那套东西「在飞」；
+  // previewexit（真机由右键 / ESC 触发）→ 删掉那份临时草稿、面板回来。
+  else if (kind === "preview") {
+    if (session.view === "upload") {                   // 与 C# RequestPreview 同一条前置判据：只有站在那一屏才可能预览
+      const bpId = "preview-tmp-" + (session.previewSeq = (session.previewSeq || 0) + 1);
+      session.previewDraft = bpId;
+      session.savedDrafts.unshift({
+        bpId, name: session.form.name || "Preview", category: session.form.cat || CAT_IDS[0],
+        path: "ModsData/BlueprintHub/drafts/" + bpId, bytes: 1240000, createdAt: new Date().toISOString().slice(0, 10),
+        missing: 0, cover: session.cover, areaU: pickedDistrict().areaU, queued: "0",
+      });
+      session.apply = { phase: "busy", bpId, detail: "", planTotal: 420, queued: 420, previewing: true, canUndo: false, undoCount: 0 };
+      session.closed = true;                              // = C# 那句 SetVisible(false)
+    }
+  } else if (kind === "previewexit") {
+    if (session.previewDraft) {
+      session.savedDrafts = session.savedDrafts.filter((d) => d.bpId !== session.previewDraft);
+      session.previewDraft = "";
+    }
+    session.apply = { phase: "idle", bpId: "", detail: "", planTotal: 0, queued: 0, previewing: false, canUndo: false, undoCount: 0 };
+    session.closed = false;
+    session.toast = { id: ++toastId, slug: "PREVIEW_EXIT", kind: "ok" };
   }
   // v0.10.0 需求 12：0.9.0 的 "shots"（打开面板内列表 = 扫一次截图目录）与 "shotpick"（点一行收成图）
   // 两条命令整条退场 —— 收件改走资源管理器（上面那条 "shotfiles"），台子里也就不再需要那四行假文件名。
@@ -798,13 +1104,22 @@ const EMPTY_CONFIRM = { id: "", titleSlug: "", bodySlug: "" };
 const shotUrl = (kind, i) => `coui://blueprinthubcovers/dev-${kind}-${i}.svg`;
 
 /**
- * 打开上传视图（= C# 的 OpenUpload）。
- * arg 空 = 新建一张（类型跟着左栏当前那一类走）；arg = 蓝图 ID = 「编辑」那一张，字段回填。
+ * 打开上传视图（= C# 的 OpenUpload，**连 arg 的形状一起对齐**）。
+ * v0.11.0 需求 7：那条命令的 arg 从「裸 bpId」变成带前缀的三种写法，与 C# 逐字符一致：
+ *   "" / 裸 id        = 新建一张（类型跟着左栏当前那一类走）
+ *   "draft:<id>"      = 草稿箱那张点进来（详情页/个人页两条路都发这个形状）
+ *   "edit:<id>"       = 工坊上我自己发的那张（带原来的名字/类型/简介回填）
  * 需求 2：这里**不**再要求「先选中一个区」—— 表单里那块「重新选择区域」就是不用回区面板也能挑地方的入口。
  */
-function openUpload(bpId) {
+function openUpload(raw) {
   session.view = "upload";
   session.shotErr = "";
+  // 需求 8：任何一次「进表单」= C# 那边 OpenNew/OpenForEdit 都先跑 Reset ⇒ JustPublished 归假。
+  // 「再传一张」那颗发的正是 cmd("upform","")，所以按下去之后按钮自己消失（玩家已经在新的一张上了）。
+  session.justPublished = false;
+  let bpId = String(raw || "");
+  if (bpId.indexOf("draft:") === 0) bpId = bpId.slice(6);
+  else if (bpId.indexOf("edit:") === 0) bpId = bpId.slice(5);
   const d = draftById(bpId);
   if (d) {
     // 草稿箱那张点进来的「编辑」：带着原来的名字/类型/简介回表单（需求 5）
@@ -853,7 +1168,8 @@ function draftById(bpId) {
  * 那张表单的三条出口（= C# 的 SubmitForm）。判据与那边一一对应：
  *  · `form` 只把值存回后端（换类型、输入框失焦都走这条），不产出草稿；
  *  · 没登录**只挡「上传工坊」**，保存草稿照样能存（需求 9）；
- *  · 存完草稿把人带到个人页（需求 3：看得见摸得着的下一步），投递进队列之后回首页。
+ *  · 存完草稿把人带到个人页（需求 3：看得见摸得着的下一步）；
+ *  · **传成功留在这一屏**并换一张全新表单，最右边多一颗「再传一张」（需求 8，v0.11.0 改的）。
  */
 function submitForm(raw) {
   const seg = String(raw || "").split("|");
@@ -866,6 +1182,8 @@ function submitForm(raw) {
   if (mode === "form") {
     if (name !== String(session.form.name || "")) session.formTouched = true;
     session.form = { ...session.form, name, cat, desc };
+    // 需求 8：玩家在这一屏动了手 → 那一排回到正常四颗（= C# 那边同一句 JustPublished = false）
+    session.justPublished = false;
     return;
   }
   if (mode === "publish" && !session.loggedIn) {
@@ -885,10 +1203,24 @@ function submitForm(raw) {
   });
   session.upload = { ...IDLE_UPLOAD, phase: "done", bpId, name, bytes: 6 * 1048576 + 154321, missing: session.upMissing ? 3 : 0 };
   session.cover = ""; session.shots = []; session.shotErr = "";
-  session.form = { editing: false, bpId: "", name: "", cat: "", desc: "", created: "" };
   session.formTouched = false;      // 与 C# 同一句：Reset() 之后下一张表单重新跟着区名（需求 10）
   session.toast = { id: ++toastId, slug: mode === "publish" ? "SUBMIT_OK" : "SAVE_DRAFT_OK", kind: "ok" };
-  session.view = mode === "publish" ? "list" : "profile";
+  if (mode === "draft") {
+    session.form = { editing: false, bpId: "", name: "", cat: "", desc: "", created: "" };
+    session.justPublished = false;
+    session.view = "profile";
+    return;
+  }
+  // v0.11.0 需求 8：传成功之后**留在这一屏**，而且这里是一张全新表单
+  // （= C# SubmitForm 的 publish 成功那支：OpenNew(NextCategory) → JustPublished = true → 落点归当前选中的区
+  //    → 默认名跟着区名 → Ensure 判要不要重拍。以前台子写的是「回首页」，
+  //    于是那颗「再传一张」在预览台里永远拍不到 —— 断言写不出来，问题也就看不见）。
+  // 新 bpId 也得在这发（= C# OpenNew 里那句 BlueprintId.New）：真机靠它给这一张的截图/副本文件落名字，
+  // 台子不发的话下一张的 bpId 就是空串，跟真机对不上。
+  session.form = { editing: false, bpId: fakeBpId(), name: session.district.name, cat: session.category || CAT_IDS[0], desc: "", created: "" };
+  session.justPublished = true;
+  session.view = "upload";
+  vizEnsure();
 }
 
 /**
@@ -925,10 +1257,13 @@ function advanceApply() {
   if (a.ticks < 2) { a.queued = Math.round((a.planTotal || 0) / 2); return; }
   a.phase = "done";
   a.queued = a.planTotal;
-  a.canUndo = true;
-  a.undoCount = (a.objects || 0) + (a.edges || 0);
-  // 需求 4：只有**真套用成功**这一次才给本机计数加一（C# 是 ApplyService → CatalogService.RecordApply）
-  session.applies.set(a.bpId, (session.applies.get(a.bpId) || 0) + 1);
+  // v0.11.0 需求 9：预览那一趟**不给撤销按钮**（C# 的 Finish 里 preview → CanUndo=false）——
+  // 那一份东西退出预览时整批删掉，留一颗「撤销这次套用」只会让人以为撤销的是自己城市里的东西。
+  a.canUndo = !a.previewing;
+  a.undoCount = a.canUndo ? (a.objects || 0) + (a.edges || 0) : 0;
+  // 需求 4：只有**真套用成功**这一次才给本机计数加一（C# 是 ApplyService → CatalogService.RecordApply）。
+  // 预览不算：玩家只是想看看效果，那张蓝图一次都没真的「被套用」。
+  if (!a.previewing) session.applies.set(a.bpId, (session.applies.get(a.bpId) || 0) + 1);
 }
 
 /** ?apply=busy|done|failed|undo：把套用那一块钉成某一态（字段仍是 ApplyService 那一份形状）。 */
@@ -1033,6 +1368,10 @@ function parseActs(raw) {
     // 为什么要它：布局这一类问题原先只能靠人眼看 shot.mjs 那几十张图（DOM 断言看不见几何）。
     // 「一排 4 张、右边不留成片空白」这条恰好是数出来的 —— 数得出来才钉得住，下次改尺寸不会悄悄退回 3 列。
     else if (op === "geom") { if (rest) out.push({ op, sel: rest }); }
+    // v0.11.0 需求 3：fit:<选择器> = 量这个容器**自己有没有超出**（scrollHeight − clientHeight，负数归 0）。
+    // 作者对详情页的原话是「整个界面不允许出现滚动条」—— 那是几何判据，DOM 里数不出来：
+    // 只要有一个子项超出，scrollHeight 就大于 clientHeight，而画面上多出来的部分被裁掉、断言看不见。
+    else if (op === "fit") { if (rest) out.push({ op, sel: rest }); }
   }
   return out;
 }
@@ -1046,6 +1385,17 @@ function actScript(raw) {
   return `
 (async function runActs() {
   const acts = ${JSON.stringify(list)};
+  // 量出来的那几行写进一个屏幕外的容器：DOM 断言（tools/verify-ui.mjs）读的就是这份文本。
+  // 两个量法（geom / fit）共用这一个出口。
+  // 换行分隔符在这里必须写成「反斜杠 + n」的双反斜杠形式：整段是被外面那个模板字符串拼出来的，
+  // 单反斜杠会在 Node 侧就变成真换行塞进浏览器那端的字符串字面量里 —— 语法当场错，
+  // 表现是**所有带 ?act= 的用例一起红**（42 条那种整齐法，别误会是界面坏了）。
+  // 同理：这段里连注释都别写反斜杠序列，注释也会被拼进浏览器那一侧。
+  const geomLine = (fn) => {
+    let out = document.getElementById("bph-geom");
+    if (!out) { out = document.createElement("div"); out.id = "bph-geom"; out.style.cssText = "position:absolute;left:-9999rem;top:0"; document.body.appendChild(out); }
+    fn(out);
+  };
   for (const a of acts) {
     if (a.op === "wait") { await new Promise((r) => setTimeout(r, a.ms)); continue; }
     const el = document.querySelector(a.sel);
@@ -1089,13 +1439,16 @@ function actScript(raw) {
       const right = first.length ? Math.max.apply(null, first.map((r) => r.right)) : box.left;
       const line = "GEOM[" + a.sel + "] rows=" + keys.length + " perRow=" + first.length
         + " leftover=" + Math.round(box.right - right) + " width=" + Math.round(box.width);
-      let out = document.getElementById("bph-geom");
-      if (!out) { out = document.createElement("div"); out.id = "bph-geom"; out.style.cssText = "position:absolute;left:-9999rem;top:0"; document.body.appendChild(out); }
-      // 换行分隔符在这里必须写成「反斜杠 + n」的双反斜杠形式：整段是被外面那个模板字符串拼出来的，
-      // 单反斜杠会在 Node 侧就变成真换行塞进浏览器那端的字符串字面量里 —— 语法当场错，
-      // 表现是**所有带 ?act= 的用例一起红**（42 条那种整齐法，别误会是界面坏了）。
-      // 同理：这段里连注释都别写反斜杠序列，注释也会被拼进浏览器那一侧。
-      out.textContent += line + "\\n";
+      geomLine(out => out.textContent += line + "\\n");
+    }
+    else if (a.op === "fit") {
+      // v0.11.0 需求 3「整个界面不允许出现滚动条」的几何判据：
+      // scrollHeight − clientHeight = 这个容器**装不下多少**。等于 0 才是真的装得下。
+      // 为什么不能用 DOM 断言代替：这一屏 overflow:hidden，超出的部分直接裁掉，
+      // 「看不见」在 HTML 里和「正好放下」一模一样 —— 只有量出来才分得开这两种。
+      const over = Math.round(el.scrollHeight - el.clientHeight);
+      const cw = Math.round(el.clientWidth), ch = Math.round(el.clientHeight);
+      geomLine((o) => { o.textContent += "FIT[" + a.sel + "] over=" + over + " h=" + ch + " w=" + cw + "\\n"; });
     }
     await new Promise((r) => setTimeout(r, 60));
   }
@@ -1524,8 +1877,35 @@ const server = http.createServer((req, res) => {
     // 0.9.0 需求 10：左边那块 3D 面貌图的另外几态。?viz=none|wait|fail；
     // ?vizseed=N 换一幅（对应那颗「换一幅」按钮）
     const vz = g("viz", "ready");
-    session.vizState = ["none", "wait", "fail"].includes(vz) ? vz : "ready";
+    // 五态与 C# 的 DistrictShot.State 逐字符一致：none / wait / ready / failed / manual。
+    // 台子以前叫 "fail"：那边发的是 "failed"，界面按 C# 的字面量判 → 那一态永远拍不到。
+    session.vizState = ["none", "wait", "failed", "manual"].includes(vz) ? vz : "ready";
     session.vizSeed = Math.max(1, parseInt(g("vizseed", "1"), 10) || 1);
+    // v0.11.0 需求 2/3：写入通道那一关的两面 + 评论区那一块。
+    //   ?write=1        = 配了 Worker（界面才画点赞与评论）
+    //   ?liked=1        = 这台机器给「详情页正在看的那张」点过赞
+    //   ?serverlikes=N  = 服务端给的那个赞数（不写 = 没有答案，界面退回目录字段）
+    //   ?posts=N        = 造 N 条顶层评论（每三条给最老那几条挂 0~2 条回复）
+    //   ?postlike=1     = 第一条评论显示成「我赞过」
+    //   ?postloading=1  = 服务端那份还没到（界面说「评论在读」，不冒充 0 条）
+    // 后两条只对着**详情那一张**生效，而那一张的 id 是 detailPayload 里才解析出来的
+    // （?did= 没给时它退回目录里第一张），所以这里只存「有没有 / 是几」，落到 id 在那边做。
+    session.writeOn = g("write", "") === "1";
+    session.likedFlag = g("liked", "") === "1";
+    session.serverLikeRaw = g("serverlikes", "");
+    session.postCount = Math.max(0, Math.min(12, Number(g("posts", "0")) || 0));
+    session.postLikedFirst = g("postlike", "") === "1";
+    session.postLoading = g("postloading", "") === "1";
+    // v0.11.0 需求 2/3：每一次**页面加载**都从 URL 重铺这四份缓存（清干净）。
+    // 为什么不在 URL 解析那段做：那几行只存「有没有 / 是几」，真正的落点在 detailPayload（它才知道在看哪张）。
+    // 为什么可以放心清：**一次点击 = 一个 /cmd，中间没有 GET**，同一条用例里点的链路不会被打断；
+    // 跨用例必然隔着一次 GET，上一条点过的赞、发过的评论就不会再漏进下一条（那 10 条假失败就是这么来的）。
+    session.liked = new Set();
+    session.serverLikes = new Map();
+    session.threads = new Map();
+    session.draftGone = new Set();
+    session.appliedTo = "";
+    session.justPublished = false;   // 需求 8：同一套纪律，上一条用例传完的那一屏不许漏进来
     // 需求 15 的 fixture：这台「假机器」手上这张图属于哪一块地，跟着上面两行一起摆好。
     // 有 ready 的图 = 属于当前挑中的那块地；none/wait/fail = 手上还没有图。
     // （不这么写的话 vizFor 会留着上一条用例的值，同一批断言跑两次结果不一样 —— 那是台子的 bug，不是界面的。）
@@ -1555,9 +1935,9 @@ const server = http.createServer((req, res) => {
     // 名字一样图就一样，截图才可重复比对；界面拿的是 coui:// 地址，这条与真机同形。
     if (host === "blueprinthubcovers") {
       const name = seg[seg.length - 1] || "cover";
-      // viz-<seed>.svg = 左边那块 3D 面貌图。与真机同形（一张真 SVG，铺满 845×520 那块框）；
-      // 形状不必和 Bpc/VizSvg 逐笔一致 —— 渲染算法由 tests/t3 钉，台子只看版面对不对。
-      if (/^viz-/.test(name)) return send(vizSvg(name), MIME[".svg"]);
+      // shot-<seed>.svg = 左边那块实拍图的替身（v0.11.0 需求 6：真机是 DistrictShot 落的 PNG，
+      // 台子没法截游戏画面，给一张同尺寸的 SVG；viz- 那个前缀跟着 SVG 渲染一起退役）。
+      if (/^shot-/.test(name) || /^viz-/.test(name)) return send(vizSvg(name), MIME[".svg"]);
       let h = 2166136261;
       for (let i = 0; i < name.length; i++) { h ^= name.charCodeAt(i); h = Math.imul(h, 16777619); }
       const hue = Math.abs(h) % 360;

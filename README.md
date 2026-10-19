@@ -87,7 +87,7 @@ node tools/verify-ui.mjs      # 交互后状态：156 条 DOM 断言（先起 de
 **发布（只有作者本人执行）**
 - **红线：`Properties/PublishConfiguration.xml` 的 `<ModId Value="162361">` 绝不能丢** —— 丢了发布器会当首发重新 `Publish`，线上造出重复条目。之后一律走 `node scripts/publish.mjs --new-version`（publish.mjs 有硬闸：ModId 非空时拒绝再 Publish）。
 - **流程一句话**：发布前先 `node scripts/pull-live.mjs` 把线上数据拉下来核对、同步到本地（**不直接动线上数据**），有出入以线上为准写回 xml —— 发布文案的真值就是它的 `ChangeLog` —— 然后再推新版。
-- 访问控制照旧：Private，匿名打 `api.paradox-interactive.com/mods?modId=162361` 回 **403 "User does not have access to this mod"**（= 条目在、且是 Private），测试者由作者加白。
+- 访问控制照旧：Private，匿名打 `api.paradox-interactive.com/mods?modId=162361` 回 **403 "User does not have access to this mod"**（= 条目在、且是 Private），测试者由作者加白。**注意这条 403 带 SessionToken 也一样**（2026-10-20 实测：`mods?modId=` 与两个 `mods/search` 三个接口都不吃 `{"session":…,"type":"Session"}` 这套认证，只有 `mods/versions?modId=` 是匿名 200）⇒ **线上描述类字段有没有被网页端手改过，脚本判不了**，只能作者自己开模组页对一眼；而发布是无条件覆盖元数据的。
 - git：本地 `main` 已含 0.8.0 / 0.9.0 / 0.10.0 全部成果；按作者规矩**不推 GitHub**，公开/更新由作者本人处理。
 
 ## 机器事实表（细节别靠记忆）
@@ -143,7 +143,9 @@ node tools/verify-ui.mjs      # 交互后状态：156 条 DOM 断言（先起 de
 
 ## 版本状态与本轮修订
 
-**0.10.0 已发到线上，AccessLevel 仍是 Private**（ModId **162361**，发布物快照 `releases/0.10.0/`）｜**0.11.0 本轮：门禁全绿 + 本机已部署，等作者实机验收后再发**（发布文案已经写进 `Properties/PublishConfiguration.xml` 的 `ChangeLog`，只装当前版本，理由见机器事实表那条）。
+**0.11.0 已发到线上，AccessLevel 仍是 Private**（ModId **162361**，发布物快照 `releases/0.11.0/`；线上版本清单实测 200 已列出 0.7.0 / 0.10.0 / 0.11.0）｜上一版 0.10.0 的快照同目录留着。
+
+**这一版是「作者点名直接发」的，两笔账要照实记着**：① 发出去的这一版含需求 8 的修复（传成功留在这一屏 + 「再传一张」），而**实机只跑过修复前那一版** —— 实拍采集、预览生成、资源管理器对话框、点赞评论这四件机器测不到的，都还没有在真游戏里验过这一版的代码；② 发布前 `pull-live` 只能读到版本清单，`mods?modId=` 与两个 search **一律 403 不吃 Session 认证** ⇒ 「线上描述有没有被网页端手改过」判不了，而发布是**无条件覆盖**元数据的（作者知情后选择照发）。
 
 **v0.11.0 做完的十条**（作者 2026-10-18 的原话逐条落地；完整记录冻结进 `docs/history/版本史.md` 那一节）：
 
@@ -165,12 +167,13 @@ node tools/verify-ui.mjs      # 交互后状态：156 条 DOM 断言（先起 de
 **验证台账**
 
 - **已验证（离线，本轮全绿）**：t3 **426** / verify-ui **156** / check-copy / check-css / check-classes / check-glyphs 全绿；`dotnet build -c Release` 0 警告 0 错误；Worker 侧离线自测 `node worker/test.mjs` **249 条全绿**（不要账号不要网络）；实拍 68 屏出图；部署包内容核对（.css 在、只剩一张随包 svg）；详情页「整页不滚」与「表单铺满」是**量**出来的（`fit:` / `geom:` 两个新判据），不是人眼看的。
+- **已验证（发布这一侧）**：`node scripts/publish.mjs --new-version` 回 `New mod version published`；匿名版本清单 `mods/versions?modId=162361` 实测 200 列出 **0.7.0 / 0.10.0 / 0.11.0**（这条是发布后验证唯一的凭据，见《CS2 Mod Ops》§4）；`releases/0.11.0/` 与本机部署目录**逐字节相同**（dll / mjs / mod.json 三份哈希一致）；`AccessLevel` 仍是 Private（匿名 `mods?modId=` 回 403 = 条目在且不公开）。
 - **未验证（要实机）**：① `DistrictShot` 的**真截图与落盘**（台子里没有游戏画面，替身是 SVG；`ShotGate` 的判据离线钉着，拍出来对不对只有实机知道）；② **预览套用**那条链（临时草稿生成 → 右键 / ESC 退出 → 清掉），尤其退出时输入轮询与 `ApplyTool` 的交接；③ **Worker 那条写路径**（点赞 / 评论 / 下架）—— 作者部署之前界面上根本不画这两块；④ 原生文件对话框在零售版能否弹出并多选；⑤ 登出/重登的真实平台行为；⑥ `InfoSectionBase` 与 `ActionsSection` 包装在当前游戏版本上仍挂得上；⑦ 1520rem 面板在 1080p 之外的分辨率上是否挤（评论 + 基本信息那两块的高度预算是按 800rem 算死的）。
 - **已知限制（不做高风险改动的结果）**：地形高度与区界不套用；蓝图上传仍需作者本机 `ingest-draft` 一步；区界外的地皮会露出一格宽的边；**v0.11.0 的 61 条新词条只有中英**（其余十份走英文兜底，见门禁表那条）。
 
 **待办（按价值排序）**
 
-1. **实机验收**（作者本人，按《CS2 Mod Dev》§9 六步）：重点拍需求 6 的实拍（自动拍 + 拍不成的手动态）、需求 9 的预览退出（右键 / ESC / 直接退游戏三条）、需求 1/2 的删除与写路径。
+1. **实机验收**（作者本人，按《CS2 Mod Dev》§9 六步）：0.11.0 已经在线上，而**发出去的这一版含需求 8 的修复，实机只跑过修复前那一版** —— 重点拍需求 6 的实拍（自动拍 + 拍不成的手动态）、需求 9 的预览退出（右键 / ESC / 直接退游戏三条）、需求 1/2 的删除与写路径、需求 8 的「传成功留在这一屏 + 再传一张」。拍出问题就照 §4 走一次补丁版（版本号要抬）。
 2. **Worker 部署**（作者本人：Cloudflare + 自己的账号）—— 没部署之前点赞与评论在界面上不出现，这是刻意的（「部署前不给玩家看半成品」）。
 3. **补 10 份语言的 61 条新词条**（含 zh-HANT）：`tools/check-copy.mjs` 现在把「缺」放行为英文兜底，补完之后可以把门禁收回严格一致。
 4. 数据面：`scripts/build-catalog.mjs` 还不把 `likes` 带进 catalog（点赞的真值在 Worker 的 `/read`，catalog 那个字段只是兜底），下一轮要么补上要么把那个字段从 schema 里说明白。

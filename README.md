@@ -111,6 +111,16 @@ Git Bash 里 `TEMP` 默认是 `C:\…\Temp`，而本仓库在 `D:` —— 于是
 TEMP="D:\…\BlueprintHub\.tmp" TMP="D:\…\BlueprintHub\.tmp" node scripts/publish.mjs --new-version
 ```
 
+**发布前先体检**（`publish.mjs` 已经自动调用它，退出码非 0 就不发布、且停在联网之前）：
+
+```bash
+node scripts/preflight-publish.mjs --expect-private   # 8 项：ModId / 版本号 > 最新快照 / ChangeLog 只含当前版本 /
+                                                     # 封面与截图文件存在且 ≤2.1MB / XML 可解析 / AccessLevel
+```
+
+它拦的是几条「不报错但很贵」的手滑：`<ModId>` 丢了 = 重复上架（不可逆）；版本号没抬 = 线上两个同号版本；
+素材文件不存在 = 发布器**静默**换成官方占位图。
+
 **发布（只有作者本人执行）**
 - **红线：`Properties/PublishConfiguration.xml` 的 `<ModId Value="162361">` 绝不能丢** —— 丢了发布器会当首发重新 `Publish`，线上造出重复条目。之后一律走 `node scripts/publish.mjs --new-version`（publish.mjs 有硬闸：ModId 非空时拒绝再 Publish）。
 - **流程一句话**：发布前先 `node scripts/pull-live.mjs` 把线上数据拉下来核对、同步到本地（**不直接动线上数据**），有出入以线上为准写回 xml —— 发布文案的真值就是它的 `ChangeLog` —— 然后再推新版。

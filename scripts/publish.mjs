@@ -37,6 +37,18 @@ const access = (xml.match(/<AccessLevel Value="([^"]*)"/) || [])[1];
 const args = process.argv.slice(2);
 const cmd = args.includes("--new-version") ? "NewVersion" : args.includes("--update-only") ? "Update" : "Publish";
 
+// v0.13.0：发布前先过体检（scripts/preflight-publish.mjs）。它拦的是那几条「不报错但很贵」的手滑：
+// ModId 丢了（= 重复上架，不可逆）、版本号没抬（= 线上两个同号版本）、ChangeLog 粘了历史、
+// 封面/截图文件不存在（发布器会静默换成官方占位图）。体检不过就不发布 —— 这一步在联网之前。
+const pre = spawnSync(process.execPath, [path.join(ROOT, "scripts", "preflight-publish.mjs"),
+  ...(access === "Private" ? ["--expect-private"] : [])], { cwd: ROOT, encoding: "utf8" });
+if (pre.status !== 0) {
+  console.error((pre.stdout || "") + (pre.stderr || ""));
+  console.error("✗ 发布前体检未过 —— 已停在联网之前，什么都没发出去。");
+  process.exit(1);
+}
+console.log("✓ 发布前体检通过");
+
 if (!fs.existsSync(PUBLISHER)) { console.error("✗ 找不到 ModPublisher：" + PUBLISHER); process.exit(1); }
 if (cmd === "Publish" && modId) { console.error("✗ PublishConfiguration.xml 已有 ModId=" + modId + "，该走 --new-version，别造重复条目"); process.exit(1); }
 if (cmd === "NewVersion" && !modId) { console.error("✗ NewVersion 需要 ModId（先跑 node scripts/pull-live.mjs 查线上）"); process.exit(1); }

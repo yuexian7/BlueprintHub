@@ -494,8 +494,11 @@ async function buildState() {
     // v0.11.0 需求 2/3：写入通道开没开（= C# 那句 WorkshopWrite.Enabled）。
     // 关着的时候界面整块不出现点赞与评论 —— 作者定案「部署前不给玩家看半成品」。
     writeOn: session.writeOn,
-    // v0.13.0 需求 8：预览时面板是关着的，但底部那条提示要一直在（C# 顶层同一格）
-    previewing: !!session.previewDraft,
+    // v0.13.0 需求 8：预览时面板是关着的，但底部那条提示要一直在（C# 顶层同一格）。
+    // 判据必须是「有预览草稿 **且** 面板关着」—— 只判前者会让台子把上一次 ?act=click:.bph-btn-preview
+    // 留下的状态带到下一张图上（实拍里看到「没预览却挂着提示条」）。C# 那边是 SetVisible(false) 与
+    // m_PreviewBpId 同时成立，这里镜像的正是那两条同时为真。
+    previewing: !!session.previewDraft && !!session.closed,
     // 需求 4/7：三屏的路由与那两屏的数据（列表屏不带 detail/profile，和 C# 的「只在站那一屏才发」同口径）
     view: session.view,
     detail: session.view === "detail" ? detailPayload(src) : undefined,
@@ -1964,6 +1967,10 @@ const server = http.createServer((req, res) => {
     const shotOn = url.searchParams.get("shot") === "1";
     // 需求 11：?apply=busy|done|failed|undo 直落某一态（?apfail= 换失败键，默认 no-anchor）
     seedApply(g("apply", ""), g("did", ""), g("apfail", "no-anchor"));
+    // v0.13.0 需求 8：**每张实拍/每条用例的 URL 是独立的**，不许继承上一张留下的预览态。
+    // 不清的话 `?view=upload` 那张图会挂着「右键返回…」那条提示 —— 而它只在预览期间才该出现
+    //（实拍里真的拍到过：`19-upload` 底部多了一条提示条，root 是台子跨请求留着的 session.previewDraft）。
+    if (url.searchParams.has("view")) { session.previewDraft = ""; session.closed = false; }
     // 表单那一屏带着「编辑哪一张」进来（= 详情页那颗按钮发的那条 cmd("upform", bpId)）
     if (session.view === "upload") openUpload(g("edit", ""));
     else session.form = { editing: false, bpId: "", name: "", cat: "", desc: "", created: "", pending: "" };

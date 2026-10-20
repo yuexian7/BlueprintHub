@@ -363,7 +363,11 @@ export const PANEL_CSS = `
 /* 左下：基本信息（v0.11.0 需求 3 —— 作者点名放「左下」，包含资产清单）。这一块自己滚，
    因为信息可以很多，而另外三块是**死的**。 */
 .bph-dinfo{flex:1 1 auto;min-height:26rem;margin-top:10rem;overflow-y:auto;padding-right:4rem;}
-.bph-dapply{margin-top:12rem;padding:10rem 12rem;border-radius:9rem;background-color:rgba(255,255,255,0.04);
+/* v0.13.0 需求 9：「放进你的城市」这一块**要在右栏底部**（作者原话）。
+   margin-top:auto 是这条要求的实现方式：右栏是 flex 列，评论缺席（没部署 Worker）时
+   它上面没有东西撑高度，光靠 DOM 顺序会紧贴着简介 —— 那样看起来仍在「上面」。
+   auto 把剩余空间全吃掉，它于是永远贴在最下面；评论在场时（它自己会撑满）这条不起作用。 */
+.bph-dapply{margin-top:auto;padding:10rem 12rem;border-radius:9rem;background-color:rgba(255,255,255,0.04);
   border:1rem solid rgba(150,178,200,0.18);flex:0 0 auto;}
 .bph-dapply-t{font-size:13rem;color:#F0FBFF;font-weight:bold;}
 .bph-dapply-s{font-size:11.5rem;color:#b6c6d6;line-height:1.45;margin-top:4rem;}

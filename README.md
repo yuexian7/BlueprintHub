@@ -84,6 +84,16 @@ node tools/verify-ui.mjs      # 交互后状态：156 条 DOM 断言（先起 de
 
 数据面（改契约时要跑）：`cd blueprinthub-workshop && npm ci && npm run check`。
 
+**发布时的一个硬坑（2026-10-21 实录）**：`ModPublisher` 的第一步会把内容从 `releases/<版本>/` **跨卷 Move** 到临时目录。
+Git Bash 里 `TEMP` 默认是 `C:\…\Temp`，而本仓库在 `D:` —— 于是第一刀就死在
+`[ModsDownloader.StartModDownload][Move] [DiskFailure] IOERR_101 … Move will not work across volumes`，
+紧接着一条更有误导性的 `Could not publish new mod version: Game is not found`（**不是**游戏没装，游戏就在 `F:`）。
+修法：把 `TEMP`/`TMP` 指到同一个盘再发：
+
+```bash
+TEMP="D:\…\BlueprintHub\.tmp" TMP="D:\…\BlueprintHub\.tmp" node scripts/publish.mjs --new-version
+```
+
 **发布（只有作者本人执行）**
 - **红线：`Properties/PublishConfiguration.xml` 的 `<ModId Value="162361">` 绝不能丢** —— 丢了发布器会当首发重新 `Publish`，线上造出重复条目。之后一律走 `node scripts/publish.mjs --new-version`（publish.mjs 有硬闸：ModId 非空时拒绝再 Publish）。
 - **流程一句话**：发布前先 `node scripts/pull-live.mjs` 把线上数据拉下来核对、同步到本地（**不直接动线上数据**），有出入以线上为准写回 xml —— 发布文案的真值就是它的 `ChangeLog` —— 然后再推新版。

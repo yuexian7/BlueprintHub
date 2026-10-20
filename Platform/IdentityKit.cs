@@ -31,9 +31,15 @@ namespace BlueprintHub.Platform
         {
             if (!string.IsNullOrEmpty(s_Cached)) return s_Cached;
             string raw = null;
+            // v0.13.0 需求 2：**只有登录态才用账号派生路径**。作者原话「用户id的信息也删掉啊，
+            // 完全回到需要登录 paradox 账户界面之前的状态」——
+            // <c>userSpecificPath</c> 是账号侧的东西：平台退出之后它往往仍返回同一个路径，
+            // 于是 16 位作者键算出来还是退出前那一串，「用户ID」等于没删。
+            // 未登录时跳过它、落到本机设备键（一串与账号无关的本机随机身份），
+            // 而且那一份只有在「真要用」（新建草稿）时才会被生成。
             try
             {
-                raw = PlatformManager.instance.userSpecificPath;
+                if (AccountKit.LoggedIn) raw = PlatformManager.instance.userSpecificPath;
             }
             catch (Exception ex) { BlueprintHubMod.log.Info("userSpecificPath 不可用：" + ex.GetType().Name); }
 

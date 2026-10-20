@@ -189,7 +189,7 @@ namespace BlueprintHub.Bpc
             {
                 ListItem it = all[i];
                 if (it == null || string.IsNullOrEmpty(it.Id)) continue;
-                if (!CategoryMatches(it, q.Category)) continue;
+                if (!CategoryMatches(it, q.Categories)) continue;
                 if (!CatalogKit.AreaClassMatches(it.AreaClass, q.Area)) continue;
                 pool.Add(it);
             }
@@ -232,7 +232,7 @@ namespace BlueprintHub.Bpc
 
         private sealed class Scored { public ListItem Item; public long Score; }
 
-        /// <summary>分类：空 = 全部；一条蓝图可以进多个分类（上传勾多选时归混合区，但 meta 里可留多个）。</summary>
+        /// <summary>分类：空 = 全部；一条蓝图可以进多个分类（上传时就会勾多个，meta 里是数组）。</summary>
         public static bool CategoryMatches(ListItem it, string category)
         {
             if (string.IsNullOrEmpty(category) || category == "all") return true;
@@ -242,9 +242,35 @@ namespace BlueprintHub.Bpc
             return false;
         }
 
+        /// <summary>
+        /// v0.13.0 需求 1：**多选**匹配 —— 选中的类型为空（一个都没选，等价于「全部」）就放行，
+        /// 否则「这张蓝图的类型里**任一个**命中选中集合」即算命中。
+        ///
+        /// 为什么是「任一命中」而不是「全部命中」：左栏那七颗是**筛选器**（我在找住宅区或公园区的蓝图），
+        /// 不是「同时属于这几类的蓝图」（那种一张都筛不出来，因为多数蓝图只勾一类）。
+        /// 作者原话只说了「可以多选」，语义按筛选取并集 —— 这也是所有商店分类筛选的通行做法。
+        /// </summary>
+        public static bool CategoryMatches(ListItem it, string[] selected)
+        {
+            if (selected == null || selected.Length == 0) return true;
+            string[] cats = it.Categories;
+            if (cats == null || cats.Length == 0) return false;
+            for (int i = 0; i < selected.Length; i++)
+            {
+                string want = selected[i];
+                if (string.IsNullOrEmpty(want) || want == "all") return true;   // 混进一个「全部」就当全部
+                for (int k = 0; k < cats.Length; k++) if (cats[k] == want) return true;
+            }
+            return false;
+        }
+
         public struct Query
         {
-            public string Category;     // "" / all / 7 类之一
+            /// <summary>
+            /// v0.13.0 需求 1：选中的类型集合（空数组 = 全部）。上一版这里是单个 string ——「只能单选」就是它决定的。
+            /// 「全部」不是一个成员，而是**空集合**：这样「全部 + 某个具体类」这种自相矛盾的状态在类型上就不存在。
+            /// </summary>
+            public string[] Categories;
             public string Search;
             public string Area;         // all | small | medium | large
             public string Sort;         // CatalogKit.SortIds 之一

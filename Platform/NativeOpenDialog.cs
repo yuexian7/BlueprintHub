@@ -221,29 +221,36 @@ namespace BlueprintHub.Platform
         }
 
         /// <summary>
-        /// 玩家「自己的」截图文件夹（v0.11.0 需求 8 的默认路径口径）。
-        /// 顺序是有意的：
-        ///  ① <c>%USERPROFILE%\Pictures\Screenshots</c> —— Windows 自己按 PrintScreen 落图的地方，
-        ///     这才是「玩家自己的截图文件夹」（本机实测存在）；
-        ///  ② 游戏的 Photo Mode 落盘处（<c>persistentDataPath\Screenshots</c>，本机实测也存在）——
-        ///     在游戏里拍过照的玩家有一半图在这儿；
-        ///  ③ 都没有就交回 persistentDataPath（一定存在），再拿不到就空串 = 交给 Windows 自己记。
-        /// 0.10.0 只写了 ②，作者实机看到的是「游戏目录里那个 Screenshots」而不是他自己那张，
-        /// 于是点名要「玩家自己的截图文件夹」。
+        /// 挑选封面/截图时默认打开的目录（v0.13.0 需求 5）。
+        ///
+        /// 作者原话：「封面和截图选择按钮的文件夹路径改为都市天际线2的默认拍照保存的路径（适配每个玩家电脑）。」
+        /// 上一版的顺序是先看 <c>我的图片\Screenshots</c>（Windows 自己按 PrintScreen 的地方），
+        /// 游戏里拍的照片在**另一个**目录 —— 于是玩家点开对话框看到的是别的图。
+        ///
+        /// 天际线2 的照片落在 Unity 的 <c>persistentDataPath/Screenshots</c>：
+        /// 在 Windows 上就是 <c>%USERPROFILE%\AppData\LocalLow\Colossal Order\Cities Skylines II\Screenshots</c>
+        /// （本机实测存在，见 2026-10 的列目录记录）。用 <c>Application.persistentDataPath</c> 而不是拼死路径，
+        /// 换机器/换盘符/非中文系统都自动跟着走 —— 这就是「适配每个玩家电脑」的做法。
+        ///
+        /// 顺序：
+        ///  ① 游戏的 <c>Screenshots</c>（作者点名的那一个）；
+        ///  ② <c>我的图片\Screenshots</c>（Windows 截图；玩家没有游戏内照片时通常在这里）；
+        ///  ③ <c>persistentDataPath</c> 本身（一定存在）；
+        ///  ④ 空串 = 交给 Windows 自己记的上一次位置。
         /// </summary>
         public static string PlayerScreenshotsDir()
         {
             try
             {
-                string pic = Path.Combine(
-                    Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), "Screenshots");
-                if (!string.IsNullOrEmpty(pic) && Directory.Exists(pic)) return pic;
+                string game = Path.Combine(UnityEngine.Application.persistentDataPath, "Screenshots");
+                if (Directory.Exists(game)) return game;
             }
             catch (Exception) { }
             try
             {
-                string game = Path.Combine(UnityEngine.Application.persistentDataPath, "Screenshots");
-                if (Directory.Exists(game)) return game;
+                string pic = Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), "Screenshots");
+                if (!string.IsNullOrEmpty(pic) && Directory.Exists(pic)) return pic;
             }
             catch (Exception) { }
             try { return UnityEngine.Application.persistentDataPath; }

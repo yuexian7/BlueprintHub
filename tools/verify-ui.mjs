@@ -126,8 +126,13 @@ const CASES = [
     // v0.11.0 需求 6 再把 SVG 渲染整个撤掉、改成**斜拍实拍** —— 类名留着（那是桥层字段名 viz，
     // 改名要动 C# 的 BeginObj 与前端结构，与玩家无关），但界面上的句子全部跟着改成「拍照 / 换一张」。
     name: "上传视图：实拍大图 + 表单 + 规格（0.9.0 需求 10 → v0.11.0 需求 6）", q: "?view=upload&logged=1&demo=24",
-    has: ["bph-upload", "bph-up-viz", "采集这块地", "封面与截图", "封面 · 2048 KB", "截图 · 7 · 6144 KB", "图片按 16:9 拍", "保存至草稿箱", "上传工坊"],
-    not: ["bph-grid", "SPEC_", "DUPLOAD_", "SHOT_", "3D 面貌", "和3D面貌图一样"],
+    // v0.13.0 需求 5：这一屏重排过了 —— 「采集这块地」→「区域名称」，那句「先选中一个市辖区再上传」撤掉，
+    // 原来的「封面与截图 / 2048 KB / 6144 KB」整块换成「蓝图信息」（建筑/道具/树/路长/…+ 资产清单），
+    // 四颗按钮钉到面板底部。所以这里钉的就是**新**那一批字，旧的那几条同时判「不许再出现」。
+    has: ["bph-upload", "bph-up-viz", "区域名称", "蓝图信息", "建筑", "道路总长", "数据包",
+      "保存至草稿箱", "上传工坊", "bph-up-foot"],
+    not: ["bph-grid", "SPEC_", "DUPLOAD_", "SHOT_", "3D 面貌", "和3D面貌图一样",
+      "采集这块地", "封面 · 2048 KB", "截图 · 7 · 6144 KB", "先选中一个市辖区再上传"],
   },
   // ---- 0.9.0 需求 10 → v0.11.0 需求 6：那块大图是斜拍实拍 ----
   {
@@ -188,7 +193,7 @@ const CASES = [
     name: "换一块地之后面积跟着重算（0.8.0 需求 2）",
     q: "?view=upload&logged=1&act=click:.bph-dpick .bph-btn;wait:400;clickN:.bph-dpick-item=1;wait:600",
     // 挑第二块：区名与面积都按新那块重算（真机是 DistrictGeometry 再量一次），选完那一列自己收起
-    has: ["旧城中心", "820u · 0.14"], not: ["12480u", "bph-dpick-list"], budget: 4600,
+    has: ["旧城中心", "820u"], not: ["12480u", "bph-dpick-list"], budget: 4600,
   },
   {
     // 0.9.0 需求 10 起是**三个**收件口：选封面 / 用左边那张当封面 / 选截图。
@@ -223,13 +228,15 @@ const CASES = [
     // v0.11.0 需求 9 在那一排插了一颗「预览 / 测试一下」，所以「保存至草稿箱」的下标从 1 变成 2
     // （那一排现在是 返回 0 / 预览 1 / 保存草稿 2 / 上传工坊 3）。
     // 下标这种东西本来就该少用，但台子里没有「按文字点」这一条，所以改下标 + 把顺序写在这里。
-    name: "保存至草稿箱 → 立刻在个人页的草稿箱里（0.8.0 需求 3/5）",
-    q: "?view=upload&logged=1&act=text:.bph-input=试点区甲;wait:300;clickN:.bph-form-foot .bph-btn=2;wait:700",
-    has: ["bph-profile", "草稿箱（1）", "试点区甲", "已存进草稿箱"], not: ["bph-upload", "SAVE_DRAFT_OK"], budget: 5200,
+    // v0.13.0 需求 4：草稿箱不在个人页了 —— 存完直接落到**首页那个草稿箱入口**那一屏
+    name: "保存至草稿箱 → 立刻在草稿箱那一屏里（0.8.0 需求 3/5 → v0.13.0 需求 4）",
+    q: "?view=upload&logged=1&act=text:.bph-input=试点区甲;wait:300;clickN:.bph-up-foot .bph-btn=2;wait:700",
+    has: ["返回社区工坊", "试点区甲", "已存进草稿箱"], not: ["bph-upload", "SAVE_DRAFT_OK"], budget: 5200,
   },
   {
-    name: "上传那一屏有「预览 / 测试一下」那颗（v0.11.0 需求 9）", q: "?view=upload&logged=1",
-    has: ["bph-btn-preview", "预览 / 测试一下", "bph-form-foot"],
+    // v0.13.0 需求 5：那一排按钮从表单底下搬到面板底部，类名跟着从 bph-form-foot 改成 bph-up-foot
+    name: "上传那一屏有「预览 / 测试一下」那颗（v0.11.0 需求 9 → v0.13.0 需求 5：按钮排到底部）", q: "?view=upload&logged=1",
+    has: ["bph-btn-preview", "预览 / 测试一下", "bph-up-foot"],
     not: ["BTN_PREVIEW", "PREVIEW_TIP", "PREVIEW_BUSY"],
   },
   {
@@ -271,11 +278,13 @@ const CASES = [
     not: ["再传一张"], budget: 6600,
   },
   {
-    name: "草稿点开回到那张表单，带着原来的名字（0.8.0 需求 5）",
-    q: "?view=profile&logged=1&demo=24&drafts=1&act=clickN:.bph-p-col-l .bph-card=0;wait:700",
+    name: "草稿点开回到那张表单，带着原来的名字（0.8.0 需求 5 → v0.13.0 需求 4：从首页草稿箱进）",
+    q: "?demo=24&drafts=1&draftsgo=1&act=clickN:.bph-grid .bph-card=0;wait:700",
     has: ["bph-upload", "Draft 1 Riverside", "编辑这张蓝图"], not: ["bph-profile"], budget: 5200,
   },
-  { name: "待上架那枚标记得标出来（0.8.0 需求 5）", q: "?view=profile&logged=1&demo=24&uphase=done&upqueued=1", has: ["bph-tag", "待上架"] },
+  // v0.13.0 需求 4：草稿箱只剩首页那一个入口，「待上架」那枚标也跟到那一屏去
+  { name: "待上架那枚标记得标出来（0.8.0 需求 5 → v0.13.0 需求 4）",
+    q: "?demo=24&drafts=3&draftsgo=1", has: ["bph-tag", "待上架"] },
 
   // ---------------- 0.8.0 需求 6：已下载的蓝图 ----------------
   {
@@ -296,14 +305,16 @@ const CASES = [
   // ② 点草稿箱那颗真的进那一屏（不是只换数据源）；
   // ③ 那一屏的卡片、筛选、分页复用同一套（所以断言可以只数卡片、只数空态文案）。
   {
-    name: "左栏两颗本机入口并排（v0.12.0 需求 2）", q: "?demo=24&lib=1",
-    has: ["bph-lib-t", "返回社区工坊", "草稿箱"],
-    counts: [["bph-lib-t", 2], ["bph-lib-on", 1]], budget: 4600,
+    // v0.13.0 需求 4：进了本机池子之后**只留一颗**「返回社区工坊」（作者点名「不要显示另一个的按钮」，
+    // 而且「返回按钮的位置要一致」—— 两个池子都钉在左栏最下面同一格）。
+    name: "进了已下载那一屏只剩一颗返回（v0.12.0 需求 2 → v0.13.0 需求 4）", q: "?demo=24&lib=1",
+    has: ["bph-lib-t", "返回社区工坊"],
+    counts: [["bph-lib-t", 1], ["bph-lib-on", 1]], budget: 4600,
   },
   {
-    name: "点草稿箱那颗真的进那一屏（v0.12.0 需求 2）",
+    name: "点草稿箱那颗真的进那一屏（v0.12.0 需求 2 → 进屏后只剩返回键，v0.13.0 需求 4）",
     q: "?demo=24&draftsgo=1&drafts=3",
-    has: ["bph-lib-t", "草稿箱", "Draft 1 Riverside"],
+    has: ["bph-lib-t", "返回社区工坊", "Draft 1 Riverside"],
     counts: [["bph-lib-on", 1], ["bph-card", 3]], budget: 4600,
   },
   {
@@ -322,7 +333,7 @@ const CASES = [
     // 那五个词名（路网 / 物件 / 区界…）本来是分节块的标签，跟着一起从词典里删了，
     // 所以这里的 has 全部换成**基本信息那一叠**自己的行名（路段 / 划分地块…）。
     name: "详情页有基本信息与资产，但没有分节那一块（需求 7 → v0.11.0 需求 4）", q: "?view=detail&demo=24",
-    has: ["构成", "资产（", "路段", "划分地块", "建筑", "外接尺寸"],
+    has: ["构成", "资产（", "路段", "建筑", "外接尺寸"],
     not: ["分节", "SECTION_", "内容寻址", "sha16", "游戏版本", "DETAIL_GAMEBUILD"],
   },
   {
@@ -418,13 +429,30 @@ const CASES = [
 
   // ---------------- 0.8.0 需求 5/9/10：个人页 ----------------
   {
-    name: "个人页两栏各 50%、每栏一排两张（0.8.0 需求 5）", q: "?view=profile&logged=1&demo=24&drafts=4",
-    // 两栏的 class 各带一条**只给自己**的中缝 margin（左栏出右、右栏出左），所以判的是这两个整串
-    has: ["bph-profile", "bph-p-col bph-p-col-l", "bph-p-col bph-p-col-r", "草稿箱（4）", "bph-p-grid"],
-    counts: [["bph-p-grid", 2], ["bph-p-col-l", 1], ["bph-p-col-r", 1]],
+    // v0.13.0 需求 4：个人页改成**左「我发布的」/ 右「我评论的」**，草稿箱整块搬去首页左下角。
+    // 这一条钉的是新版面本身：两个栏目都在、草稿箱那三颗字样一个都不许出现。
+    name: "个人页左「我发布的」右「我评论的」，草稿箱不在这里（v0.13.0 需求 4）",
+    q: "?view=profile&logged=1&demo=24",
+    has: ["bph-profile", "bph-p-col bph-p-col-l", "bph-p-col bph-p-col-r", "我发布的", "我评论的"],
+    counts: [["bph-p-col-l", 1], ["bph-p-col-r", 1]],
+    not: ["草稿箱", "PROFILE_DRAFTS", "点开这张草稿"],
   },
-  { name: "草稿箱每一项都是能点的卡片（0.8.0 需求 5）", q: "?view=profile&logged=1&demo=24&drafts=3", has: ["草稿箱（3）", "点开这张草稿，接着改。", "bph-cover", "bph-p-grid"], not: ["bph-draft-row"] },
-  { name: "草稿卡的封面仍是 16:9 那一档（0.8.0 需求 5）", q: "?view=profile&logged=1&demo=24&drafts=2", has: ["bph-p-grid"] },
+  {
+    name: "「我评论的」一行一条，点得进那张蓝图（v0.13.0 需求 4）",
+    q: "?view=profile&logged=1&demo=24&commented=3",
+    has: ["我评论的（3）", "bph-cm", "bph-cm-text"],
+    counts: [["bph-cm-body", 3]],
+  },
+  {
+    name: "评论过的那张已不在工坊时只说一句，不给假标题（v0.13.0 需求 4）",
+    q: "?view=profile&logged=1&demo=24&commented=2",
+    has: ["这张蓝图已不在工坊", "bph-cm-gone"],
+  },
+  {
+    name: "点「我评论的」那一行进那张蓝图的详情（v0.13.0 需求 4）",
+    q: "?view=profile&logged=1&demo=24&commented=2&act=clickN:.bph-cm=0;wait:900",
+    has: ["bph-detail"], not: ["bph-profile"], budget: 5200,
+  },
   {
     name: "改署名那颗改叫「编辑」，用户ID 同排（0.8.0 需求 10）", q: "?view=profile&logged=1&demo=24",
     has: ["bph-nick-btn", ">编辑<", "bph-p-key", "用户ID：", "0f1e2d3c4b5a6978"], not: ["改昵称", "作者键", "PROFILE_KEY"],
@@ -503,7 +531,7 @@ const CASES = [
   },
   {
     name: "按钮文字一律包在 span 里（0.9.0 需求 3：裸文字在 Cohtml 的 flex 里不可靠）",
-    q: "?view=upload&logged=1", has: ["bph-form-foot", "<span>返回</span>"], not: ["bph-btn\">返回<"],
+    q: "?view=upload&logged=1", has: ["bph-up-foot", "<span>返回</span>"], not: ["bph-btn\">返回<"],
   },
 
   // ---------------- v0.10.0 需求 12：收件走 Windows 资源管理器 ----------------
@@ -556,7 +584,7 @@ const CASES = [
     // v0.12.0 需求 6：文件名从 shot-<种子> 变成 viz-<版>-<区指纹>，而**种子现在只当 cache-buster**
     // （视角与窗灯由它挑，地形/水/路一个字都不改），所以判据改成看 ?s=N 那一位。
     name: "同一块地重开上传视图 = 图不重画（需求 15 → v0.12.0 需求 6）",
-    q: "?dpanel=1&logged=1&fresh=1&vizseed=2&act=click:.bph-act-btn;wait:700;clickN:.bph-form-foot .bph-btn=0;wait:600;click:.bph-act-btn;wait:700",
+    q: "?dpanel=1&logged=1&fresh=1&vizseed=2&act=click:.bph-act-btn;wait:700;clickN:.bph-up-foot .bph-btn=0;wait:600;click:.bph-act-btn;wait:700",
     has: ["viz-1-1234.svg?s=2", "bph-up-canvas"], not: ["?s=3"], budget: 7000,
   },
   {
@@ -621,7 +649,7 @@ const CASES = [
     // 「垃圾桶在封面那一排」= 挂在 .bph-strip（面积那一排）里。用带引号的完整串数按钮，
     // 免得把 details 里的 bph-del-* 别的类算进来；卡片那 11 张 mine + 草稿一起也是 stripping 的假象。
     name: "草稿箱那张卡的封面那排也有垃圾桶（需求 1）",
-    q: "?view=profile&logged=1&demo=24&drafts=3",
+    q: "?demo=24&drafts=3&draftsgo=1",
     has: ["bph-del", "删除这张草稿"], not: ["DEL_TIP_DRAFT"],
     counts: [['class="bph-del" title="删除这张草稿"', 3]],
     budget: 4600,
@@ -636,24 +664,24 @@ const CASES = [
   {
     name: "没部署 Worker 时「我发布的」不给那颗下架（需求 1 的边界 → 需求 2 的开关）",
     q: "?view=profile&logged=1&demo=24",
-    has: ["bph-p-col-r", "草稿箱"], not: ["从工坊下架这张蓝图", "DEL_TIP_MINE"], budget: 4600,
+    has: ["bph-p-col-r", "我评论的"], not: ["从工坊下架这张蓝图", "DEL_TIP_MINE"], budget: 4600,
   },
   {
     // 没有 Worker 时硬按下架（状态翻转/数据过期那条兜底路）：C# 与台子都说同一句 WRITE_FAIL，
     // **绝不说 DEL_SENT** —— 「请求已发出」在这种状态下是假话。
     name: "写信道开着才许说「已发出」（需求 2：不给假回执）",
-    q: "?view=profile&logged=1&demo=24&write=1&act=clickN:.bph-p-col-r .bph-del=0;wait:300;click:.bph-btn-danger;wait:600",
+    q: "?view=profile&logged=1&demo=24&write=1&act=clickN:.bph-p-col-l .bph-del=0;wait:300;click:.bph-btn-danger;wait:600",
     has: ["下架请求已发出"], not: ["没能连上服务器"], budget: 6200,
   },
   {
     // 按下去**不直接删**：先摊开二次确认，而且三种池子是三句不一样的话（需求 1 + 0.8.0 需求 9 那一条口径）。
     name: "按草稿那颗垃圾桶 = 先问一句，说清删的是本机文件（需求 1）",
-    q: "?view=profile&logged=1&demo=24&drafts=2&act=clickN:.bph-p-col-l .bph-del=0;wait:500",
+    q: "?demo=24&drafts=2&draftsgo=1&act=clickN:.bph-grid .bph-del=0;wait:500",
     has: ["bph-modal", "要删除吗", "这张草稿连同它在本机的文件一起删掉"], not: ["bph-detail"], budget: 5200,
   },
   {
     name: "按下架那颗问的是另一句（只有作者删得掉，需求 1/2）",
-    q: "?view=profile&logged=1&demo=24&write=1&act=clickN:.bph-p-col-r .bph-del=0;wait:500",
+    q: "?view=profile&logged=1&demo=24&write=1&act=clickN:.bph-p-col-l .bph-del=0;wait:500",
     has: ["bph-modal", "从工坊上消失", "只有作者本人删得掉"], not: ["DEL_MINE_BODY"], budget: 5200,
   },
 

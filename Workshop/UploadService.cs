@@ -47,6 +47,14 @@ namespace BlueprintHub.Workshop
         //  · 要改一张已生成的蓝图，走详情页那颗「编辑」→ 带着原来的 bpId 重新进这个表单。
         // 结果反馈只留一次性的 toast（不留在界面上），见 BlueprintHubUISystem.SubmitForm。
 
+        /// <summary>
+        /// v0.13.0 需求 5/9：**编辑一张已有蓝图时**，「蓝图信息」那一栏要显示的是**这张蓝图本身**的数字，
+        /// 不是当前选中那块地重新采一遍的结果（两者可能根本不是同一块地）。
+        /// 所以打开「编辑」时把 meta.json 里那份 counts/assets 读一次存这里；新建表单时为 null（那时用实时采集）。
+        /// 读一次盘（一次点一次），不在每帧路径上 —— 与 <see cref="OpenDraftForm"/> 同一条口径。
+        /// </summary>
+        public static BlueprintInfo.Summary EditInfo;
+
         /// <summary>当前表单对应的蓝图 ID。新建 = 打开表单时就分配（ID 永不复用，空跑一次不留垃圾）；编辑 = 沿用那一张。</summary>
         public static string EditBpId = string.Empty;
 
@@ -55,8 +63,68 @@ namespace BlueprintHub.Workshop
 
         /// <summary>表单三个字段的本机回显值（前端是纯渲染器，不留第二份状态）。</summary>
         public static string FormName = string.Empty;
-        public static string FormCategory = string.Empty;
+        /// <summary>
+        /// v0.13.0 需求 1：社区类型改成**多选**（作者：「上传时社区类型标题后面加个（可多选）。社区类型可以多选」）。
+        /// 顺序 = 玩家点选的先后顺序 —— 它同时决定封面用的主色（取第一个），所以顺序是有意义的数据，别排序。
+        /// 至少一个：为空时按下单类兜底（schema 的 categories 是 minItems 1）。
+        /// </summary>
+        public static readonly List<string> FormCategories = new List<string>();
         public static string FormDesc = string.Empty;
+
+        /// <summary>主类型 = 第一个选中的（封面配色、目录的「主类」都用它；没有就退住宅区）。</summary>
+        public static string PrimaryCategory
+        {
+            get
+            {
+                for (int i = 0; i < FormCategories.Count; i++)
+                    if (CatalogKit.IsKnownCategory(FormCategories[i])) return FormCategories[i];
+                return CatalogKit.CategoryIds[0];
+            }
+        }
+
+        /// <summary>
+        /// 把一组类型归一成可进 meta 的那一份：去重、只留已知 id、保持玩家点选的先后顺序、至少一个。
+        /// 采集/编码侧（<c>Run</c>）与界面（<c>CategoryList</c>）都走这一处 —— 两份判据迟早会分叉。
+        /// </summary>
+        public static string[] NormalizeCategories(IEnumerable<string> cats)
+        {
+            List<string> list = new List<string>();
+            if (cats != null)
+                foreach (string c in cats)
+                {
+                    if (!CatalogKit.IsKnownCategory(c) || list.Contains(c)) continue;
+                    list.Add(c);
+                }
+            if (list.Count == 0) list.Add(CatalogKit.CategoryIds[0]);
+            return list.ToArray();
+        }
+
+        /// <summary>表单里那一组类型的快照（去重、只留已知 id、至少一个）。</summary>
+        public static string[] CategoryList()
+        {
+            List<string> list = new List<string>(FormCategories.Count);
+            for (int i = 0; i < FormCategories.Count; i++)
+            {
+                string c = FormCategories[i];
+                if (!CatalogKit.IsKnownCategory(c) || list.Contains(c)) continue;
+                list.Add(c);
+            }
+            if (list.Count == 0) list.Add(CatalogKit.CategoryIds[0]);
+            return list.ToArray();
+        }
+
+        /// <summary>把一组类型写进表单（去重 + 只收已知 id + 保底一个）。</summary>
+        public static void SetCategories(IEnumerable<string> cats)
+        {
+            FormCategories.Clear();
+            if (cats != null)
+                foreach (string c in cats)
+                {
+                    if (!CatalogKit.IsKnownCategory(c) || FormCategories.Contains(c)) continue;
+                    FormCategories.Add(c);
+                }
+            if (FormCategories.Count == 0) FormCategories.Add(CatalogKit.CategoryIds[0]);
+        }
 
         /// <summary>
         /// v0.11.0 需求 8：「刚刚在这块屏上传成功」这一格状态。
@@ -191,7 +259,9 @@ namespace BlueprintHub.Workshop
             Thumbs.Clear();
             Editing = false;
             EditBpId = string.Empty;
-            FormName = FormCategory = FormDesc = FormCreated = string.Empty;
+            FormName = FormDesc = FormCreated = string.Empty;
+            FormCategories.Clear();
+            EditInfo = null;
             JustPublished = false;        // 需求 8：这张表单不再是「刚传完的那一张」了
             FormNameTouched = false;      // 需求 10：新的一张表单重新开始跟区名
             Bump();
@@ -208,7 +278,7 @@ namespace BlueprintHub.Workshop
             string author = IdentityKit.PlayerKey();
             EditBpId = BlueprintId.New(Guid.NewGuid(), author ?? string.Empty);
             if (!BlueprintId.IsValid(EditBpId)) EditBpId = string.Empty;
-            FormCategory = CatalogKit.IsKnownCategory(category) ? category : CatalogKit.CategoryIds[0];
+            SetCategories(new[] { category });
             Bump();
         }
 
@@ -216,11 +286,11 @@ namespace BlueprintHub.Workshop
         /// 打开一张**已有**蓝图的表单（详情页那颗「编辑」）。
         /// bpId 与 createdAt 沿用原来那份，所以重新生成的是同一张蓝图的更新版，不是多出一张新的（需求 2）。
         /// </summary>
-        public static void OpenForEdit(string bpId, string name, string category, string description, string createdAt)
+        public static void OpenForEdit(string bpId, string name, string[] categories, string description, string createdAt)
         {
             if (State == Phase.Busy) return;
             Reset();
-            if (!BlueprintId.IsValid(bpId)) { OpenNew(category); return; }
+            if (!BlueprintId.IsValid(bpId)) { OpenNew(categories == null || categories.Length == 0 ? null : categories[0]); return; }
             Editing = true;
             EditBpId = bpId;
             FormName = name ?? string.Empty;
@@ -228,10 +298,59 @@ namespace BlueprintHub.Workshop
             // 不置这一格的话，玩家点「编辑」进去再换个区，作者给这张蓝图起的名字会被区名顶掉 ——
             // 而「默认名跟着区名」这条只对新建的表单有意义。
             FormNameTouched = true;
-            FormCategory = CatalogKit.IsKnownCategory(category) ? category : CatalogKit.CategoryIds[0];
+            SetCategories(categories);
             FormDesc = description ?? string.Empty;
             FormCreated = createdAt ?? string.Empty;
+            EditInfo = ReadInfoFromMeta(bpId);
             Bump();
+        }
+
+        /// <summary>
+        /// 从 <c>drafts/&lt;bpId&gt;/meta.json</c> 或 <c>content/&lt;bpId&gt;/meta.json</c> 读「蓝图信息」那份数字。
+        /// 两处都可能（草稿还没下载 / 已下载的工坊蓝图），先草稿后内容；都没有就返回 null（界面显示「—」）。
+        /// 只读一次、只读一个文件，且 bpId 先过 <see cref="BlueprintId.IsValid"/> —— 界面来的字符串不当路径用。
+        /// </summary>
+        private static BlueprintInfo.Summary ReadInfoFromMeta(string bpId)
+        {
+            if (string.IsNullOrEmpty(bpId) || !BlueprintId.IsValid(bpId)) return null;
+            string[] dirs = { LocalLibrary.DraftOf(bpId), LocalLibrary.ContentOf(bpId) };
+            for (int i = 0; i < dirs.Length; i++)
+            {
+                try
+                {
+                    string text = LocalLibrary.ReadText(Path.Combine(dirs[i], "meta.json"));
+                    if (string.IsNullOrEmpty(text)) continue;
+                    JsonValue v;
+                    string err;
+                    if (!Json.TryParse(text, out v, out err) || !v.IsObject) continue;
+                    JsonValue c = v.Obj("counts");
+                    long pkg = 0L;
+                    JsonValue secs = v.Obj("sections");
+                    for (int k = 0; k < BpcCodec.kSectionNames.Length; k++)
+                        pkg += secs.Obj(BpcCodec.kSectionNames[k]).Long("bytes");
+                    BlueprintInfo.Summary s = BlueprintInfo.FromMeta(
+                        c.Num("roadsM"),     // 0.12.0 及更早的 meta 没有这一项 → 0（界面显示「—」那类 0 值由行判据处理）
+                        c.Long("buildings"), c.Long("props"), c.Long("trees"),
+                        c.Long("zones"), c.Long("segments"), c.Long("nodes"), pkg);
+                    foreach (JsonValue a in v.Arr("assets").A())
+                    {
+                        if (s.Assets.Count >= BlueprintInfo.MAX_ASSETS) { s.AssetsTruncated = true; break; }
+                        BlueprintInfo.Asset row = new BlueprintInfo.Asset();
+                        row.Name = a.Str("name");
+                        if (row.Name.Length == 0) row.Name = a.Str("prefabName");
+                        row.Kind = a.Str("kind", "other");
+                        long modId = a.Long("modId");
+                        row.ModName = a.Str("modName");
+                        row.ModId = modId > 0L ? modId.ToString(CultureInfo.InvariantCulture) : string.Empty;
+                        row.FromMod = modId > 0L || row.ModName.Length > 0;
+                        if (row.Name.Length == 0) continue;
+                        s.Assets.Add(row);
+                    }
+                    return s;
+                }
+                catch (Exception ex) { BlueprintHubMod.log.Warn("蓝图信息读 " + bpId + ": " + ex.GetType().Name); }
+            }
+            return null;
         }
 
         /// <summary>
@@ -254,8 +373,9 @@ namespace BlueprintHub.Workshop
                 string err;
                 if (!Json.TryParse(text, out v, out err) || !v.IsObject) return false;
                 JsonValue cats = v.Arr("categories");
-                string cat = cats.A().Count > 0 ? cats.At(0).S(string.Empty) : string.Empty;
-                OpenForEdit(bpId, v.Str("name"), cat, v.Str("description"), v.Str("createdAt"));
+                List<string> list = new List<string>();
+                foreach (JsonValue one in cats.A()) { string c = one.S(string.Empty); if (c.Length > 0) list.Add(c); }
+                OpenForEdit(bpId, v.Str("name"), list.ToArray(), v.Str("description"), v.Str("createdAt"));
                 return true;
             }
             catch (Exception ex)
@@ -413,38 +533,72 @@ namespace BlueprintHub.Workshop
             Bump();
         }
 
-        /// <summary>删过/挪过之后把副本文件名重排成 t0..tN：仓库里的顺序按这个文件名走，界面上拖完必须一致。</summary>
+        /// <summary>
+        /// 删过/挪过之后把副本文件名重排成 t0..tN：仓库里的顺序按这个文件名走，界面上拖完必须一致。
+        ///
+        /// <b>v0.13.0 需求 5 的根因就在这段里</b>。作者原话：「截图多张上传时左右调整顺序的小按钮没生效。」
+        /// 上一版逐张「直接改成目标名」，撞上两步顺序问题：
+        ///  · 交换 [A(叫 t0), B(叫 t1)] 时，第一步要把 B 改名成 t0 —— 而 t0 正被 A 占着，
+        ///    那里写的是「先删掉占位那份再挪」，删掉的正好是 **A 的内容**；
+        ///  · 接着第二张 A 从它原来的名字挪到 t1，于是 A 的图早就没了，两张指向互换过的内容。
+        /// 玩家看到的正是「点箭头，顺序没变 / 图变错了」。
+        ///
+        /// 正确做法是**两阶段改名**（经典的 rename cycle 解法）：
+        ///  ① 先把每一张挪到一个**本批次唯一**的临时名（绝对不会撞上任何现有文件）；
+        ///  ② 再从临时名挪到最终名 t0..tN。
+        /// 两阶段之间没有任何一步会覆盖别人的文件，于是交换、逆序、任意重排都对。
+        /// 任何一步失败（文件被 Cohtml 占着）就停下并保持名字与列表一致 —— 顺序错一帧，比丢一张图便宜。
+        /// </summary>
         private static void RenumberThumbs()
         {
+            if (Thumbs.Count == 0) return;
             string id = string.IsNullOrEmpty(EditBpId) ? "form" : LocalLibrary.SafeSegment(EditBpId);
+            string stamp = DateTime.UtcNow.Ticks.ToString(CultureInfo.InvariantCulture);
+
+            // ① 全部挪到唯一临时名。撞名的可能性来自同一毫秒的两次操作，所以再带一个计数器。
             for (int i = 0; i < Thumbs.Count; i++)
             {
-                // v0.10.0 审查 C10：逐张各包一层 try。原先整段共用一个 try，
-                // 一张挪不动（文件被 Cohtml 正显示着）就把后面所有张的重排一起放弃 ——
-                // 表现是「删了中间一张之后界面上的顺序和仓库里的顺序不一样」。
+                Shot s = Thumbs[i];
+                if (s == null || string.IsNullOrEmpty(s.File)) continue;
                 try
                 {
-                    Shot s = Thumbs[i];
-                    if (s == null || s.File.Length == 0) continue;
-                    string want = "shot-" + id + "-t" + i.ToString(CultureInfo.InvariantCulture) + s.Ext;
-                    if (string.Equals(Path.GetFileName(s.File), want, StringComparison.OrdinalIgnoreCase)) continue;
-                    string dst = Path.Combine(LocalLibrary.TempDir, want);
+                    string tmp = "shot-" + id + "-tmp" + stamp + "-" + i.ToString(CultureInfo.InvariantCulture) + s.Ext;
+                    string dst = Path.Combine(LocalLibrary.TempDir, tmp);
+                    if (File.Exists(dst)) { try { File.Delete(dst); } catch (Exception) { continue; } }
+                    File.Move(s.File, dst);
+                    s.File = dst;
+                }
+                catch (Exception ex)
+                {
+                    // 挪不动（正被显示）就**整批放弃**：半途重排会让列表顺序与文件名彻底对不上，
+                    // 那比「这次没挪动」糟得多。已经挪到临时名的那些在下面 ② 里仍会被安排到最终名。
+                    BlueprintHubMod.log.Warn("RenumberThumbs(tmp)[" + i + "]: " + ex.GetType().Name);
+                }
+            }
 
-                    // 目标位已经被占了：那一定是**另一张**截图的文件（名字里带序号，只有这一种来源）。
-                    // 原先这里写的是「删掉自己、把自己指向那个位置」⇒ 两张 Shot 同指一个文件，
-                    // 之后删掉其中一张会把另一张的图一起带走（C10 的原始症状）。
-                    // 现在按 Move 分支同一处理：先把占位那份删掉，再把自己的文件挪进去。
-                    // 删不动（正被显示）就什么都不动，维持原名 —— 顺序错一帧，比丢一张图便宜得多。
-                    if (File.Exists(dst))
+            // ② 临时名 → 最终名。目标位可能还躺着上一轮的旧文件（原先没挪走的），先删干净再挪。
+            for (int i = 0; i < Thumbs.Count; i++)
+            {
+                Shot s = Thumbs[i];
+                if (s == null || string.IsNullOrEmpty(s.File)) continue;
+                try
+                {
+                    string want = "shot-" + id + "-t" + i.ToString(CultureInfo.InvariantCulture) + s.Ext;
+                    string dst = Path.Combine(LocalLibrary.TempDir, want);
+                    if (string.Equals(Path.GetFileName(s.File), want, StringComparison.OrdinalIgnoreCase))
                     {
-                        try { File.Delete(dst); }
-                        catch (Exception) { continue; }
+                        s.Url = "coui://" + LocalLibrary.CoverHost + "/" + want;
+                        continue;
                     }
+                    if (File.Exists(dst)) File.Delete(dst);      // 只有本函数会产出这个名字，删它不会碰到别人的图
                     File.Move(s.File, dst);
                     s.File = dst;
                     s.Url = "coui://" + LocalLibrary.CoverHost + "/" + want;
                 }
-                catch (Exception ex) { BlueprintHubMod.log.Warn("RenumberThumbs[" + i + "]: " + ex.GetType().Name); }
+                catch (Exception ex)
+                {
+                    BlueprintHubMod.log.Warn("RenumberThumbs(final)[" + i + "]: " + ex.GetType().Name);
+                }
             }
         }
 
@@ -472,7 +626,7 @@ namespace BlueprintHub.Workshop
         /// 客户端没有任何能写公共仓库的凭据，这是定死的纪律，所以这里不存在「直接发到工坊」这条代码路径。
         /// </summary>
         /// <returns>空串 = 成功；否则是失败键（前端按它取词条）</returns>
-        public static string Save(Entity district, string name, string category, string description, bool publish)
+        public static string Save(Entity district, string name, string[] categories, string description, bool publish)
         {
             if (State == Phase.Busy) return "busy";
             State = Phase.Busy;
@@ -482,7 +636,7 @@ namespace BlueprintHub.Workshop
             Bump();
 
             string err;
-            try { err = Run(district, name, category, description, publish); }
+            try { err = Run(district, name, categories, description, publish); }
             catch (Exception ex)
             {
                 State = Phase.Failed;
@@ -501,14 +655,20 @@ namespace BlueprintHub.Workshop
         /// <summary>
         /// 现场采集 → 编码 → 落盘（+ 收件进来的图一起放进草稿）。返回空串 = 成功。
         /// </summary>
-        private static string Run(Entity district, string name, string category, string description, bool publish)
+        private static string Run(Entity district, string name, string[] categories, string description, bool publish)
         {
             name = (name ?? string.Empty).Trim();
             description = (description ?? string.Empty).Trim();
-            if (name.Length == 0) name = Editing && FormName.Length > 0 ? FormName : "Blueprint";
+            // v0.13.0 需求 5：**名称必填**（界面上的灰字占位是「必填」）。上一版空名字会兜底成 "Blueprint"，
+            // 于是玩家不填也能传上去一张全叫 Blueprint 的蓝图。现在空名字直接拒绝，并给一个专门的原因键 ——
+            // 界面据此把光标送回名称框，而不是把玩家扔回一句「上传失败」。
+            if (name.Length == 0) { State = Phase.Failed; Detail = "no-name"; return Detail; }
             if (name.Length > 48) name = name.Substring(0, 48);           // schema maxLength=48，超了截断而不是让 CI 打回
             if (description.Length > 2000) description = description.Substring(0, 2000);
-            if (!CatalogKit.IsKnownCategory(category)) category = CatalogKit.CategoryIds[0];
+
+            // v0.13.0 需求 1：类型是**一组**。去重、只留已知 id、至少一个；第一个当主类型（封面配色与目录主类）。
+            string[] cats = NormalizeCategories(categories);
+            string category = cats[0];
 
             string author = IdentityKit.PlayerKey();
             if (string.IsNullOrEmpty(author) || !BlueprintId.IsAuthorKey(author))
@@ -628,7 +788,7 @@ namespace BlueprintHub.Workshop
             d.AuthorName = AuthorName();
             d.Name = name;
             d.Description = description;
-            d.Category = category;
+            d.Categories = cats;
             d.DistrictName = cap.DistrictName;
             d.GameBuild = Shorten(UnityEngine.Application.version, 16);
             d.GeneratorVersion = Shorten(BlueprintHubMod.kVersion, 16);
@@ -904,9 +1064,16 @@ namespace BlueprintHub.Workshop
         /// 0.5.0 需求 8：结果缓存一份。这条以前是**每次 Build() 都 EnsureDirs + ReadAllText + JSON 解析**，
         /// 而 Build() 由 getter 在「seq 变了」时跑 —— 每下载一张封面、每拖一格透明度滑条都会 Bump，
         /// 一次拖滑条就是几十上百回主线程磁盘 IO。署名一辈子只变一次，没有理由跟着 UI 刷新走。
+        ///
+        /// <b>v0.13.0 需求 2：未登录时不生成、不落盘，返回空串。</b>
+        /// 作者原话「退出登录后用户id还是存在？用户id的信息也删掉啊，完全回到需要登录 paradox 账户界面之前的状态。」
+        /// 上一版退出时删掉了 author.json，可下一次 Build() 立刻走到这里、发现文件不在就**又造一个名字写回去** ——
+        /// 玩家看到的就是「退了又冒出个人数据」。署名是账号侧的东西，没有登录态就没有它。
         /// </summary>
         public static string AuthorName()
         {
+            // 未登录 = 没有署名（也不许顺手造一个写盘）。这条在读取之前判，缓存也不填。
+            if (!Platform.AccountKit.LoggedInNow) return string.Empty;
             string cached = s_AuthorName;
             if (!string.IsNullOrEmpty(cached)) return cached;
             try

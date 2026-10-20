@@ -60,6 +60,8 @@ namespace BlueprintHub.Workshop
             public long Props;
             public long Trees;
             public long Zones;
+            /// <summary>v0.13.0 需求 5/9：路网总长（米）。0.12.0 及更早的 meta 没这一项 → 0（界面显「—」）。</summary>
+            public double RoadsM;
             public readonly long[] SectionBytes = new long[BpcCodec.kSectionNames.Length];
             public readonly string[] SectionSha16 = new string[BpcCodec.kSectionNames.Length];
             public readonly List<AssetRow> Assets = new List<AssetRow>();
@@ -247,6 +249,7 @@ namespace BlueprintHub.Workshop
             d.Props = c.Long("props");
             d.Trees = c.Long("trees");
             d.Zones = c.Long("zones");
+            d.RoadsM = c.Num("roadsM");
 
             // sections 在 meta.json 里是**对象**（键 = 节名），面板要的是有序列表：顺序只认 BpcCodec 那一份常量
             JsonValue s = root.Obj("sections");

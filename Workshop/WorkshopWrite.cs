@@ -637,6 +637,22 @@ namespace BlueprintHub.Workshop
             // 删除成功：这张图从本地所有缓存里摘掉，别留一张点不开的卡（服务端那份由 Worker 打 tombstone）
             if (ok && it.Kind == KIND_DELETE) PurgeLocal(it.BpId);
 
+            // v0.13.0 需求 4：「我评论的」那一栏的账本只在**服务端收下之后**才记 ——
+            // 发失败不留痕，否则那一栏会长出「我根本没发出去过」的行（与点赞「只信服务器那份」同一条口径）。
+            if (ok && (it.Kind == KIND_COMMENT || it.Kind == KIND_REPLY))
+            {
+                try { MyComments.Note(it.BpId, it.Arg); }
+                catch (Exception ex) { BlueprintHubMod.log.Warn("my-comments note: " + ex.GetType().Name); }
+            }
+            // 我把最后一条评论删了：那一行没有「我说过什么」可讲了，从账本里摘掉。
+            // 服务端没告诉这里「还剩几条我的」，所以退一步按「删了一条就摘一行」——
+            // 再进详情页时评论区仍会显示真值，这一栏只是导航，宁可少一行也不留一句假的摘要。
+            if (ok && it.Kind == KIND_COMMENT_DEL)
+            {
+                try { MyComments.Forget(it.BpId); }
+                catch (Exception ex) { BlueprintHubMod.log.Warn("my-comments forget: " + ex.GetType().Name); }
+            }
+
             Notice(slug.Length > 0 ? slug : (ok ? "WRITE_OK" : "WRITE_REJECTED"), ok ? "ok" : "warn");
         }
 

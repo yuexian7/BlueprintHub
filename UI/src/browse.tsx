@@ -13,13 +13,40 @@ import { LArgs, Translate, prettyCount } from "./l10n";
  * 左栏：类型清单 + **选中那一类的定义说明**（需求 9）。
  * 说明放在清单下方而不是面板顶部：0.3.1 之前它是跟着标题走的，实机上那一行根本没显示出来，
  * 而且左栏本来就是「看名字选一类」的地方，定义紧贴名字列表才读得下去。
+ *
+ * <b>v0.13.0 需求 1：类型改成多选（点已选的 = 取消），「全部」是单选语义并用一条分隔线隔开。</b>
+ * 作者原话：「首页、我发布的蓝图、草稿箱的界面左侧的社区类型都可以多选（选全部当然只能单一，
+ * 把全部和下面的类型隔开来，加一条线之类的）。」
+ *  · 选中态由 C# 那格 `selected` 决定（前端不留第二份），点一下发 `cmd("cat", id)`，翻转在服务端；
+ *  · 「全部」仍然是 id=all：按它 = 清空整组选择（C# 的 SetCategory 就是这个语义），
+ *    所以它永远不会与下面那七颗同时亮着 —— 分隔线就是在视觉上把这条规则讲清楚。
  */
 export const SideBar = ({ st, t }: { st: UiState; t: Translate }) => {
   const descSlug = st.catDescSlug || "";
+  const all = st.categories.filter((c) => c.id === "all")[0];
+  const rest = st.categories.filter((c) => c.id !== "all");
+  // 两个本机池子（已下载 / 草稿箱）与工坊首页共用这一栏，但它们「只剩一个出口」：
+  // v0.13.0 需求 4：「草稿箱和已下载的蓝图的界面左下角都只显示『返回社区工坊』，不要显示另一个的按钮，
+  // 而且返回按钮的位置要一致。」—— 所以在这两屏里只画**那一颗**，位置固定在左栏最下面（同一个槽位）。
+  const inPool = !!(st.lib || st.drafts);
   return (
     <div className="bph-side">
       <div className="bph-side-h">{t("TYPE_TITLE")}</div>
-      {st.categories.map((cat) => (
+      {all ? (
+        <div
+          className={"bph-cat bph-cat-all" + (all.selected ? " bph-cat-on" : "")}
+          title={t("CAT_ALL_TIP")}
+          onClick={() => cmd("cat", "all")}
+        >
+          <span className="bph-cat-dot" style={{ background: CAT_COLOR[all.id] || C.accent }} />
+          <span className="bph-cat-name">{t(all.slug)}</span>
+          <span className="bph-cat-n">{all.count > 0 ? String(all.count) : ""}</span>
+        </div>
+      ) : null}
+      {/* 分隔线：作者点名「全部和下面的类型隔开来，加一条线之类的」。它不是装饰，是在讲一条规则：
+          上面那颗是单选（清空选择），下面这一组才是多选。 */}
+      <div className="bph-side-sep" />
+      {rest.map((cat) => (
         <div
           key={cat.id}
           className={"bph-cat" + (cat.selected ? " bph-cat-on" : "")}
@@ -28,6 +55,9 @@ export const SideBar = ({ st, t }: { st: UiState; t: Translate }) => {
         >
           <span className="bph-cat-dot" style={{ background: CAT_COLOR[cat.id] || C.accent }} />
           <span className="bph-cat-name">{cat.slug ? t(cat.slug) : cat.label}</span>
+          {/* 多选时选中态还要有一个**不只靠颜色**的标记：色弱玩家看不出蓝边（作者本轮没提，但这是同一处改动的自然要求）。
+              用一颗小勾（内联 SVG，不用字符实体 —— 0.3.x 起界面里不塞字符符号）。 */}
+          {cat.selected ? <CheckMark /> : null}
           <span className="bph-cat-n">{cat.count > 0 ? String(cat.count) : ""}</span>
         </div>
       ))}
@@ -42,22 +72,37 @@ export const SideBar = ({ st, t }: { st: UiState; t: Translate }) => {
           于是这两样本机内容就不能再藏在**个人页**里 —— 个人页未登录时整块是空的，
           草稿箱跟着进不去就说不通了。所以它与「已下载」并排钉在首页左下角，两者同构：
           点一下换数据源、进那一屏，卡片、筛选、分页全部复用同一套。
-          两颗互斥（C# 那边进一个清另一个），这里按 st.lib / st.drafts 各自显示选中态。 */}
-      <div className={"bph-lib" + (st.lib ? " bph-lib-on" : "")}
-        title={t(st.lib ? "BTN_BACK_TO_WORKSHOP" : "BTN_LIBRARY")}
-        onClick={() => cmd("lib")}>
-        {st.lib ? <IconBack size={15} color={C.accent} /> : <IconBox size={15} color={C.accent} />}
-        <span className="bph-lib-t">{t(st.lib ? "BTN_BACK_TO_WORKSHOP" : "BTN_LIBRARY")}</span>
-      </div>
-      <div className={"bph-lib bph-lib-drafts" + (st.drafts ? " bph-lib-on" : "")}
-        title={t("BTN_DRAFTBOX")}
-        onClick={() => cmd("draftsgo")}>
-        {st.drafts ? <IconBack size={15} color={C.accent} /> : <IconOutbox size={15} color={C.accent} />}
-        <span className="bph-lib-t">{t(st.drafts ? "BTN_BACK_TO_WORKSHOP" : "BTN_DRAFTBOX")}</span>
-      </div>
+          两颗互斥（C# 那边进一个清另一个），这里按 st.lib / st.drafts 各自显示选中态。
+
+          v0.13.0 需求 4：进了这两个池子之后**只留一颗返回键**（作者点名），而且位置与其他屏一致。 */}
+      {inPool ? (
+        <div className="bph-lib bph-lib-on" title={t("BTN_BACK_TO_WORKSHOP")} onClick={() => cmd("backshop")}>
+          <IconBack size={15} color={C.accent} />
+          <span className="bph-lib-t">{t("BTN_BACK_TO_WORKSHOP")}</span>
+        </div>
+      ) : (
+        <>
+          <div className="bph-lib" title={t("BTN_LIBRARY")} onClick={() => cmd("lib")}>
+            <IconBox size={15} color={C.accent} />
+            <span className="bph-lib-t">{t("BTN_LIBRARY")}</span>
+          </div>
+          <div className="bph-lib bph-lib-drafts" title={t("BTN_DRAFTBOX")} onClick={() => cmd("draftsgo")}>
+            <IconOutbox size={15} color={C.accent} />
+            <span className="bph-lib-t">{t("BTN_DRAFTBOX")}</span>
+          </div>
+        </>
+      )}
     </div>
   );
 };
+
+/** 选中那个小勾。内联 SVG —— 界面里不塞字符实体（Cohtml 的字体链不保证有 ✔）。 */
+const CheckMark = () => (
+  <svg className="bph-cat-check" width="10" height="10" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
+    <path d="M4 12.5 L9.5 18 L20 6.5" fill="none" stroke={C.accent} strokeWidth="3"
+      strokeLinecap="round" strokeLinejoin="round" />
+  </svg>
+);
 
 const Chevron = () => (
   <svg width="10" height="10" viewBox="0 0 24 24" style={{ marginLeft: "5rem" }} xmlns="http://www.w3.org/2000/svg">
@@ -191,12 +236,18 @@ const agoText = (t: Translate, it: ItemCard): string => {
  * `stopPropagation` 必须有：卡片整张都是「进详情」的点击区，冒泡上去就会变成
  * 「按删除的同时打开了详情页」。
  */
-export const Card = ({ it, t, lang, del }: { it: ItemCard; t: Translate; lang: string; del?: "mine" | "lib" }) => {
+export const Card = ({ it, t, lang, del, open }: {
+  it: ItemCard; t: Translate; lang: string;
+  del?: "mine" | "lib" | "draft";
+  /** v0.13.0 需求 4：草稿箱那一屏的卡片点开 = **回那张表单接着改**（不是详情页）。 */
+  open?: "detail" | "draft";
+}) => {
   const catColor = CAT_COLOR[((it.cats || "").split(",")[0] || "").trim()] || C.accent;
   const areaText = t(areaSlugFor(it), areaArgs(it));
   const nick = it.author || t("ANONYMOUS");
   return (
-    <div className="bph-card" onClick={() => cmd("detail", it.id)}>
+    <div className="bph-card" title={open === "draft" ? t("DRAFT_OPEN_TIP") : ""}
+      onClick={() => { if (open === "draft") cmd("upform", "draft:" + it.id); else cmd("detail", it.id); }}>
       <div className="bph-cover">
         {it.cover ? <img src={it.cover} alt="" /> : <CoverPlaceholder cats={it.cats || ""} id={it.id} />}
         <span className="bph-catbar" style={{ background: catColor }} />
@@ -207,10 +258,12 @@ export const Card = ({ it, t, lang, del }: { it: ItemCard; t: Translate; lang: s
             <IconDownload size={13} color={C.download} />
             <span className="bph-stat-n">{pretty(it.applies || 0, lang)}</span>
           </div>
+          {/* v0.13.0 需求 4：草稿按过「上传工坊」之后那枚「待上架」小标（0.8.0 需求 5 的同一句实话） */}
+          {it.queued ? <span className="bph-tag"><span>{t("DRAFT_QUEUED")}</span></span> : null}
           {/* v0.11.0 需求 1：删除。只有调用方给了 `del` 才画（首页工坊列表不给，删不动别人的东西）。 */}
           {del
             ? <button type="button" className="bph-del"
-              title={t(del === "mine" ? "DEL_TIP_MINE" : "DEL_TIP_LIB")}
+              title={t(del === "mine" ? "DEL_TIP_MINE" : del === "draft" ? "DEL_TIP_DRAFT" : "DEL_TIP_LIB")}
               onClick={(e) => { e.stopPropagation(); cmd("del", del + ":" + it.id); }}>
               <IconTrash size={13} />
             </button>
@@ -377,8 +430,14 @@ export const BrowseBody = ({ st, t }: { st: UiState; t: Translate }) => (
           <div className="bph-scroll">
             <div className="bph-grid">
               {/* v0.11.0 需求 1：只有「本机已下载」那一屏给删除（删的是自己盘上的副本）。
-                  工坊首页那张不给 —— 那不是我们的东西。 */}
-              {st.items.map((it) => <Card key={it.id} it={it} t={t} lang={st.lang} del={st.lib ? "lib" : undefined} />)}
+                  工坊首页那张不给 —— 那不是我们的东西。
+                  v0.13.0 需求 4：草稿箱那一屏同样给一颗红的 —— 作者原话「草稿箱界面的蓝图同样加个删除的红色按钮」。
+                  两处都只删本机那一份，语义不同但入口同形（`del` 的 where 段决定 C# 走哪条路）。 */}
+              {st.items.map((it) => (
+                <Card key={it.id} it={it} t={t} lang={st.lang}
+                  open={st.drafts ? "draft" : "detail"}
+                  del={st.drafts ? "draft" : st.lib ? "lib" : undefined} />
+              ))}
             </div>
           </div>
           <Pager st={st} t={t} />

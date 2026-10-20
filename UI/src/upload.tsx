@@ -1,5 +1,5 @@
 import React from "react";
-import { cmd, useUiState, type Shot, type UiState, type UploadViewState } from "./api";
+import { cmd, useUiState, type InfoAsset, type InfoRow, type Shot, type UiState, type UploadViewState } from "./api";
 import { useT } from "./l10n";
 import { C, IconClose, IconEye, IconLogo, IconRefresh, IconUpload, IconWarning } from "./icons";
 
@@ -10,21 +10,26 @@ import { C, IconClose, IconEye, IconLogo, IconRefresh, IconUpload, IconWarning }
  *  · **状态只在 C#**：这一块画的全是 `uploadview` 里发出来的东西（选了哪块地、收件进来几张图、
  *    表单填了什么）。前端不留第二份表单值 —— 0.3.x 的透明度就是因为两边各存一份才对不上的。
  *  · **蓝图与区无关**（需求 2）：这一屏只有「这块地采谁」，生成完不留下「这个区 = 这张蓝图」。
- *    要改内容就点这张卡的「编辑」重新进来；要换地就用「重新选择区域」下拉，选完立刻按新那块重算。
  *  · **句子全在词条里**：这里只发 slug 与数字（需求 6 的口径）。
  *
- * 图片是两条独立的路（需求 5 + v0.10.0 需求 12）：封面一张 + 截图若干，各自的按钮、各自的上限，
- * 点的都是**Windows 资源管理器**那一层（`Platform/NativeOpenDialog.cs`，封面单选、截图多选）。
- * 0.8.0 用游戏的 `DirectoryBrowserPanel`、0.9.0 用面板内自列截图目录，两条都不是资源管理器，
- * 作者实机看过之后点名换成现在这条 —— 于是 `shots` / `shotpick` / `shotcover` / `shotthumb`
- * 四条命令与那份面板内列表一起退场，`Workshop/ShotPicker.cs` 整个删掉。
- * 收件进来的图可以点开大图滚轮缩放（点第二下关），截图可以用 ◀ ▶ 调顺序 —— 顺序就是工坊详情页里的顺序。
+ * <b>v0.13.0 需求 5 把这一屏整个重排了</b>（作者原话逐条对着做）：
+ *  · 「『采集这块地』改成『区域名称』，先选中一个市辖区再上传这句话删掉，就显示区域名称就好了」
+ *    → 左栏那一排只留「区域名称 + 区名」，下面一行「面积 + 数据包大小」（作者：面积右边再加数据包大小）。
+ *  · 「下面的属性板块，标题改为『蓝图信息』，不要显示封面截图的文件大小什么的，你要显示蓝图的建筑数量、
+ *    道具数量、道路总长、树木数量等等，下面再列出所有资产清单」
+ *    → 原来那块「封面 2048 KB / 截图 7 · 6144 KB」整段撤掉，换成 C# 算好的 infoRows + 资产清单。
+ *  · 「蓝图名称不要默认填 blueprint 了，就默认灰色文字显示『必填』…简介后面的三个字（可留空）也这样放到输入框内」
+ *    → 名称与简介都用 placeholder，不再有「（可留空）」这种标签尾巴。
+ *  · 「重新选择区域下拉框展开的时候点外面区域都自动缩回去」→ 与面积/排序下拉同一套：一层透明遮罩。
+ *  · 「下面这一排4个按钮放到底部去」→ 抽成面板底部的固定页脚（`.bph-up-foot`）。
+ *  · 「截图多张上传时左右调整顺序的小按钮没生效」→ 根因在 C# 那侧的两阶段改名（见 UploadService.RenumberThumbs）；
+ *    这里顺手把两颗箭头做成**不在可拖拽区域里**，免得撞上 HTML5 的 dragstart（点了没反应）。
  */
 
-/** 面积数字：u 是玩家看得懂的单位（1u = 一个 8m×8m 格），超过 1 区块再补一句区块数。 */
-function areaText(du: number, tiles: string): string {
+/** 面积数字：u 是玩家看得懂的单位（1u = 一个 8m×8m 格）。 */
+function areaText(du: number): string {
   if (du <= 0) return "";
-  return tiles ? du + "u · " + tiles : du + "u";
+  return du + "u";
 }
 
 /** C# 发的是英文键（too-big / full / io），句子在这里按 slug 取。 */
@@ -34,24 +39,21 @@ function shotErrSlug(err: string): string {
   return "SHOT_FAIL";
 }
 
+/** 蓝图信息那一行：标签走词条 INFO_<K>，值与单位原样拼（数字由 C# 算好）。 */
+const InfoLine = ({ row, t }: { row: InfoRow; t: (k: string, a?: { [x: string]: string | number }) => string }) => {
+  const unit = row.u ? t("UNIT_" + row.u.toUpperCase()) : "";
+  return (
+    <div className="bph-info-cell">
+      <span className="bph-info-k">{t("INFO_" + row.k)}</span>
+      <span className="bph-info-v">{row.v + (unit ? " " + unit : "")}</span>
+    </div>
+  );
+};
+
 /**
- * 左边那块大图（0.9.0 需求 10 → **v0.11.0 需求 6**）：所选市辖区的**斜拍实拍**。
- *
- * 作者这一版的定案（原话）：「直接截一张斜拍视角的图当做上传界面的大图吧（刷新按钮就换个方向截一张，
- * 整个过程最好不要让玩家有感知，做不到就直接进入相机模式让玩家自己拍照，但你加个确定按钮来返回
- * 上传蓝图界面），玩家自己选择要不要当封面」。
- *
- * 于是这一格有四个态（C# 发英文键，句子在词典里）：
- *  · `none`   没选区 —— 说清楚要先选一块地；
- *  · `wait`   正在拍 —— 一句话，不留空白（拍摄是主线程上的一次离屏渲染，玩家会看到一瞬间）；
- *  · `ready`  出图了 —— 一张 PNG，右上角一颗「换一幅」（换个方位再截一张，转 72°）；
- *  · `manual` **自动拍不成，镜头已经留在斜拍位置** —— 亮出「用这一张 / 放弃」两颗按钮：
- *             玩家自己转视角、自己按「用这一张」落图；按「放弃」把镜头交还给他并回到自动路径。
- *             这一态是作者点名的那条兜底，必须有，否则自动拍失败时玩家只剩一块空白。
- *
- * 为什么是 `<img>` 而不是内联 SVG：这一版**没有任何 SVG 渲染**了 —— 图是游戏画面的真实截图，
- * 由 C# 侧离屏渲染 + EncodeToPNG 落进已挂成虚拟主机的 %TEMP%\BlueprintHub\。
- * 同一个 URL 同时喂给这里和「用这一张当封面」，所以「封面 = 左边这张」是同一个文件的同一个地址。
+ * 左边那块大图（v0.12.0 需求 6）：所选市辖区的 3D 矢量面貌图。
+ * 只有「还没算好 / 算好了 / 算不出来」三态 —— 矢量图不会「拍不成」，所以没有手动那一套。
+ * 画布与图本身都是 **16:9**（v0.13.0 需求 6），图的 viewBox 与容器 1:1，铺满不需要 object-fit。
  */
 const VizCanvas = (p: { uv: UploadViewState }) => {
   const t = useT();
@@ -61,8 +63,6 @@ const VizCanvas = (p: { uv: UploadViewState }) => {
   const [broken, setBroken] = React.useState(false);
   React.useEffect(() => { setBroken(false); }, [v.url, v.seed]);
   const ready = v.state === "ready" && !!v.url && !broken;
-  // v0.12.0 需求 6：手动拍摄那一整套（manual 态 + 「用这一张 / 放弃」两颗按钮）随截图路线退场了。
-  // 矢量图不会「拍不成」—— 只有「还没算好」与「算好了」两种，所以这里不再有第三个分支。
   return (
     <div className="bph-up-canvas">
       {ready
@@ -77,10 +77,7 @@ const VizCanvas = (p: { uv: UploadViewState }) => {
           </button>
         </>
         : <div className="bph-up-viz-wait">
-          {/* 三态各有各的话，别再退回一句「正在生成」：
-              none = 还没选区（C# 那边 ring 为空 ⇒ 根本没有图要画）；
-              failed = 画不出来（刚读档/区退化），给一颗重试；
-              其余 = 正在画。 */}
+          {/* 三态各有各的话：none = 还没选区；failed = 画不出来（给一颗重试）；其余 = 正在画。 */}
           <span>{v.state === "none" || v.state === "" ? t("VIZ_NONE")
             : v.state === "failed" ? t("VIZ_FAILED") : t("VIZ_WAIT")}</span>
           {v.state === "failed"
@@ -95,9 +92,7 @@ const VizCanvas = (p: { uv: UploadViewState }) => {
 };
 
 /**
- * 左右移那一颗的小箭头：画 SVG，不用「◀ ▶」这种字符。
- * 两个原因：① 本模组的纪律是界面里不塞字符实体（0.3.x 起 check-css 就钉着）；
- * ② U+25C0/U+25B6 在不少字体里是 emoji 表现形式，Cohtml 取的那套字体不一定有，缺字就是一个方块。
+ * 左右移那一颗的小箭头：画 SVG，不用「◀ ▶」这种字符（Cohtml 的字体链不保证有，缺字就是方块）。
  */
 const Tri = ({ left }: { left: boolean }) => (
   <svg width="11" height="11" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
@@ -108,13 +103,12 @@ const Tri = ({ left }: { left: boolean }) => (
 
 /**
  * 一张收件进来的图：缩略 + 删掉 + （截图才有）左右移 + （截图才有）拖拽换位。
- * 点开走大图（滚轮缩放），不在这个小格子里硬看。
  *
- * v0.11.0 需求 8：「截图可以拖动调换位置」。两条入口并存是有意的：
- *  · **拖**：HTML5 draggable，源下标放进**模块级**这一个变量（Cohtml 的 dataTransfer.setData/getData
- *    没保证，不能像桌面浏览器那样取回），drop 时算 from→to 发一条 `shotmove`；
- *  · ◀ ▶ 两颗小箭头：给拖不动的场合（触控板、残障辅助输入、或者就是没看见能拖）。
- *    两条路都走 C# 那一个 MoveThumb，所以不会出现「拖过去 A、按箭头却是 B」。
+ * v0.13.0 需求 5：「截图多张上传时左右调整顺序的小按钮没生效」。
+ * 根因在 C# 那侧（相邻改名互相覆盖，见 UploadService.RenumberThumbs），但这里也有一处会**吃掉点击**：
+ * 整个格子 `draggable` 时，Cohtml 在按下箭头按钮的那一刻可能先起一次 dragstart，
+ * 于是 click 永远不派发 —— 表现同样是「点了没反应」。
+ * 现在把 draggable 只挂在图片上（拖图换位照旧），底下那排按钮**不在拖拽区里**，点击就一定到手。
  */
 let dndFrom = -1;
 
@@ -133,10 +127,7 @@ const ShotCell = (p: {
   return (
     // 类名保持稳定（封面那格就是光一个 bph-shot）：verify-ui 有十二条断言按 `class="bph-shot"`
     // 这个**完整串**数格子的数量，多挂一个后缀类会让它们全部数成 0（改了样式却报「图没出来」）。
-    // 拖动的可见提示走属性选择器（见样式里 .bph-shot[draggable]）—— 不新增类名也能给到 cursor:move。
-    <div className={"bph-shot" + (over && !p.isCover ? " bph-shot-over" : "")}
-      draggable={!p.isCover}
-      onDragStart={drag}
+    <div className={"bph-shot" + (over ? " bph-shot-over" : "")}
       onDragOver={(e: any) => { if (p.isCover || dndFrom < 0) return; try { if (e && e.preventDefault) e.preventDefault(); } catch (err) { } setOver(true); }}
       onDragLeave={() => setOver(false)}
       onDrop={(e: any) => {
@@ -148,7 +139,9 @@ const ShotCell = (p: {
         // from == to（落在自己身上）= 什么都没做，C# MoveThumb 对 from==to 直接返回，不装作动了。
         if (from !== p.index) cmd("shotmove", from + ":" + p.index);
       }}>
-      <img className="bph-shot-img" src={p.shot.url} alt="" onClick={() => p.onZoom(p.shot.url)} />
+      <img className="bph-shot-img" src={p.shot.url} alt="" draggable={!p.isCover}
+        onDragStart={drag}
+        onClick={() => p.onZoom(p.shot.url)} />
       <div className="bph-shot-bar">
         {p.isCover
           ? <span className="bph-shot-tag">{t("SPEC_COVER")}</span>
@@ -176,11 +169,6 @@ const ShotCell = (p: {
  * 大图预览：滚轮缩放（需求 5）。
  * Cohtml 没有 CSS 的 `object-fit`，所以缩放全靠 transform: scale + 一个我们自己维护的倍率；
  * 再点一下任意处关闭 —— 与玩家在其他看图界面的习惯一致。
- *
- * 滚轮这里是**原生 addEventListener**而不是 React 的 onWheel：合成事件在 Cohtml 上只保证
- * 有标准 `wheel`，而 Cohtml 同时还在派发老的 `mousewheel`（游戏自己的缩放控件两种都听过）。
- * 只接一种的表现是「某些机器上滚轮没反应」，而这是玩家唯一能试出我们错的地方。
- * 两种都接、用同一个 handler，靠一次调用只算一步 —— 重复派发时后一次与前一次同号，就把它吃掉。
  */
 const Lightbox = (p: { url: string; onClose: () => void }) => {
   const [zoom, setZoom] = React.useState(1);
@@ -193,7 +181,6 @@ const Lightbox = (p: { url: string; onClose: () => void }) => {
     const step = (e: any) => {
       try {
         if (e && e.preventDefault) e.preventDefault();
-        // 归一化：deltaY 向下为正（放大取反），wheelDelta 向上为正
         const raw = typeof e.deltaY === "number" && e.deltaY !== 0 ? -e.deltaY : (e.wheelDelta || 0);
         if (!raw) return;
         const now = Date.now();
@@ -219,12 +206,19 @@ const Lightbox = (p: { url: string; onClose: () => void }) => {
   );
 };
 
-/** 「重新选择区域」那一列（需求 2）：点开才让 C# 扫一次存档，不在每帧的 JSON 里挂着几百个区名。 */
+/**
+ * 「重新选择区域」那一列（需求 2）：点开才让 C# 扫一次存档，不在每帧的 JSON 里挂着几百个区名。
+ *
+ * v0.13.0 需求 5：「下拉框展开的时候点外面区域都自动缩回去」。
+ * 做法与菜单条那两个下拉完全一致：展开时铺一层 position:fixed 的透明遮罩，点它就收起。
+ * 不用 blur 事件 —— Cohtml 里它的时序不稳（0.3.x 已经踩过，这条是当时换过来的理由）。
+ */
 const DistrictPicker = (p: { uv: UploadViewState; open: boolean; onToggle: () => void }) => {
   const t = useT();
   const list = p.uv.districts || [];
   return (
     <div className="bph-dpick">
+      {p.open ? <div className="bph-drop-scrim" onClick={p.onToggle} /> : null}
       <button type="button" className="bph-btn" onClick={() => {
         if (!p.open && (!list || list.length === 0)) cmd("districts");
         p.onToggle();
@@ -255,6 +249,7 @@ export const UploadBody = () => {
   const uv: UploadViewState = (st.uploadview || {
     editing: false, bpId: "", name: "", cat: "", desc: "", created: "",
     districtName: "", areaU: 0, tiles: "", ring: "",
+    infoReady: false, infoRows: [], infoAssets: [], infoAssetTotal: 0, infoAssetsMore: false,
     viz: { url: "", state: "none", seed: 0 },
     districts: [],
     cover: "", shots: [], shotMax: 7, coverMaxKb: 2048, shotMaxKb: 6144,
@@ -263,13 +258,7 @@ export const UploadBody = () => {
 
   const [pickOpen, setPickOpen] = React.useState(false);
   const [big, setBig] = React.useState("");
-  // v0.11.0 需求 8：「刚传成功」这一格**不在前端存**（判据 = uv.justPublished，C# 那份）。
-  // 以前这里是一个 React state 加两个 useEffect（看 toast 置真、看 uv.bpId 归假），两条都靠不住：
-  //  · toast 三秒二自己没了 ⇒ 那颗按钮会凭空消失，而它是个停留态不是一段动画；
-  //  · 传成功之后这一屏换的是一张**全新表单（新 bpId）**，第二条 effect 在同一帧就把刚置的真抹掉 ⇒ 一辈子出不来。
-  // v0.10.0 需求 12：这里原本还有一格 pickFor（面板内那份截图列表为哪个口开着）。
-  // 收件改走 Windows 资源管理器之后没有那一层了，也就没有「面板里再开一个选择界面」的状态要存。
-  // 表单值由 C# 发下来，输入框只在玩家改动时把新值写回 C#（失焦 / 打字都算；打字用 onChange 但只发 Cmd，不本地攒）
+  // 表单值由 C# 发下来，输入框只在玩家改动时把新值写回 C#（失焦 / 打字都算）。
   const [name, setName] = React.useState(uv.name || "");
   const [desc, setDesc] = React.useState(uv.desc || "");
   React.useEffect(() => { setName(uv.name || ""); }, [uv.name]);
@@ -277,12 +266,22 @@ export const UploadBody = () => {
 
   const shots: Shot[] = uv.shots || [];
   const signed = uv.loggedIn === "1";
-  const cat = uv.cat || "residential";
-  // 左边那张图出好了才让「和3D面貌图一样」可按（C# 那条命令要的正是这一份文件的路径）
+  // v0.13.0 需求 1：类型是多选，C# 用 ',' 拼。
+  const cats: string[] = (uv.cat || "").split(",").filter((x) => x.length > 0);
+  const catOn = (id: string) => cats.indexOf(id) >= 0;
+  const toggleCat = (id: string) => {
+    const next = catOn(id) ? cats.filter((c) => c !== id) : cats.concat([id]);
+    // 至少留一个：全取消等于「没有类型」，而 schema 的 categories 是 minItems 1。
+    // 与其让玩家连点到一个必然失败的提交，不如在这里就挡住（C# 那边也会兜回住宅区）。
+    if (next.length === 0) return;
+    syncForm(name, next.join(","), desc);
+  };
+  // 左边那张图出好了才让「直接用3D矢量图」可按（C# 那条命令要的正是这一份文件的路径）
   const vizReady = !!(uv.viz && uv.viz.state === "ready" && uv.viz.url);
-  // 只有点「保存至草稿箱 / 上传工坊」才真的生成；输入框失焦与换类型走 "form"（只把值存回 C#，不产出草稿）
-  const submit = (mode: string) => cmd("submit", mode + "|" + name + "|" + cat + "|" + desc);
-  const sync = () => submit("form");
+  // 只有点「保存至草稿箱 / 上传工坊」才真的生成；输入框失焦与换类型走 "form"（只把值存回 C#，不产出草稿）。
+  // 第三段是**逗号分隔的一组类型**（v0.13.0 需求 1）—— C# 那边按 ',' 切，空项丢掉。
+  const submit = (mode: string) => cmd("submit", mode);
+  const syncForm = (n: string, c: string, d: string) => cmd("submit", "form|" + n + "|" + c + "|" + d);
 
   return (
     <div className="bph-upload">
@@ -291,140 +290,149 @@ export const UploadBody = () => {
         {uv.editing && uv.created ? <span className="bph-when">{uv.created}</span> : null}
       </div>
 
-      {/* 标题在这一屏的**上面**，下面才是「图 2/3 + 表单 1/3」那一行 ——
-          原来三个块并排放在同一个 flex row 里，标题被挤到只剩几个字宽（0.8.0 实拍） */}
       <div className="bph-up-cols">
+        {/* ---------- 左：大图 + 区域名称/面积/数据包 + 蓝图信息 ---------- */}
         <div className="bph-up-left">
-        <VizCanvas uv={uv} />
-        <div className="bph-up-facts">
-          <span className="bph-up-fk">{t("DUPLOAD_DISTRICT")}</span>
-          <span className="bph-up-fv">{uv.districtName || t("DUPLOAD_NONE")}</span>
-          <span className="bph-up-fk">{t("AREA_TITLE")}</span>
-          <span className="bph-up-fv">{areaText(uv.areaU, uv.tiles)}</span>
-          {/* v0.10.0 需求 9：「重新选择区域」从**自己单独一排**挪进这一排的右端。
-              原来那一行只有颗按钮，左边是面积数字、右边空一大片，看着像漏了一块；
-              挪进来之后它就在它要改的那两个数旁边 —— 动作与对象同一排，也少占一列竖向空间。 */}
-          <div className="bph-spacer" />
-          <DistrictPicker uv={uv} open={pickOpen} onToggle={() => setPickOpen(!pickOpen)} />
-        </div>
-        {uv.missing && parseInt(uv.missing, 10) > 0
-          ? <div className="bph-warn-line"><IconWarning size={13} /><span>{t("DUPLOAD_PARTIAL", { n: uv.missing })}</span></div>
-          : null}
-        <div className="bph-spec">
-          <div className="bph-spec-h"><span>{t("SPEC_TITLE")}</span></div>
-          {/* 上限的两个 KB 数与「最多几张」都由 C# 发（UploadService 的三个常量），
-              这里只把词接上 —— 数字写死在句子里，改常量时界面就会开始说谎。 */}
-          <div className="bph-spec-l"><span>{t("SPEC_COVER") + " · " + uv.coverMaxKb + " KB"}</span></div>
-          <div className="bph-spec-l"><span>{t("SPEC_SHOTS") + " · " + uv.shotMax + " · " + uv.shotMaxKb + " KB"}</span></div>
-          <div className="bph-spec-l"><span>{t("SPEC_RATIO")}</span></div>
-        </div>
-        </div>      {/* /bph-up-left */}
-
-        <div className="bph-up-right">
-        <div className="bph-form">
-          <label className="bph-form-label"><span>{t("DUPLOAD_NAME_LABEL")}</span></label>
-          <input className="bph-input" type="text" value={name} maxLength={64}
-            onChange={(e: any) => setName(e && e.target ? e.target.value : "")}
-            onBlur={sync} />
-
-          <label className="bph-form-label"><span>{t("DUPLOAD_CAT_LABEL")}</span></label>
-          <div className="bph-chips">
-            {(st.categories || []).filter((c) => c.id !== "all").map((c) => (
-              <button key={c.id} type="button"
-                className={c.id === cat ? "bph-chip bph-chip-on" : "bph-chip"}
-                onClick={() => { cmd("submit", "form|" + name + "|" + c.id + "|" + desc); }}>
-                <span>{t(c.slug)}</span>
-              </button>
-            ))}
+          <VizCanvas uv={uv} />
+          {/* v0.13.0 需求 5：这一排只有「区域名称 + 名字」，下面一行是「面积 + 数据包」。
+              作者点名删掉的「先选中一个市辖区再上传」不再出现 —— 从区面板/草稿箱进来时区名早就有了。 */}
+          <div className="bph-up-facts">
+            <span className="bph-up-fk">{t("DUPLOAD_DISTRICT")}</span>
+            <span className="bph-up-fv">{uv.districtName || "—"}</span>
+            <span className="bph-up-fk">{t("AREA_TITLE")}</span>
+            <span className="bph-up-fv">{areaText(uv.areaU) || "—"}</span>
+            <div className="bph-spacer" />
+            <DistrictPicker uv={uv} open={pickOpen} onToggle={() => setPickOpen(!pickOpen)} />
           </div>
+          {uv.missing && parseInt(uv.missing, 10) > 0
+            ? <div className="bph-warn-line"><IconWarning size={13} /><span>{t("DUPLOAD_PARTIAL", { n: uv.missing })}</span></div>
+            : null}
 
-          <label className="bph-form-label"><span>{t("DUPLOAD_DESC_LABEL")}</span></label>
-          <textarea className="bph-textarea" value={desc} maxLength={2000}
-            onChange={(e: any) => setDesc(e && e.target ? e.target.value : "")}
-            onBlur={sync} />
-
-          <label className="bph-form-label"><span>{t("SPEC_COVER")}</span></label>
-          <div className="bph-shots">
-            {uv.cover
-              ? <ShotCell shot={{ url: uv.cover, bytes: 0 }} index={0} total={1} isCover
-                onZoom={(u: string) => setBig(u)} />
-              : <button type="button" className="bph-shot-add"
-                onClick={() => cmd("shotfiles", "1")}>
-                <IconUpload size={16} /><span>{t("SHOT_PICK_COVER")}</span>
-              </button>}
-            {/* 0.9.0 需求 10：「和3D面貌图一样」—— 封面就用左边那张。
-                存在的理由：玩家已经有一张自己满意的脸貌图了，再去翻截图目录找一张图裁成封面
-                纯属重复劳动。按下去走的是同一个文件，所以两边永远一模一样。
-                图还没出来时禁用并写明原因，不给一颗按了没反应的按钮。 */}
-            <button type="button" className="bph-shot-add bph-shot-add-viz"
-              disabled={!vizReady}
-              title={vizReady ? t("COVER_AS_VIZ") : t("VIZ_WAIT")}
-              onClick={() => cmd("coverviz")}>
-              <IconLogo size={16} /><span>{t("COVER_AS_VIZ")}</span>
-            </button>
-          </div>
-
-          <label className="bph-form-label"><span>{t("SPEC_SHOTS")}</span></label>
-          <div className="bph-shots">
-            {shots.map((s, i) => (
-              <ShotCell key={s.url + i} shot={s} index={i} total={shots.length} isCover={false}
-                onZoom={(u: string) => setBig(u)} />
-            ))}
-            {shots.length < (uv.shotMax || 7)
-              ? <button type="button" className="bph-shot-add"
-                onClick={() => cmd("shotfiles", "0")}>
-                <IconUpload size={16} /><span>{t("SHOT_PICK")}</span>
-              </button>
+          {/* v0.13.0 需求 5：「属性板块，标题改为『蓝图信息』」—— 作者点名不要封面/截图的文件大小，
+              要的是建筑数量、道具数量、道路总长、树木数量这些**这张蓝图里有什么**的数字，再往下是资产清单。 */}
+          <div className="bph-spec">
+            <div className="bph-spec-h"><span>{t("INFO_TITLE")}</span></div>
+            {uv.infoReady && (uv.infoRows || []).length > 0
+              ? <div className="bph-info-grid">
+                {(uv.infoRows || []).map((r) => <InfoLine key={r.k} row={r} t={t as any} />)}
+              </div>
+              : <div className="bph-spec-l"><span>{t("INFO_WAIT")}</span></div>}
+            {(uv.infoAssets || []).length > 0
+              ? <>
+                <div className="bph-spec-l bph-assets-h">
+                  <span>{t("DETAIL_ASSETS", { n: String(uv.infoAssetTotal || (uv.infoAssets || []).length) })}</span>
+                </div>
+                <div className="bph-assets">
+                  {(uv.infoAssets || []).map((a: InfoAsset, i: number) => (
+                    <span key={i} className={"bph-asset" + (a.fromMod ? " bph-asset-mod" : "")}
+                      title={a.fromMod ? t("ASSET_MOD_TIP", { name: a.mod || a.kind }) : a.kind}>
+                      {a.name}
+                    </span>
+                  ))}
+                  {uv.infoAssetsMore ? <span className="bph-asset bph-dim">+</span> : null}
+                </div>
+              </>
               : null}
           </div>
-          {uv.shotErr ? <div className="bph-warn-line"><IconWarning size={13} /><span>{t(shotErrSlug(uv.shotErr))}</span></div> : null}
         </div>
 
-        <div className="bph-form-foot">
-          <button type="button" className="bph-btn" onClick={() => cmd("back")}>
-            <span>{t("BTN_BACK")}</span>
-          </button>
-          {/* v0.11.0 需求 9：预览 / 测试一下 —— 把这张表单按当前内容落到草稿目录，然后**关掉模组面板**
-              在游戏里真的生成一遍，右键或 ESC 退出（面板自动回来）。玩家上传之前就能看见效果，
-              不用先存草稿箱再跑去别处找它。
-              它不替代「保存到草稿箱」：预览那一份是临时的，退出时删掉（C# 侧 m_PreviewTempDraft）。 */}
-          <button type="button" className="bph-btn bph-btn-preview" title={t("PREVIEW_TIP")}
-            onClick={() => cmd("preview", "")}>
-            <IconEye size={13} /><span>{t("BTN_PREVIEW")}</span>
-          </button>
-          <div className="bph-spacer" />
-          <button type="button" className="bph-btn" onClick={() => submit("draft")}>
-            <span>{t("BTN_SAVE_DRAFT")}</span>
-          </button>
-          <button type="button" className="bph-btn bph-btn-main"
-            disabled={!signed}
-            title={signed ? "" : t("NEED_LOGIN_UPLOAD")} onClick={() => submit("publish")}>
-            <span>{t("BTN_PUBLISH")}</span>
-          </button>
-          {/* v0.11.0 需求 8 的原话：「上传成功之后按钮往右移动，给后面的上传留位置」。
-              做法 = 传成功之后**最右边多出一颗**「再传一张」（bph-form-foot-end 把它顶到最右端之外，
-              中间那段空就是「给后面的上传留的位置」），而原来那四颗一颗不少。
-              为什么不能把「上传工坊」替换掉：替换了玩家就传不了第二张 ——
-              他在这张空表单上打字、加截图，按下去的那颗却写着「再传一张」，第二张永远传不出去。
-              判据是 C# 那一格 UploadService.JustPublished（不是前端看 toast 自己记，理由写在那个字段的注释里）。 */}
-          {uv.justPublished
-            ? <button type="button" className="bph-btn bph-btn-main bph-form-foot-end"
-              title={t("UP_AGAIN_TIP")} onClick={() => cmd("upform", "")}>
-              <IconUpload size={13} /><span>{t("BTN_UPLOAD_AGAIN")}</span>
-            </button>
-            : null}
+        {/* ---------- 右：表单 ---------- */}
+        <div className="bph-up-right">
+          <div className="bph-form">
+            {/* v0.13.0 需求 5：名称不再默认 "Blueprint"，空值是灰字「必填」；简介的「（可留空）」也搬进输入框。
+                两者都用真正的 placeholder —— 它天然就是「点了变成光标」的行为。 */}
+            <label className="bph-form-label"><span>{t("DUPLOAD_NAME_LABEL")}</span></label>
+            <input className="bph-input" type="text" value={name} maxLength={64}
+              placeholder={t("DUPLOAD_NAME_PH")}
+              onChange={(e: any) => setName(e && e.target ? e.target.value : "")}
+              onBlur={() => syncForm(name, uv.cat || "", desc)} />
+
+            {/* v0.13.0 需求 1：社区类型多选（标题尾部的「（可多选）」在词条里）。 */}
+            <label className="bph-form-label"><span>{t("DUPLOAD_CAT_LABEL_MULTI")}</span></label>
+            <div className="bph-chips">
+              {(st.categories || []).filter((c) => c.id !== "all").map((c) => (
+                <button key={c.id} type="button"
+                  className={catOn(c.id) ? "bph-chip bph-chip-on" : "bph-chip"}
+                  onClick={() => toggleCat(c.id)}>
+                  <span>{t(c.slug)}</span>
+                </button>
+              ))}
+            </div>
+
+            <label className="bph-form-label"><span>{t("DUPLOAD_DESC_LABEL")}</span></label>
+            <textarea className="bph-textarea" value={desc} maxLength={2000}
+              placeholder={t("DUPLOAD_DESC_PH")}
+              onChange={(e: any) => setDesc(e && e.target ? e.target.value : "")}
+              onBlur={() => syncForm(name, uv.cat || "", desc)} />
+
+            <label className="bph-form-label"><span>{t("SPEC_COVER")}</span></label>
+            <div className="bph-shots">
+              {uv.cover
+                ? <ShotCell shot={{ url: uv.cover, bytes: 0 }} index={0} total={1} isCover
+                  onZoom={(u: string) => setBig(u)} />
+                : <button type="button" className="bph-shot-add"
+                  onClick={() => cmd("shotfiles", "1")}>
+                  <IconUpload size={16} /><span>{t("SHOT_PICK_COVER")}</span>
+                </button>}
+              <button type="button" className="bph-shot-add bph-shot-add-viz"
+                disabled={!vizReady}
+                title={vizReady ? t("COVER_AS_VIZ") : t("VIZ_WAIT")}
+                onClick={() => cmd("coverviz")}>
+                <IconLogo size={16} /><span>{t("COVER_AS_VIZ")}</span>
+              </button>
+            </div>
+
+            <label className="bph-form-label"><span>{t("SPEC_SHOTS")}</span></label>
+            <div className="bph-shots">
+              {shots.map((s, i) => (
+                <ShotCell key={s.url + i} shot={s} index={i} total={shots.length} isCover={false}
+                  onZoom={(u: string) => setBig(u)} />
+              ))}
+              {shots.length < (uv.shotMax || 7)
+                ? <button type="button" className="bph-shot-add"
+                  onClick={() => cmd("shotfiles", "0")}>
+                  <IconUpload size={16} /><span>{t("SHOT_PICK")}</span>
+                </button>
+                : null}
+            </div>
+            {uv.shotErr ? <div className="bph-warn-line"><IconWarning size={13} /><span>{t(shotErrSlug(uv.shotErr))}</span></div> : null}
+          </div>
         </div>
-        {/* 0.9.0 需求 4：他问过「填到一半关掉面板，写的东西还在不在」—— 这一版答案是「在」
-            （前端关面板不再卸载那一棵树），但光做到不够，得在原地告诉玩家一声。 */}
-        <div className="bph-form-note"><span>{t("UP_KEEP_NOTE")}</span></div>
-      </div>      {/* /bph-up-right */}
-      </div>      {/* /bph-up-cols —— 标题在上面，这一行才是图 2/3 + 表单 1/3 */}
+      </div>
+
+      {/* v0.13.0 需求 5：「下面这一排4个按钮放到底部去」。
+          四颗按钮原来贴在右栏表单底下（跟着滚动区跑），现在钉在面板底部，与列表页的分页条同一层。
+          「刚传成功」之后最右边多出来的那一颗仍在最右 —— 写法与 0.11.0 一致（给它一个把中间顶开的空档）。 */}
+      <div className="bph-up-foot">
+        <button type="button" className="bph-btn" onClick={() => cmd("back")}>
+          <span>{t("BTN_BACK")}</span>
+        </button>
+        <button type="button" className="bph-btn bph-btn-preview" title={t("PREVIEW_TIP")}
+          onClick={() => cmd("preview", "")}>
+          <IconEye size={13} /><span>{t("BTN_PREVIEW")}</span>
+        </button>
+        <div className="bph-spacer" />
+        <span className="bph-form-note"><span>{t("UP_KEEP_NOTE")}</span></span>
+        <button type="button" className="bph-btn" onClick={() => submit("draft|" + name + "|" + (uv.cat || "") + "|" + desc)}>
+          <span>{t("BTN_SAVE_DRAFT")}</span>
+        </button>
+        <button type="button" className="bph-btn bph-btn-main"
+          disabled={!signed}
+          title={signed ? "" : t("NEED_LOGIN_UPLOAD")}
+          onClick={() => submit("publish|" + name + "|" + (uv.cat || "") + "|" + desc)}>
+          <span>{t("BTN_PUBLISH")}</span>
+        </button>
+        {uv.justPublished
+          ? <button type="button" className="bph-btn bph-btn-main bph-form-foot-end"
+            title={t("UP_AGAIN_TIP")} onClick={() => cmd("upform", "")}>
+            <IconUpload size={13} /><span>{t("BTN_UPLOAD_AGAIN")}</span>
+          </button>
+          : null}
+      </div>
 
       {/* 大图那一层在 .bph-up-cols **外面**：它是 position:fixed 的整屏遮罩，
           放进左右栏里会被栏目的 overflow 裁掉（Cohtml 与浏览器都一样） */}
       {big ? <Lightbox url={big} onClose={() => setBig("")} /> : null}
-      {/* v0.10.0 需求 12：这里原本还要挂一层面板内截图选择器（ShotPickerPanel）。
-          选图改走 Windows 资源管理器 —— 那一层是**操作系统**的窗口，不由我们画，也就不占这一行的 DOM。 */}
     </div>
   );
 };

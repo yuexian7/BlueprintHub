@@ -240,6 +240,37 @@ namespace BlueprintHub.Tests
                       && one[i].Length == two[i].Length,
                     "同输入必同字节，否则内容寻址没有意义：" + one[i].Section);
 
+            // ---- v0.13.0 需求 5：**不编码也能算出数据包大小** ----
+            // 上传页要在玩家点进来的那一帧显示「数据包大小」，而真的编码一次要为五节各分配一条几 MB 的数组。
+            // 所以 BpcCodec.Measure 用定长记录的算术精确算长度；这里钉住「算的 == 编的」，逐字节。
+            long measured = BpcCodec.Measure(c);
+            long encoded = 0L;
+            for (int i = 0; i < one.Length; i++) encoded += one[i].Length;
+            Check(measured == encoded, "估算的数据包大小必须等于真实编码长度（" + measured + " vs " + encoded + "）");
+            long sectionSum = 0L;
+            for (int i = 0; i < one.Length; i++) sectionSum += BpcCodec.MeasureSection(c, i);
+            Check(sectionSum == encoded, "逐节估算之和也等于真实长度（改任何一张表的布局都会当场红）");
+            Check(BpcCodec.Measure(null) == 0L && BpcCodec.MeasureSection(null, 0) == 0L, "空模型 = 0 字节，不抛");
+
+            // 需求 5/9：蓝图信息那几个数从同一份模型算，详情页与上传页共用 BlueprintInfo
+            Bpc.BlueprintInfo.Summary info = Bpc.BlueprintInfo.FromModel(c, measured);
+            Check(info.Buildings == 1 && info.Props == 0 && info.Trees == 0,
+                "蓝图信息：建筑/道具/树分开数（采集侧的 Kind 决定，不在界面上猜）");
+            Check(Math.Abs(info.RoadsM - 100d) < 0.001d, "蓝图信息：道路总长按路段真实长度累加（100m）");
+            Check(info.PackageBytes == measured, "蓝图信息：数据包大小 = 编码长度");
+            Check(info.Assets.Count == 2 && info.Assets[0].Name == "FineMall", "蓝图信息：资产清单照抄采集侧那张表");
+            Check(Bpc.BlueprintInfo.Rows(info).Count >= 6, "蓝图信息行数够（建筑/道具/树/路长/路段/功能区/数据包）");
+            // v0.13.0：数字与单位必须是**同一个判据**。上一版分开算，999.6m 会写出「1000 m」（米档却显示四舍五入后的千位）。
+            // 现在先归一成整米（999.6 → 1000）再判档，于是它是 km 档、显示「1.0」。
+            Check(Bpc.BlueprintInfo.RoadLength(999.6) == "1.0" && Bpc.BlueprintInfo.RoadIsKm(999.6),
+                "路长：999.6m 归一成 1000m 后走 km 档，数字与单位同源（不再写出「1000 m」那种自相矛盾）");
+            Check(Bpc.BlueprintInfo.RoadLength(999.4) == "999" && !Bpc.BlueprintInfo.RoadIsKm(999.4),
+                "路长：999.4m 归一成 999m，仍是米档");
+            Check(Bpc.BlueprintInfo.RoadLength(860.4) == "860" && !Bpc.BlueprintInfo.RoadIsKm(860.4), "路长：不足 1km 写米");
+            Check(Bpc.BlueprintInfo.Bytes(0) == "0" && Bpc.BlueprintInfo.ByteUnit(0) == 0, "字节：0 也说得出来");
+            Check(Bpc.BlueprintInfo.Bytes(2048) == "2" && Bpc.BlueprintInfo.ByteUnit(2048) == 1, "字节：KB 档");
+            Check(Bpc.BlueprintInfo.ByteUnit(3 * 1048576L) == 2, "字节：MB 档");
+
             int code;
             List<BpcCodec.CapturedTable> nets = BpcCodec.Decode(one[1].Bytes, out code);
             Check(code == 1 && nets.Count == 3, "nets 节解出三张表：node / edge / curve");
@@ -430,7 +461,7 @@ namespace BlueprintHub.Tests
             d.AuthorName = "1234567890";
             d.Name = "测试蓝图";
             d.Description = "一行说明";
-            d.Category = "transit";
+            d.Categories = new[] { "transit" };
             d.DistrictName = "江畔区";
             d.GeneratorVersion = "0.4.0";
             d.Model = c;
@@ -490,7 +521,7 @@ namespace BlueprintHub.Tests
                 d.AuthorName = "离线夹具";
                 d.Name = "夹具·枢纽";
                 d.Description = "t3 --draft 造的离线夹具，只用来验投递链。";
-                d.Category = "transit";
+                d.Categories = new[] { "transit" };
                 d.DistrictName = "夹具区";
                 d.GameBuild = "0.0.0-offline";
                 d.GeneratorVersion = "t3-draft";
@@ -512,7 +543,7 @@ namespace BlueprintHub.Tests
                     n++;
                     bytes += s.Bytes == null ? 0L : s.Bytes.Length;
                 }
-                File.WriteAllText(Path.Combine(dir, "preview", "cover.svg"), CoverSvg.Build(c, d.Category, d.Name));
+                File.WriteAllText(Path.Combine(dir, "preview", "cover.svg"), CoverSvg.Build(c, d.Categories[0], d.Name));
                 Console.WriteLine(dir);
                 Console.Error.WriteLine("  分节 " + n + " 个 / 分节合计 " + bytes + " 字节 / meta 与封面已就位");
                 return 0;
@@ -599,17 +630,34 @@ namespace BlueprintHub.Tests
             Check(!BrowseKit.CategoryMatches(all[0], "transit"), "分类：不命中");
             Check(BrowseKit.CategoryMatches(all[0], "all") && BrowseKit.CategoryMatches(all[0], ""), "分类：空/all 放行一切");
 
-            BrowseKit.Query q = new BrowseKit.Query { Category = "public_service", Area = "all", Sort = "weekly", Page = 1 };
+            BrowseKit.Query q = new BrowseKit.Query { Categories = new[] { "public_service" }, Area = "all", Sort = "weekly", Page = 1 };
             BrowseKit.Result r = BrowseKit.Run(all, q);
             Check(r.Total == 2, "按公共服务区筛 → 2 张（多分类条目也要出现）");
 
-            q.Category = "transit";
+            q.Categories = new[] { "transit" };
             Check(BrowseKit.Run(all, q).Total == 1, "交通枢纽区独立成档（0.4.0 把公共区一分为二）");
 
-            q.Category = "bogus-class";
+            q.Categories = new[] { "bogus-class" };
             Check(BrowseKit.Run(all, q).Total == 0, "未知分类就是 0 张：读侧不猜作者想筛什么");
 
-            q = new BrowseKit.Query { Category = "", Area = "small", Sort = "weekly", Page = 1 };
+            // ---- v0.13.0 需求 1：社区类型**多选** ----
+            // 作者原话「社区类型可以多选」。语义 = 筛选器取**并集**（任一类命中即出现），
+            // 不是「必须同时属于这几类」（那种一张都筛不出来）。
+            q.Categories = new[] { "transit", "public_service" };
+            int union = BrowseKit.Run(all, q).Total;
+            Check(union == r.Total + BrowseKit.Run(all, new BrowseKit.Query { Categories = new[] { "transit" }, Area = "all", Sort = "weekly", Page = 1 }).Total,
+                "多选取并集：交通枢纽 + 公共服务 的总数 = 两类各自命中数之和（夹具里不重叠）");
+            q.Categories = new[] { "transit", "park" };
+            Check(BrowseKit.Run(all, q).Total > 0, "多选取并集：只要命中其中之一就进结果");
+            q.Categories = new string[0];
+            Check(BrowseKit.Run(all, q).Total == all.Count, "一个都没选 = 全部（「全部」不是集合成员，而是空集合）");
+            q.Categories = new[] { "all", "transit" };
+            Check(BrowseKit.Run(all, q).Total == all.Count, "集合里混进 all 也当全部放行（防脏数据把列表筛空）");
+            Check(BrowseKit.CategoryMatches(all[0], new string[0]) && BrowseKit.CategoryMatches(all[0], (string[])null),
+                "多选匹配：空集合/null 放行一切");
+            q.Categories = new[] { "public_service" };
+
+            q = new BrowseKit.Query { Categories = new string[0], Area = "small", Sort = "weekly", Page = 1 };
             r = BrowseKit.Run(all, q);
             Check(r.Total == 1 && r.Items[0].Id == "b1", "面积档 small：500u 的 b1 是这份夹具里唯一落进 <2000u 的那一张");
             Check(BrowseKit.Tiles(500000L, CatalogKit.TILE_AREA_M2) == 1 && BrowseKit.Tiles(900000L, CatalogKit.TILE_AREA_M2) == 2,
@@ -618,7 +666,7 @@ namespace BlueprintHub.Tests
             q.Area = "bogus";
             Check(BrowseKit.Run(all, q).Total == all.Count, "未知面积档退回「全部」，不把列表筛空");
 
-            q = new BrowseKit.Query { Category = "", Area = "all", Sort = "weekly", Page = 1 };
+            q = new BrowseKit.Query { Categories = new string[0], Area = "all", Sort = "weekly", Page = 1 };
             Check(CatalogKit.U(64L) == 1L && CatalogKit.U(63L) == 1L, "㎡→u：1u=64㎡，不到一格也报 1u");
             Check(CatalogKit.U(0L) == 0L && CatalogKit.U(-5L) == 0L, "㎡→u：0 与负数都是 0u（缺键/坏数据不炸）");
             Check(CatalogKit.U(388508L) == 6070L, "一格区块 = 6070u");

@@ -140,7 +140,10 @@ function panelDict(locale) {
 const SETTING_ID = "BlueprintHub.BlueprintHub.BlueprintHubMod";
 const keyOf = (slug) => `Options.BLUEPRINT_HUB.${slug}[${SETTING_ID}.Panel.${slug}]`;
 const dictFor = (locale) => {
-  const d = panelDict(locale);
+  // v0.13.0：非英文语言先铺一层**英文兜底**，再盖本语言那份 —— 与 C# 的 Locale.BuildPanelMap 同一条口径
+  // （那边也是「本语言表 + 英文兜底」两次 Add）。不铺这一层会怎样：预览台缺一个词就画成裸 slug，
+  // 而真机是英文兜底 —— 两边不一样，门禁会把「台子没镜像」当成「词条漏配」报出来。
+  const d = /^en/i.test(locale) ? panelDict(locale) : { ...panelDict("en-US"), ...panelDict(locale) };
   const bag = {};
   for (const slug of Object.keys(d)) bag[keyOf(slug)] = d[slug];
   return bag;
@@ -248,6 +251,8 @@ function cardOf(it, src) {
     areaClassSlug: "AREA_" + (it.areaClass || areaClassOf(it.areaM2)),
     agoUnit: ago.unit, agoN: ago.n, assets: it.assetCount, desc: it.desc || "",
     cats: (it.categories || []).join(","),
+    // v0.13.0 需求 4：草稿箱那一屏的「待上架」小标（C# 的 WriteItem 只在 true 时发）
+    queued: !!it.queued,
   };
 }
 
@@ -264,6 +269,7 @@ const session = {
   lib: false,
   // v0.12.0 需求 2（作者追加）：第三个数据源 = 草稿箱。与 lib 互斥（C# 那边进一个清另一个）
   drafts: false,
+  commented: 0,
   view: "list",                       // list | detail | profile | upload
   authorId: "0f1e2d3c4b5a6978",       // 16 位作者键：个人页用它挑「我发布的」，与真机同一形状
   // 0.6.0：昵称三态。0.8.0 需求 8 之后署名**必须是英文起头的 ASCII**（头像取首字母），
@@ -391,6 +397,8 @@ async function buildState() {
       desc: d.desc || "", assetCount: 0,
       coverUrl: d.cover || "",
       coverRepoPath: "",
+      // v0.13.0 需求 4：草稿卡上那枚「已排进投递队列」小标（只有本机草稿可能有）
+      queued: d.queued === "1",
     }));
   }
   const libTotal = pool.length;
@@ -643,6 +651,29 @@ function uploadViewPayload(src) {
     cover: session.cover, shots: session.shots.map((s) => ({ url: s.url, bytes: s.bytes })),
     shotMax: UP.shotMax, coverMaxKb: UP.coverMaxKb, shotMaxKb: UP.shotMaxKb,
     shotErr: session.shotErr,
+    // v0.13.0 需求 5：「蓝图信息」那一栏（C# 发的是 Bpc.BlueprintInfo.Rows 算好的行）。
+    // 台子按同一份行序造数：建筑 / 道具 / 树 / 路长 / 路段 / 功能区 / 数据包。
+    // infoReady 跟着左边那张图走 —— 图没出来就没有采集结果，界面显示「采集完成后…」。
+    infoReady: session.vizState === "ready",
+    infoRows: session.vizState === "ready" ? [
+      { k: "BUILDINGS", v: "128", u: "" },
+      { k: "PROPS", v: "340", u: "" },
+      { k: "TREES", v: "512", u: "" },
+      { k: "ROADS", v: "3.4", u: "km" },
+      { k: "SEGMENTS", v: "620", u: "" },
+      { k: "ZONES", v: "1840", u: "" },
+      { k: "PACKAGE", v: "2.4", u: "mb" },
+    ] : [],
+    infoAssets: session.vizState === "ready" ? [
+      { name: "ResidentialLow", kind: "building", mod: "", fromMod: false },
+      { name: "CommercialHigh", kind: "building", mod: "", fromMod: false },
+      { name: "Small Road", kind: "net", mod: "", fromMod: false },
+      { name: "Tree01", kind: "tree", mod: "", fromMod: false },
+      { name: "Harbour Crane", kind: "prop", mod: "4123", fromMod: true },
+      { name: "Modded Station", kind: "building", mod: "9012", fromMod: true },
+    ] : [],
+    infoAssetTotal: session.vizState === "ready" ? 6 : 0,
+    infoAssetsMore: false,
     // v0.10.0 需求 12：pickErr / pickScan / pickTotal / picks 四条跟着面板内选择器一起退场
     //（与 C# 的 WriteUpload 同一口径：那边不发，这里也不能发 —— 少一边就是「预览台能跑、游戏里画不出来」）。
     loggedIn: session.loggedIn ? "1" : "0",
@@ -691,6 +722,17 @@ function detailPayload(src) {
     name, bytes: i === 0 ? 0 : 40960 * (i + 1) + seed(9000),
     sha16: i === 0 ? "" : (it.id.replace(/-/g, "").slice(0, 16)),
   }));
+  // v0.13.0 需求 9：详情页那一栏与上传页**同一份口径**（C# 的 Bpc.BlueprintInfo.Rows 算好的行）。
+  // 台子按同一行序造：建筑 / 道具 / 树 / 路长 / 路段 / 功能区 / 数据包。
+  const infoRows = [
+    { k: "BUILDINGS", v: String(60 + seed(90)), u: "" },
+    { k: "PROPS", v: String(200 + seed(300)), u: "" },
+    { k: "TREES", v: String(300 + seed(400)), u: "" },
+    { k: "ROADS", v: (2 + seed(30) / 10).toFixed(1), u: "km" },
+    { k: "SEGMENTS", v: String(400 + seed(500)), u: "" },
+    { k: "ZONES", v: String(1000 + seed(900)), u: "" },
+    { k: "PACKAGE", v: (1 + seed(30) / 10).toFixed(1), u: "mb" },
+  ];
   const kinds = ["building", "prop", "tree", "other"];
   const assets = [];
   for (let i = 0; i < 14; i++) {
@@ -711,7 +753,7 @@ function detailPayload(src) {
     districtName: "滨江新区 " + (1 + seed(9)),
     widthM: 640 + seed(320), depthM: 512 + seed(260),
     counts: { segments: 812 + seed(400), nodes: 233 + seed(90), buildings: 96 + seed(60), props: 140 + seed(70), trees: 511 + seed(300), zones: 74 + seed(40) },
-    sections, assets, totalBytes: sections.reduce((a, x) => a + x.bytes, 0),
+    sections, assets, infoRows, totalBytes: sections.reduce((a, x) => a + x.bytes, 0),
     // 需求 2/6/11：这一屏要知道三件事 —— 是不是我发的（才给「编辑」）、本机库有没有它（下载 vs 套用）、套用到哪了
     mine: it.author === session.authorId,
     downloaded: session.downloaded.has(it.id),
@@ -790,9 +832,26 @@ function fakePlan(bpId) {
  */
 function profilePayload(src) {
   const mine = src.items.filter((x) => x.author === session.authorId).slice(0, 40).map((x) => cardOf(x, src));
-  const drafts = draftRows();
+  // v0.13.0 需求 4：个人页不再有草稿箱（它只剩首页左下角那一个入口），右栏改成「我评论的」。
+  // 台子照样要能拍出那一栏：?commented=N 造 N 行（其中一行故意指向目录里没有的 bpId，拍「已不在工坊」那一态）。
+  const comments = [];
+  if (session.loggedIn) {
+    const pool = src.items.slice(0, Math.max(1, session.commented));
+    for (let i = 0; i < session.commented; i++) {
+      const it = pool[i % Math.max(1, pool.length)];
+      const gone = i === session.commented - 1 && session.commented > 1;
+      comments.push({
+        bpId: gone ? fakeBpIdSeed(90 + i) : it.id,
+        body: ["Nice junction layout, the roundabout works well.", "Riverside path is lovely.",
+          "Could you share the zoning? I cannot get the blocks to line up.", "This one loads fast, thanks!"][i % 4],
+        agoUnit: ["now", "min", "hour", "day", "month"][i % 5], agoN: (i % 7) + 1,
+        item: gone ? undefined : cardOf(it, src),
+        name: gone ? "" : undefined,
+      });
+    }
+  }
   return {
-    open: true, drafts, mine, draftsBytes: drafts.reduce((a, x) => a + x.bytes, 0), draftKeep: UP.draftKeep,
+    open: true, mine, comments,
     // 需求 9：没登录时这两栏都不能用（浏览/下载/套用照旧），判据由 C# 发下来
     signedIn: session.loggedIn,
     // 0.6.0：昵称 + 工坊上那份署名的对照（真机由 ProfileService 从 profiles/<用户ID>.json 读回来）
@@ -858,9 +917,15 @@ async function onCmd(raw) {
   else if (kind === "libgo") { session.lib = true; session.view = "list"; session.page = 1; session.detail = { open: false, loading: false, error: "", bpId: "" }; }
   // v0.12.0 需求 2：左栏第二颗「草稿箱」。与 libgo 同构：不 toggle、进那一屏、两个本机池子互斥。
   else if (kind === "draftsgo") { session.drafts = true; session.lib = false; session.view = "list"; session.page = 1; session.detail = { open: false, loading: false, error: "", bpId: "" }; }
+  // v0.13.0 需求 4：两个本机池子里的**唯一**出口 = 回工坊首页（C# 的 case "backshop" → GoList）。
+  // 不复用 lib/libgo：那两条是「换数据源」，在这个位置按下去会把人从草稿箱送到「已下载」去。
+  else if (kind === "backshop") { session.lib = false; session.drafts = false; session.view = "list"; session.page = 1; session.detail = { open: false, loading: false, error: "", bpId: "" }; }
   // 0.5.0 需求 7：点卡片 = 进详情页。真实现里 C# 会去拉 blueprints/<作者>/<bpId>/meta.json；
   // 预览台用「一次状态刷新 = 一格」的口径模拟在飞状态（?detailbusy=1 时先显示加载态，好截图）。
   else if (kind === "detail") {
+    // v0.13.0 需求 4：草稿箱那一屏的卡片点开 = 回那张表单（C# 那边也是 upform draft:<id>）。
+    // 台子按「当前池子」判，与前端 `open` 属性同一条判据。
+    if (session.drafts) { openUpload("draft:" + arg); return stateJSON(); }
     session.view = "detail";
     session.detail = { open: true, loading: !!session.detailBusy, error: "", bpId: arg };
     if (session.detailLoadingTicks > 0) session.detailLoadingTicks--;
@@ -1240,7 +1305,11 @@ function submitForm(raw) {
   if (mode === "draft") {
     session.form = { editing: false, bpId: "", name: "", cat: "", desc: "", created: "" };
     session.justPublished = false;
-    session.view = "profile";
+    // v0.13.0 需求 4：草稿箱从个人页搬到首页左下角 —— 存完就**进草稿箱那一屏**（C# 的 OpenDrafts）。
+    session.drafts = true;
+    session.lib = false;
+    session.view = "list";
+    session.page = 1;
     return;
   }
   // v0.11.0 需求 8：传成功之后**留在这一屏**，而且这里是一张全新表单
@@ -1883,6 +1952,8 @@ const server = http.createServer((req, res) => {
     session.upMissing = url.searchParams.get("upmissing") === "1";
     session.upQueued = url.searchParams.get("upqueued") === "1";
     session.draftCount = Math.max(0, Math.min(8, Number(g("drafts", "0")) || 0));
+    // v0.13.0 需求 4：个人页右栏「我评论的」造几行（台子没有服务器，这一栏本来就是本机账本）
+    session.commented = Math.max(0, Math.min(6, Number(g("commented", "0")) || 0));
     session.savedDrafts = [];                        // 台子里的草稿只活一次页面：按过「保存至草稿箱」才攒
     const uph = ["busy", "done", "failed"].includes(g("uphase", "")) ? g("uphase", "") : "";
     session.upload = seedUpload(uph);

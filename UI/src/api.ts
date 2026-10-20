@@ -73,6 +73,8 @@ export interface ItemCard {
   assets: number;
   desc: string;
   cats: string;         // 原始 id，逗号分隔：颜色与占位图按它取
+  /** v0.13.0 需求 4：草稿箱那一屏的「已排进投递队列」（只有本机草稿可能为 true）。 */
+  queued?: boolean;
 }
 
 export interface AccountState {
@@ -94,7 +96,9 @@ export interface DetailState {
   districtName?: string;
   widthM?: number;
   depthM?: number;
-  counts?: { segments: number; nodes: number; buildings: number; props: number; trees: number; zones: number };
+  counts?: { segments: number; nodes: number; buildings: number; props: number; trees: number; zones: number; roadsM?: number };
+  /** v0.13.0 需求 9：与上传页「蓝图信息」**同一份口径**的那几行（C# 的 BlueprintInfo.Rows 算好的）。 */
+  infoRows?: InfoRow[];
   sections?: { name: string; bytes: number; sha16: string }[];
   assets?: { name: string; kind: string; modId: string; modName: string }[];
   requiredMods?: string[];
@@ -206,6 +210,36 @@ export interface VizState {
   seed: number;
 }
 
+/**
+ * v0.13.0 需求 5：**「蓝图信息」与「单位」这两组词条键的唯一清单**。
+ *
+ * 为什么要有这张表：界面是按 `"INFO_" + row.k` 拼键的（C# 只发后缀，句子在词典里），
+ * 而文案门禁 `check-copy` 是**静态扫**的 —— 拼出来的键它看不见，于是那 12 条词条会被判成
+ * 「躺着没人用」而删掉。把键名显式写在这里，门禁能看见，改键时也必须两边一起改。
+ * 运行时不读这张表（界面照旧用拼接），它只是门禁的锚点 —— 写在导出里也能被人肉引用。
+ */
+export const INFO_KEYS = [
+  "INFO_BUILDINGS", "INFO_PROPS", "INFO_TREES", "INFO_ROADS",
+  "INFO_SEGMENTS", "INFO_ZONES", "INFO_PACKAGE",
+] as const;
+
+/** 单位档（ROADS / PACKAGE 那两行用）：词条在词典里，界面按它取词。 */
+export const UNIT_KEYS = ["UNIT_KM", "UNIT_M", "UNIT_KB", "UNIT_MB", "UNIT_B"] as const;
+
+/** v0.13.0 需求 5：「蓝图信息」那一栏的一行（C# 给 slug 后缀 + 值 + 单位档）。 */
+export interface InfoRow {
+  k: string;      // BUILDINGS / PROPS / TREES / ROADS / SEGMENTS / ZONES / PACKAGE
+  v: string;
+  u: string;      // "" | "km" | "m" | "kb" | "mb" | "b"（只有 ROADS 与 PACKAGE 用得上）
+}
+
+export interface InfoAsset {
+  name: string;
+  kind: string;
+  mod: string;
+  fromMod: boolean;
+}
+
 export interface UploadViewState {
   /** true = 从个人页那张草稿卡进来的「编辑」：表单里已经带着上一次填的名字/类型/描述 */
   editing: boolean;
@@ -213,11 +247,18 @@ export interface UploadViewState {
   justPublished?: boolean;
   bpId: string;
   name: string;
+  /** v0.13.0 需求 1：社区类型是**多选**，C# 用逗号拼（前端按 ',' 切）。 */
   cat: string;
   desc: string;
   created: string;
   districtName: string;
   areaU: number;
+  /** v0.13.0 需求 5：蓝图信息（建筑/道具/树/路长/…）与资产清单。infoReady=false = 采集还没跑完。 */
+  infoReady?: boolean;
+  infoRows?: InfoRow[];
+  infoAssets?: InfoAsset[];
+  infoAssetTotal?: number;
+  infoAssetsMore?: boolean;
   tiles: string;
   ring: string;
   /** 0.9.0 需求 10：左边那块 3D 面貌图（没这一版之前那里画的是 2D 区界轮廓） */
@@ -254,10 +295,24 @@ export interface DraftRow {
   queued: string;
 }
 
+/** v0.13.0 需求 4：我评论过的那张蓝图（右边那一栏的一行）。 */
+export interface CommentRow {
+  bpId: string;
+  /** 我最后说过的那句话（服务器收下之后记的本机摘要）。 */
+  body: string;
+  agoUnit: string;
+  agoN: number;
+  /** 目录里还有这张时带上的卡片数据；没有（下架了/镜像没更新）就只有 bpId，界面画一行占位。 */
+  item?: ItemCard;
+}
+
 export interface ProfileState {
   open: boolean;
-  drafts: DraftRow[];
+  /** v0.13.0 需求 4：草稿箱搬去首页了，个人页不再发 drafts（旧字段保留可选，只为兼容没有它的老状态）。 */
+  drafts?: DraftRow[];
   mine: ItemCard[];
+  /** v0.13.0 需求 4：右栏「我评论的」。 */
+  comments?: CommentRow[];
   draftsBytes: number;
   /** 草稿箱保留几张（C# 的 UploadService.KEEP_DRAFTS）：那句提示要的是这个数，不是目录封顶 400 */
   draftKeep?: number;
@@ -356,10 +411,11 @@ export const EMPTY_STATE: UiState = {
   district: { selected: false, name: "", areaU: 0 },
   view: "list",
   detail: { open: false, loading: false, error: "" },
-  profile: { open: false, drafts: [], mine: [], draftsBytes: 0, draftKeep: 12, signedIn: false },
+  profile: { open: false, mine: [], comments: [], draftsBytes: 0, draftKeep: 12, signedIn: false },
   uploadview: {
     editing: false, justPublished: false, bpId: "", name: "", cat: "", desc: "", created: "",
     districtName: "", areaU: 0, tiles: "", ring: "",
+    infoReady: false, infoRows: [], infoAssets: [], infoAssetTotal: 0, infoAssetsMore: false,
     viz: { url: "", state: "none", seed: 0 },
     districts: [],
     cover: "", shots: [], shotMax: 7, coverMaxKb: 2048, shotMaxKb: 6144,

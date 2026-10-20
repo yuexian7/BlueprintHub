@@ -374,5 +374,10 @@ namespace BlueprintHub.Bpc
         public long U;                // 面积折算成 u（1u = 8m×8m = 64 ㎡）：面板上显示的就是这个数
         public int AssetCount;
         public string Description;
+        /// <summary>
+        /// v0.13.0 需求 4：草稿箱那一屏要显示「已排进投递队列」那枚小标（0.8.0 需求 5 的口径）。
+        /// 它只对本机草稿有意义（工坊/已下载的条目恒为 false），所以目录那边不写这个字段。
+        /// </summary>
+        public bool Queued;
     }
 }

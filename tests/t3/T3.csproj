@@ -25,6 +25,15 @@
 		     所以必须能在这里离线钉住。 -->
 		<Compile Include="..\..\Bpc\BpcDecode.cs" />
 		<Compile Include="..\..\Bpc\MetaWriter.cs" />
+		<!--
+		  v0.13.0 需求 5/9：「蓝图信息」那一栏的唯一口径（建筑/道具/树/路长/数据包/资产清单）。
+		  上传页与详情页共用同一份，所以它绝不能碰游戏类型 —— 那样 t3 就钉不住两边算得一样。
+		-->
+		<Compile Include="..\..\Bpc\BlueprintInfo.cs" />
+		<!--
+		  v0.13.0 需求 4：「我评论的」那一栏的去重/封顶/清洗（纯函数）。
+		-->
+		<Compile Include="..\..\Bpc\CommentLedger.cs" />
 		<Compile Include="..\..\Bpc\CoverSvg.cs" />
 		<!-- 0.5.5 需求 5：地形晕渲是纯函数（解码 + 降采样 + Lambert 着色），离线钉死 -->
 		<Compile Include="..\..\Bpc\TerrainKit.cs" />

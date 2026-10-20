@@ -58,6 +58,81 @@ namespace BlueprintHub.Bpc
             else w.Write((ushort)asset);
         }
 
+        /// <summary>
+        /// v0.13.0 需求 5：**不真的编码**，直接算出五个分节的字节数合计（作者要在上传页看「数据包大小」）。
+        ///
+        /// 为什么要单独一条而不是 <c>Encode(...).Sum(Length)</c>：编码要为每一节分配 MemoryStream 与
+        /// 一条几 MB 的数组，而它会被调用在**进上传页那一帧**（玩家点按钮的那一下）。
+        /// 这个格式是**定长记录**（见类注释），所以总长度可以用算术精确算出来：
+        ///   每节 = 5（BPC1 + 节码）+ Σ 每张表(1 + 表名长 + 2 + 4 + 条数×记录长)
+        /// 结果与真实编码**逐字节等值**，由 tests/t3 的往返断言钉住（改任何一张表的布局都会当场红）。
+        /// </summary>
+        public static long Measure(CaptureModel c)
+        {
+            if (c == null) return 0L;
+            long total = 0L;
+            total += MeasureSection(c, 0);
+            total += MeasureSection(c, 1);
+            total += MeasureSection(c, 2);
+            total += MeasureSection(c, 3);
+            total += MeasureSection(c, 4);
+            return total;
+        }
+
+        /// <summary>表头长度：nameLen(u8) + name + recordSize(u16) + count(u32)。</summary>
+        public static long TableBytes(string name, int recordSize, long count)
+        {
+            if (count <= 0L) return 0L;
+            return 1L + System.Text.Encoding.ASCII.GetByteCount(name) + 2L + 4L + count * recordSize;
+        }
+
+        /// <summary>单节字节数（不含空节的 0 —— 空节写的是 0 字节的 blob）。</summary>
+        public static long MeasureSection(CaptureModel c, int code)
+        {
+            if (c == null) return 0L;
+            long body = 0L;
+            switch (code)
+            {
+                case 0:   // terrain：meta 表 + 采样表
+                    if (c.TerrainNx <= 0 || c.TerrainNy <= 0) return 0L;
+                    body += TableBytes("meta", kTerrainMeta, 1L);
+                    body += TableBytes("h", kTerrainSample, Math.Min(c.TerrainDeltasCm.Count, (long)c.TerrainNx * c.TerrainNy));
+                    break;
+                case 1:   // nets：node + edge + curve
+                    if (c.Nodes.Count == 0 && c.Edges.Count == 0) return 0L;
+                    body += TableBytes("node", kNode, c.Nodes.Count);
+                    body += TableBytes("edge", kEdge, c.Edges.Count);
+                    {
+                        long curved = 0L;
+                        for (int i = 0; i < c.Edges.Count; i++)
+                            if (c.Edges[i].Bezier != null && c.Edges[i].Bezier.Length >= 24) curved++;
+                        body += TableBytes("curve", kCurve, curved);
+                    }
+                    break;
+                case 2:   // objects：obj + upg
+                    if (c.Objects.Count == 0) return 0L;
+                    body += TableBytes("obj", kObject, c.Objects.Count);
+                    body += TableBytes("upg", kUpgrade, c.Upgrades.Count);
+                    break;
+                case 3:   // zones：blk + cell
+                    if (c.Blocks.Count == 0 && c.Cells.Count == 0) return 0L;
+                    body += TableBytes("blk", kBlock, c.Blocks.Count);
+                    body += TableBytes("cell", kCell, c.Cells.Count);
+                    break;
+                case 4:   // areas：ring（可能没有）+ bbox
+                    {
+                        int n = c.RingX.Length;
+                        if (n > 1 && c.RingClosed
+                            && Math.Abs(c.RingX[0] - c.RingX[n - 1]) < 1e-4 && Math.Abs(c.RingZ[0] - c.RingZ[n - 1]) < 1e-4) n--;
+                        body += TableBytes("ring", kRing, n >= 3 ? n : 0);
+                        body += TableBytes("bbox", kBBox, 1L);
+                    }
+                    break;
+                default: return 0L;
+            }
+            return body <= 0L ? 0L : body + 5L;      // + "BPC1"(4) + 节码(1)
+        }
+
         /// <summary>把一张蓝图编成 5 个 blob（可能为空节 → sha16 空串，与 schema 的 "^$|^[0-9a-f]{16}$" 对齐）。</summary>
         public static SectionResult[] Encode(CaptureModel c)
         {

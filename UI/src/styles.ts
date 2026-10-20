@@ -302,7 +302,9 @@ export const PANEL_CSS = `
 .bph-chip{font-size:11.5rem;padding:3rem 8rem;margin:2rem;border-radius:6rem;cursor:pointer;color:#c9d7e4;
   border:1rem solid rgba(150,178,200,0.24);background-color:rgba(255,255,255,0.04);}
 .bph-chip-on{color:#FFFFFF;font-weight:bold;background-color:rgba(75,195,241,0.30);border-color:rgba(122,211,245,0.55);}
-.bph-form-foot{display:flex;flex-direction:row;align-items:center;justify-content:center;margin-top:9rem;}
+/* v0.13.0 需求 5：这一排从「贴在表单底下」搬到面板底部（.bph-up-foot），类名跟着改。
+   这一条注释保留下来是为了让人知道它原来叫什么、为什么不在原位了。 */
+
 /* v0.11.0 需求 8：「上传成功之后按钮往右移动，给后面的上传留位置」。
    成功之后底部那一排是「返回 / 预览 / …… / 保存草稿 / 上传工坊 / 再传一张」——
    原来那几颗**一颗不少**，最右边多出一颗新的（就是「往右挪出来的那个位置」）。
@@ -345,7 +347,8 @@ export const PANEL_CSS = `
 .bph-detail{flex:1 1 auto;display:flex;flex-direction:row;min-height:0;padding:14rem 16rem;overflow:hidden;}
 /* 左列：封面 + 面积条 + 地形（地形图与基本信息**共享**左列下半，因为不是每张蓝图都有地形）。 */
 .bph-dleft{width:845rem;flex:0 0 845rem;display:flex;flex-direction:column;margin-right:16rem;min-height:0;overflow:hidden;}
-.bph-dcover{width:845rem;flex:0 0 448rem;border-radius:10rem;overflow:hidden;background-color:#0d151f;
+/* v0.13.0 需求 6：详情封面 845×475 = 16:9（原来 448 高是 1.89:1，与需求不符）。 */
+.bph-dcover{width:845rem;flex:0 0 475rem;border-radius:10rem;overflow:hidden;background-color:#0d151f;
   border:1rem solid rgba(150,178,200,0.18);}
 .bph-dcover img{width:100%;height:100%;display:block;}
 .bph-dstrip{display:flex;flex-direction:row;align-items:center;margin-top:9rem;flex:0 0 auto;}
@@ -539,10 +542,14 @@ export const PANEL_CSS = `
    列（标题在上，下面才是 .bph-up-cols 那一行），结构对了才不用给标题写负 margin。 */
 .bph-upload{flex:1 1 auto;display:flex;flex-direction:column;min-height:0;padding:14rem 16rem;}
 .bph-up-title{font-size:18rem;font-weight:bold;color:#F0FBFF;margin-bottom:10rem;}
+/* v0.13.0 需求 5：四颗按钮挪到面板底部（.bph-up-foot）—— 于是这一行只负责吃满剩下的高度，
+   页脚自己固定高度贴在下面，不再跟表单一起滚。 */
 .bph-up-cols{flex:1 1 auto;display:flex;flex-direction:row;min-height:0;}
 .bph-up-left{width:845rem;flex:0 0 845rem;margin-right:16rem;display:flex;flex-direction:column;
   min-height:0;overflow-y:auto;}
-.bph-up-canvas{width:845rem;height:520rem;border-radius:12rem;overflow:hidden;background-color:#0d151f;
+/* v0.13.0 需求 6：**外框一律 16:9**（作者：「所有界面的蓝图、3D图、封面、截图的外宽比例都改为16:9」）。
+   845 × 475 = 16:9（475.3 取整），图本身也是同一比例画出来的（Bpc/VizSvg 的 kWidth/kHeight 同值）。 */
+.bph-up-canvas{width:845rem;height:475rem;border-radius:12rem;overflow:hidden;background-color:#0d151f;
   border:1rem solid rgba(150,178,200,0.18);display:flex;align-items:center;justify-content:center;
   position:relative;}
 /* ---------- 0.9.0 需求 10：左边那块 3D 面貌图 ---------- */
@@ -582,6 +589,59 @@ export const PANEL_CSS = `
    剩下的 627 全给这一栏 —— 于是两栏铺满一整行，右边不再有那条空出来的黑边。
    输入框本身还要 width:100%（见 .bph-input 那条注释），两个条件缺一个都不成立。 */
 .bph-up-right{flex:1 1 auto;min-width:0;width:627rem;display:flex;flex-direction:column;overflow-y:auto;}
+
+/* v0.13.0 需求 5：「下面这一排4个按钮放到底部去」。
+   固定在面板底部一整行（与列表页的分页条同一层、同一高度观感），不再跟着右栏表单滚。
+   那句「可随时关闭面板」原来在按钮下面，现在挪到**这一行的中间**（按钮左边一截空档里）——
+   它是解释这一排的话，贴着这一排才读得通，而底下已经没有空间了。 */
+.bph-up-foot{flex:0 0 52rem;display:flex;flex-direction:row;align-items:center;padding:0 4rem;
+  border-top:1rem solid rgba(150,178,200,0.20);}
+.bph-up-foot .bph-form-note{margin:0 14rem 0 0;text-align:right;}
+
+/* v0.13.0 需求 5：上传页那块「蓝图信息」—— 两列一格（与详情页同一套观感），下面是资产清单。 */
+.bph-info-grid{display:flex;flex-direction:row;flex-wrap:wrap;}
+.bph-info-cell{width:50%;display:flex;flex-direction:row;align-items:center;justify-content:space-between;
+  padding:2rem 6rem 2rem 0;}
+.bph-info-k{font-size:10.5rem;color:#9fb2c6;margin-right:6rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.bph-info-v{font-size:12rem;color:#F0FBFF;white-space:nowrap;}
+.bph-assets-h{margin-top:6rem;color:#7ec8f2;}
+.bph-assets{display:flex;flex-direction:row;flex-wrap:wrap;margin-top:3rem;}
+.bph-asset{font-size:10rem;color:#c9d7e4;padding:2rem 6rem;margin:0 5rem 5rem 0;border-radius:5rem;
+  background-color:rgba(255,255,255,0.05);border:1rem solid rgba(150,178,200,0.16);
+  white-space:nowrap;max-width:220rem;overflow:hidden;text-overflow:ellipsis;}
+.bph-asset-mod{color:#ffcf8a;border-color:rgba(240,180,41,0.42);}
+.bph-dim{color:#8fa3b8;}
+
+/* v0.13.0 需求 4：「我评论的」那一栏的一行。左边一条类型色条，右边两行（标题 + 摘要）。 */
+.bph-cm-list{display:flex;flex-direction:column;margin-top:4rem;}
+.bph-cm{position:relative;display:flex;flex-direction:row;align-items:stretch;cursor:pointer;
+  border-radius:8rem;overflow:hidden;margin-bottom:8rem;background-color:rgba(255,255,255,0.04);
+  border:1rem solid rgba(150,178,200,0.16);}
+.bph-cm:hover{background-color:rgba(75,195,241,0.10);border-color:rgba(122,211,245,0.42);}
+.bph-cm-gone{cursor:default;opacity:0.72;}
+.bph-cm-bar{width:3rem;flex:0 0 3rem;}
+.bph-cm-body{flex:1 1 auto;min-width:0;padding:7rem 9rem;}
+.bph-cm-h{display:flex;flex-direction:row;align-items:center;}
+.bph-cm-name{font-size:12.5rem;font-weight:bold;color:#F0FBFF;flex:1 1 auto;min-width:0;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.bph-cm-when{font-size:10.5rem;color:#9fb2c6;margin-left:8rem;flex:0 0 auto;}
+.bph-cm-text{font-size:11rem;color:#c9d7e4;margin-top:3rem;line-height:1.4;
+  display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+
+/* v0.13.0 需求 9：详情页那颗「删除」（已下载的蓝图）。红系，与卡片上的垃圾桶同一套语义。 */
+.bph-btn-del{color:#ffb3a8;border-top-color:rgba(233,95,74,0.42);border-right-color:rgba(233,95,74,0.42);
+  border-bottom-color:rgba(233,95,74,0.42);border-left-color:rgba(233,95,74,0.42);}
+.bph-btn-del:hover{background-color:rgba(233,95,74,0.24);color:#FFE6E2;}
+
+/* v0.13.0 需求 3：详情页 meta 还在路上时那一行小提示（页面已经铺出来了，只是数字还空着）。 */
+.bph-dloading{display:flex;flex-direction:row;align-items:center;font-size:10.5rem;color:#9fb2c6;margin-bottom:6rem;}
+.bph-dloading svg{margin-right:5rem;}
+
+/* v0.13.0 需求 1：「全部」那一行与下面那组多选之间要有明确的分界 —— 它自己也是单选（点它=清空选择）。 */
+.bph-cat-all{font-weight:bold;}
+/* v0.13.0 需求 1：左栏「全部」与下面那一组之间的分隔线，以及选中勾。 */
+.bph-side-sep{height:1rem;margin:5rem 2rem 6rem 2rem;background-color:rgba(150,178,200,0.26);flex:0 0 1rem;}
+.bph-cat-check{flex:0 0 10rem;margin-left:4rem;}
 
 /* ---------- 昵称编辑（0.6.0）---------- */
 .bph-p-namerow{display:flex;flex-direction:row;align-items:center;}
@@ -629,7 +689,8 @@ export const PANEL_CSS = `
 
 /* ---------- 0.8.0 需求 5：封面 / 截图两条收件口 ---------- */
 .bph-shots{display:flex;flex-direction:row;flex-wrap:wrap;align-content:flex-start;margin:2rem 0 0 0;}
-.bph-shot{position:relative;width:128rem;height:96rem;margin:0 8rem 8rem 0;border-radius:8rem;overflow:hidden;
+/* v0.13.0 需求 6：截图缩略图也是 16:9（128×72）。 */
+.bph-shot{position:relative;width:128rem;height:72rem;margin:0 8rem 8rem 0;border-radius:8rem;overflow:hidden;
   background-color:#0d151f;
   border-top:1rem solid rgba(150,178,200,0.22);border-right:1rem solid rgba(150,178,200,0.22);
   border-bottom:1rem solid rgba(150,178,200,0.22);border-left:1rem solid rgba(150,178,200,0.22);}
@@ -643,7 +704,10 @@ export const PANEL_CSS = `
    只改边框色，不改尺寸 —— 改了尺寸整排会跳位（这一排的缩略图是定宽 128rem）。 */
 .bph-shot-over{border-top-color:rgba(75,195,241,0.85);border-right-color:rgba(75,195,241,0.85);
   border-bottom-color:rgba(75,195,241,0.85);border-left-color:rgba(75,195,241,0.85);}
-.bph-shot-img{width:128rem;height:96rem;display:block;cursor:pointer;}
+/* v0.13.0 需求 6 + 「实际玩家上传的比例不用限制，大不了铺不满而已」：
+   格子固定 16:9，图片按**高度铺满、宽度自适应并居中** —— Cohtml 没有 object-fit，
+   这是唯一不依赖它的「不拉伸」写法（宽图会左右留白，高图会被裁两边，都不会变形）。 */
+.bph-shot-img{height:72rem;width:auto;max-width:128rem;display:block;cursor:pointer;margin:0 auto;}
 .bph-shot-bar{position:absolute;left:0;right:0;bottom:0;height:22rem;display:flex;flex-direction:row;align-items:center;
   background-color:rgba(9,15,22,0.78);}
 .bph-shot-tag{font-size:10rem;color:#dbe6f0;margin:0 5rem;white-space:nowrap;}
@@ -661,7 +725,7 @@ export const PANEL_CSS = `
   border-top:1rem solid rgba(150,178,200,0.16);border-right-width:0;border-bottom-width:0;
   border-left:1rem solid rgba(150,178,200,0.16);border-radius:0;background-image:none;}
 .bph-shot-x:hover{background-color:rgba(233,95,74,0.35);}
-.bph-shot-add{width:128rem;height:96rem;margin:0 8rem 8rem 0;border-radius:8rem;display:flex;
+.bph-shot-add{width:128rem;height:72rem;margin:0 8rem 8rem 0;border-radius:8rem;display:flex;
   flex-direction:column;align-items:center;justify-content:center;cursor:pointer;color:#b6c6d6;font-size:10.5rem;
   background-color:rgba(255,255,255,0.03);
   border-top:1rem dashed rgba(150,178,200,0.34);border-right:1rem dashed rgba(150,178,200,0.34);

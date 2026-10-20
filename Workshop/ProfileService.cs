@@ -57,7 +57,8 @@ namespace BlueprintHub.Workshop
         {
             public string BpId = string.Empty;
             public string Name = string.Empty;
-            public string Category = string.Empty;
+            /// <summary>v0.13.0 需求 1：草稿的类型也是一组（上传页已经改成多选）。第一项仍是主类型。</summary>
+            public string[] Categories = new string[0];
             public string Path = string.Empty;
             public long Bytes;
             public string CreatedAt = string.Empty;
@@ -134,6 +135,9 @@ namespace BlueprintHub.Workshop
         {
             string key = PlayerKey;
             if (string.IsNullOrEmpty(key) || !BlueprintId.IsAuthorKey(key)) return;
+            // v0.13.0 需求 2：未登录时不去拉「工坊上的署名」—— 个人页在那种状态下不该出现任何账号信息，
+            // 少一次网络请求，也少一处「退出之后还从服务器读回名字」的可能。
+            if (!Platform.AccountKit.LoggedInNow) return;
             DateTime now = DateTime.UtcNow;
             if ((now - s_ServerFetchUtc).TotalSeconds < SERVER_INTERVAL_S) return;
             s_ServerFetchUtc = now;
@@ -196,7 +200,9 @@ namespace BlueprintHub.Workshop
                 r.BpId = v.Str("bpId");
                 r.Name = v.Str("name");
                 JsonValue cats = v.Arr("categories");
-                r.Category = cats.A().Count > 0 ? cats.At(0).S(string.Empty) : string.Empty;
+                System.Collections.Generic.List<string> catList = new System.Collections.Generic.List<string>();
+                foreach (JsonValue one in cats.A()) { string c = one.S(string.Empty); if (c.Length > 0) catList.Add(c); }
+                r.Categories = catList.ToArray();
                 r.CreatedAt = ShortDate(v.Str("createdAt"));
                 r.Missing = v.Arr("missing").A().Count;
                 r.Path = dir;
@@ -321,11 +327,30 @@ namespace BlueprintHub.Workshop
             catch (Exception ex) { BlueprintHubMod.log.Warn("signout nick: " + ex.GetType().Name); }
             try { Platform.LocalLibrary.DeleteQuiet(Platform.LocalLibrary.VotesFile); }
             catch (Exception ex) { BlueprintHubMod.log.Warn("signout votes: " + ex.GetType().Name); }
+            // v0.13.0 需求 4：我评论过的那些也一并清掉 —— 评论是账号侧的东西，与署名/点赞同一条口径
+            try { MyComments.Clear(); }
+            catch (Exception ex) { BlueprintHubMod.log.Warn("signout comments: " + ex.GetType().Name); }
+            // v0.13.0 需求 2：把「用户 ID 的落盘形态」也删掉 —— 就是本机兜底身份 state/device.json。
+            // 作者原话「用户id的信息也删掉啊」。这一份的内容是一串随机 GUID，而 16 位作者键可能就是从它哈希出来的；
+            // 留着它就等于用户 ID 还躺在盘上。删掉不影响已有草稿（草稿自己的 bpId 是常量），
+            // 下次真要新建草稿时会当场重新生成一串。
+            try { Platform.LocalLibrary.DeleteQuiet(Platform.LocalLibrary.DeviceFile); }
+            catch (Exception ex) { BlueprintHubMod.log.Warn("signout device: " + ex.GetType().Name); }
             // ② 署名那一格静态缓存（不清的话下一次读取会直接把旧名字还回来，连盘都不看）
             try { UploadService.InvalidateAuthorName(); } catch (Exception) { }
             // 本机作者键是**派生**的（userSpecificPath 的哈希），退出登录后必须重算 ——
             // 不重算的话「我发布的」还按旧 id 匹配，玩家会看到自己的卡片仍挂着「我的」标签。
             try { Platform.IdentityKit.InvalidatePlayerKey(); } catch (Exception) { }
+            // v0.13.0 需求 2 的另一半：**未登录就没有可展示的用户ID**。
+            // 作者原话「完全回到需要登录 paradox 账户界面之前的状态」。注意这里**不清** <c>PlayerKey</c> 本身 ——
+            // 它同时还是本机草稿的 bpId 尾段（未登录时也得能存草稿），清掉会让「保存到草稿箱」直接失败。
+            // 真正要做的是「别把它当账号身份用」：桥层只在已登录时发 authorId、只在已登录时匹配「我发布的」。
+            try
+            {
+                CatalogService svc = CatalogService.Instance;
+                PlayerKey = svc == null ? string.Empty : (svc.PlayerKey ?? string.Empty);
+            }
+            catch (Exception ex) { BlueprintHubMod.log.Warn("signout key: " + ex.GetType().Name); }
         }
     }
 }

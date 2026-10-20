@@ -45,8 +45,11 @@ namespace BlueprintHub.Bpc
         // ---------------- 画布 ----------------
         /// <summary>画布宽（rem）。与 .bph-up-canvas 的 845rem 一致，1:1 落屏不用缩放。</summary>
         public const int kWidth = 845;
-        /// <summary>画布高（rem）。与 .bph-up-canvas 的 520rem 一致。</summary>
-        public const int kHeight = 520;
+        /// <summary>
+        /// 画布高（rem）。v0.13.0 需求 6：**外框一律 16:9**（作者：「所有界面的蓝图、3D图、封面、截图
+        /// 的外宽比例都改为16:9」）⇒ 845 / 16 × 9 = 475.3，取 475。CSS 那一侧同值（.bph-up-canvas）。
+        /// </summary>
+        public const int kHeight = 475;
 
         // ---------------- 相机 ----------------
         /// <summary>
@@ -360,7 +363,14 @@ namespace BlueprintHub.Bpc
             return m.TerrainDeltasCm[idx] / 100.0;
         }
 
-        /// <summary>在某世界点读真实水深（米）。没水数据就是 0。</summary>
+        /// <summary>
+        /// 在某世界点读真实水深（米）。没水数据就是 0。
+        ///
+        /// <b>v0.13.0 需求 7：这里必须是<u>双线性</u>，不能取最近格。</b>
+        /// 上一版用的是 <c>Math.Round</c>（最近格），于是顶点上的水深是一级一级的台阶 ⇒
+        /// 等值线插值只能在台阶之间连着走，河岸画出来是**马赛克**（作者那句「非常像素风」的另一半）。
+        /// 改成与高程同一套双线性之后，相邻顶点深度连续，等值线跨越点自然连成一条斜线。
+        /// </summary>
         private static double SampleDepthM(CaptureModel m, double wx, double wz)
         {
             if (!m.HasWater) return 0d;
@@ -370,7 +380,19 @@ namespace BlueprintHub.Bpc
 
             double fx = (wx - m.TerrainOriginX) / Math.Max(1e-6, m.TerrainStepM);
             double fz = (wz - m.TerrainOriginZ) / Math.Max(1e-6, m.TerrainStepM);
-            int i = (int)Math.Round(fx), j = (int)Math.Round(fz);
+            int i0 = (int)Math.Floor(fx), j0 = (int)Math.Floor(fz);
+            double tx = fx - i0, tz = fz - j0;
+            if (tx < 0) tx = 0; else if (tx > 1) tx = 1;
+            if (tz < 0) tz = 0; else if (tz > 1) tz = 1;
+            double d00 = CellDepth(m, i0, j0, nx, ny);
+            double d10 = CellDepth(m, i0 + 1, j0, nx, ny);
+            double d01 = CellDepth(m, i0, j0 + 1, nx, ny);
+            double d11 = CellDepth(m, i0 + 1, j0 + 1, nx, ny);
+            return (d00 * (1 - tx) + d10 * tx) * (1 - tz) + (d01 * (1 - tx) + d11 * tx) * tz;
+        }
+
+        private static double CellDepth(CaptureModel m, int i, int j, int nx, int ny)
+        {
             if (i < 0) i = 0; else if (i >= nx) i = nx - 1;
             if (j < 0) j = 0; else if (j >= ny) j = ny - 1;
             int idx = j * nx + i;
@@ -559,13 +581,18 @@ namespace BlueprintHub.Bpc
         }
 
         /// <summary>
-        /// 地形：连续网格，**明暗由平滑法线给**。
+        /// 地形：连续网格，**明暗由平滑法线给**，边界**按区多边形裁剪**。
         ///
         /// 为什么这样就没有「像素感」：逐格用自己的四角高程算法线时，相邻格的法线差挺大
         /// ⇒ 色阶差挺大 ⇒ 格边界连成一张网（v0.12.0 第一版实拍就是这样，越提分辨率网越密越明显）。
         /// 改成 <see cref="SmoothedNormal"/>（半径 2 格的中央差分）之后，相邻格法线几乎相同，
-        /// 色差不到一个色阶，边界自然消失 —— 这才是「连续」的正解，不是靠堆分辨率。
-        /// 颜色按平滑高程在低/高两色间插值，陡坡掺岩色；**不描边**（描边会直接把网格线画出来）。
+        /// 色差不到一个色阶，边界自然消失。
+        ///
+        /// <b>v0.13.0 需求 7：边界改成真多边形裁剪。</b>作者原话「区域边界的锯齿感太严重了，非常像素风」——
+        /// 上一版只画「格心在区内」的整格，于是边界是一串 8m 见方的**台阶**（截图里那圈阶梯就是它）。
+        /// 现在把每个格子（世界坐标里的四边形）用 Sutherland–Hodgman 裁到区多边形上再投影：
+        /// 边界于是是**区多边形本身**，一格都不多。裁剪在 2D（世界 xz）里做，顶点高程按格子双线性插值，
+        /// 所以裁剪出来的新顶点也贴在地面上，不会悬空。
         /// </summary>
         private static void DrawTerrain(Sink sink, CaptureModel m, Proj p, Lattice l, List<int> inside, Light lt)
         {
@@ -592,21 +619,14 @@ namespace BlueprintHub.Bpc
             for (int i = 0; i < l.H.Length; i++) { if (l.H[i] < hMin) hMin = l.H[i]; if (l.H[i] > hMax) hMax = l.H[i]; }
             double span = Math.Max(0.25, hMax - hMin);
 
-            // ---- 逐格出多边形，颜色**连续**（不量化）----
-            //
-            // 试过并放弃的一条（记在这儿免得下一版又走一遍）：把颜色量化到 (高程档 × 明暗档) 的桶里、
-            // 再按行合并同桶格成条带。听着很美（面片数掉一个数量级），实拍两版都不行：
-            //  · 明暗不量化时，桶色取「最后一个落进这档那格的 shade」⇒ 同一档在不同行是不同颜色
-            //    ⇒ 每行边界都跳色，画出来是一排横条（比原来的网格更难看）；
-            //  · 明暗也量化之后横条没了，但**合并率几乎为零** —— 缓坡上相邻格的高程必然落在不同档，
-            //    一条带平均只有一个格长，面片数一点没省（实测 4096 格 → 5012 个 polygon，反而更多）。
-            //
-            // 所以正解回到「每格一个面片 + 颜色连续」，并把**接缝**这一项单独解决：
-            // 相邻面片共顶点时，浏览器的反锯齿会在公共边上各让半个像素，留下一条浅色细线 ——
-            // 那一层「网格」很大一部分就是这么来的（不是色差，是缝）。把每个面片沿中心外扩
-            // 半个像素，缝就被右边那块盖住了。这一步比提分辨率有效得多。
-            double cellPx = Math.Max(1.0, p.Scale * l.StepM * (p.Dist / Math.Max(1e-6, p.Dist)));
-            double grow = 0.55;   // 外扩量（rem）。半像素略多一点点，保证盖住缝
+            bool hasRing = HasRing(m);
+            double grow = 0.55;   // 面片外扩（rem）：盖住相邻面片之间的抗锯齿细缝
+            double[] qx = new double[12];
+            double[] qy = new double[12];
+            double[] cwx = new double[12];
+            double[] cwz = new double[12];
+            double[] owx = new double[4];
+            double[] owz = new double[4];
 
             for (int q = 0; q < inside.Count; q++)
             {
@@ -615,8 +635,6 @@ namespace BlueprintHub.Bpc
                 int k00 = j * stride + i, k10 = k00 + 1, k01 = k00 + stride, k11 = k01 + 1;
 
                 double avg = (l.H[k00] + l.H[k10] + l.H[k01] + l.H[k11]) * 0.25;
-
-                // 平滑法线（半径 2 格中央差分）—— 相邻格的明暗因此只差极小一点，色阶跳不起来
                 double nxv, nyv;
                 SmoothedNormal(l, i, j, out nxv, out nyv);
                 double lam = Math.Max(0.0, nxv * lt.Lx + nyv * lt.Ly);
@@ -629,27 +647,132 @@ namespace BlueprintHub.Bpc
                 double shade = 0.78 + 0.34 * lam;
                 string col = ShadeColor(baseCol, shade);
 
-                // 外扩：以四角质心为中心把四个角推远 grow
-                double cxp = (sx[k00] + sx[k10] + sx[k11] + sx[k01]) * 0.25;
-                double cyp = (sy[k00] + sy[k10] + sy[k11] + sy[k01]) * 0.25;
-                double[] qx = new double[4];
-                double[] qy = new double[4];
-                int[] kk = { k00, k10, k11, k01 };
-                for (int t = 0; t < 4; t++)
-                {
-                    double dx = sx[kk[t]] - cxp, dy = sy[kk[t]] - cyp;
-                    double dl = Math.Sqrt(dx * dx + dy * dy);
-                    double f = dl > 1e-6 ? (dl + grow) / dl : 1.0;
-                    qx[t] = cxp + dx * f;
-                    qy[t] = cyp + dy * f;
-                }
-
                 double mwx = l.OriginX + (i + 0.5) * l.StepM, mwz = l.OriginZ + (j + 0.5) * l.StepM;
                 double sxx, syy, dd;
                 p.Project(mwx, avg, mwz, out sxx, out syy, out dd);
-                sink.Poly(ORD_TERRAIN, dd, qx, qy, 4, col, 1.0, null, 0, 1.0);
+
+                if (!hasRing)
+                {
+                    double[] fxs = { sx[k00], sx[k10], sx[k11], sx[k01] };
+                    double[] fys = { sy[k00], sy[k10], sy[k11], sy[k01] };
+                    GrowN(fxs, fys, 4, (fxs[0] + fxs[1] + fxs[2] + fxs[3]) * 0.25,
+                        (fys[0] + fys[1] + fys[2] + fys[3]) * 0.25, grow);
+                    sink.Poly(ORD_TERRAIN, dd, fxs, fys, 4, col, 1.0, null, 0, 1.0);
+                    continue;
+                }
+
+                // 世界坐标里的这一格（逆时针）→ 区多边形裁剪
+                double x0 = l.OriginX + i * l.StepM, x1 = x0 + l.StepM;
+                double z0 = l.OriginZ + j * l.StepM, z1 = z0 + l.StepM;
+                owx[0] = x0; owz[0] = z0;
+                owx[1] = x1; owz[1] = z0;
+                owx[2] = x1; owz[2] = z1;
+                owx[3] = x0; owz[3] = z1;
+                int cn = ClipToRing(owx, owz, 4, m.RingX, m.RingZ, cwx, cwz);
+                if (cn < 3) continue;
+
+                // 裁剪后的顶点：双线性插值出该点的地形高，再投影
+                for (int t = 0; t < cn; t++)
+                {
+                    double u = (cwx[t] - x0) / Math.Max(1e-6, l.StepM);
+                    double v = (cwz[t] - z0) / Math.Max(1e-6, l.StepM);
+                    if (u < 0) u = 0; else if (u > 1) u = 1;
+                    if (v < 0) v = 0; else if (v > 1) v = 1;
+                    double hTop = l.H[k00] + (l.H[k10] - l.H[k00]) * u;
+                    double hBot = l.H[k01] + (l.H[k11] - l.H[k01]) * u;
+                    double hh = hTop + (hBot - hTop) * v;
+                    double px, py, pd;
+                    p.Project(cwx[t], hh, cwz[t], out px, out py, out pd);
+                    qx[t] = px; qy[t] = py;
+                }
+                GrowN(qx, qy, cn, sxx, syy, grow);
+                sink.Poly(ORD_TERRAIN, dd, qx, qy, cn, col, 1.0, null, 0, 1.0);
             }
-            double _unused = cellPx + hMax;
+            double _unused = hMin;
+        }
+
+        /// <summary>任意边数的多边形从质心向外推 <paramref name="grow"/> rem（盖住面片之间的抗锯齿缝）。</summary>
+        private static void GrowN(double[] xs, double[] ys, int n, double cx, double cy, double grow)
+        {
+            for (int i = 0; i < n; i++)
+            {
+                double dx = xs[i] - cx, dy = ys[i] - cy;
+                double dl = Math.Sqrt(dx * dx + dy * dy);
+                double f = dl > 1e-6 ? (dl + grow) / dl : 1.0;
+                xs[i] = cx + dx * f;
+                ys[i] = cy + dy * f;
+            }
+        }
+
+        /// <summary>
+        /// 把多边形裁到区多边形里（Sutherland–Hodgman，纯 2D）。返回顶点数（小于 3 = 完全在外）。
+        ///
+        /// 为什么要它：上一版只画「格心在区内」的整格，边界必然是一串 8m 台阶 ——
+        /// 作者说的「区域边界锯齿感非常像素风」就是它。裁剪之后边界是**区界本身**。
+        /// 纯函数、只吃数组，所以 tests/t3 能直接钉：方形裁三角、全在外、全在内、环反向也一样。
+        /// 输出缓冲要能放 12 个顶点（格子四边形被一个多边形裁，顶点数上界有限；再大就当失败返回 0，
+        /// 宁可少画一格也不越界）。
+        /// </summary>
+        public static int ClipToRing(double[] polyX, double[] polyZ, int n,
+            double[] ringX, double[] ringZ, double[] outX, double[] outZ)
+        {
+            if (polyX == null || polyZ == null || ringX == null || ringZ == null) return 0;
+            if (n < 3 || ringX.Length < 3 || ringZ.Length < 3) return 0;
+            if (outX == null || outZ == null || outX.Length < 12 || outZ.Length < 12) return 0;
+
+            double[] aX = new double[12], aZ = new double[12];
+            double[] bX = new double[12], bZ = new double[12];
+            int count = Math.Min(n, 12);
+            for (int i = 0; i < count; i++) { aX[i] = polyX[i]; aZ[i] = polyZ[i]; }
+
+            int rn = Math.Min(ringX.Length, ringZ.Length);
+            // 环向：鞋带面积为正 = 逆时针（CCW）；以下统一按「内侧在边的左手边」判，符号跟着环向走
+            double area = 0d;
+            for (int i = 0; i < rn; i++)
+            {
+                int j = (i + 1) % rn;
+                area += ringX[i] * ringZ[j] - ringX[j] * ringZ[i];
+            }
+            double sign = area >= 0d ? 1d : -1d;
+
+            for (int e = 0; e < rn && count >= 3; e++)
+            {
+                double ax = ringX[e], az = ringZ[e];
+                double bx = ringX[(e + 1) % rn], bz = ringZ[(e + 1) % rn];
+                double ex = bx - ax, ez = bz - az;
+
+                int outN = 0;
+                for (int i = 0; i < count; i++)
+                {
+                    int j = (i + 1) % count;
+                    double sax = aX[i] - ax, saz = aZ[i] - az;
+                    double sbx = aX[j] - ax, sbz = aZ[j] - az;
+                    double da = sign * (ex * saz - ez * sax);
+                    double db = sign * (ex * sbz - ez * sbx);
+                    bool ina = da >= 0d, inb = db >= 0d;
+
+                    if (ina)
+                    {
+                        if (outN >= 12) return 0;
+                        bX[outN] = aX[i]; bZ[outN] = aZ[i]; outN++;
+                    }
+                    if (ina != inb)
+                    {
+                        double denom = da - db;
+                        if (Math.Abs(denom) < 1e-12) continue;
+                        double t = da / denom;
+                        if (outN >= 12) return 0;
+                        bX[outN] = aX[i] + (aX[j] - aX[i]) * t;
+                        bZ[outN] = aZ[i] + (aZ[j] - aZ[i]) * t;
+                        outN++;
+                    }
+                }
+                count = outN;
+                for (int i = 0; i < count; i++) { aX[i] = bX[i]; aZ[i] = bZ[i]; }
+            }
+
+            for (int i = 0; i < count; i++) { outX[i] = aX[i]; outZ[i] = aZ[i]; }
+            return count >= 3 ? count : 0;
         }
 
         /// <summary>
@@ -746,7 +869,10 @@ namespace BlueprintHub.Bpc
                 if (wet == 4)
                 {
                     // 整格都是水：直接一个四边形（最常见的一格，别为它走裁剪逻辑）
-                    sink.Poly(ORD_WATER, dd - 0.5, cx, cy, 4, col, 0.90, null, 0, 1.0);
+                    GrowN(cx, cy, 4, (cx[0] + cx[1] + cx[2] + cx[3]) * 0.25, (cy[0] + cy[1] + cy[2] + cy[3]) * 0.25, 0.5);
+                    // v0.13.0 需求 7：水面**不透明**（上一版 0.9）。半透明的相邻格会各自与底色混一次，
+                    // 颜色本来就按深度略有差别 ⇒ 格边界被合成放大成一张网 —— 那正是「水面像马赛克」的一半来源。
+                    sink.Poly(ORD_WATER, dd - 0.5, cx, cy, 4, col, 1.0, null, 0, 1.0);
                     continue;
                 }
 
@@ -768,7 +894,7 @@ namespace BlueprintHub.Bpc
                     }
                 }
                 if (px.Count >= 3)
-                    sink.Poly(ORD_WATER, dd - 0.5, px.ToArray(), py.ToArray(), px.Count, col, 0.90, null, 0, 1.0);
+                    sink.Poly(ORD_WATER, dd - 0.5, px.ToArray(), py.ToArray(), px.Count, col, 1.0, null, 0, 1.0);
             }
         }
 
@@ -1065,9 +1191,46 @@ namespace BlueprintHub.Bpc
                 double yaw = YawOf(o);
                 double baseY = o.GroundY + o.Elevation;
 
+                // v0.13.0 需求 7：**投影**。作者说「完全看不清楚有什么」—— 没有影子的白盒子贴在草地上看不出高低。
+                // 落影 = 楼底四边形沿光线方向在**地面**上拉出的那一块（平行光 ⇒ 平移 + 拉伸）。
+                // 画在 ORD_TERRAIN 与 ORD_ZONE 之间，所以它压在地上、又被路/楼盖住。
+                if (o.Kind == "building" && h > 2.0)
+                {
+                    double shLen = Math.Min(h * 1.15, 60.0) / Math.Max(0.35, lt.Ly);
+                    double shX = o.X - lt.Lx * shLen * 0.85;
+                    double shZ = o.Z - lt.Lz * shLen * 0.85;
+                    DrawShadow(sink, p, o.X, baseY, o.Z, shX, shZ, halfX, halfZ, yaw);
+                }
                 DrawBuilding(sink, p, o.X, baseY, o.Z, halfX, halfZ, h, yaw, seed, (ulong)i,
                     o.Kind == "prop", lt);
             }
+        }
+
+        /// <summary>
+        /// 落影：楼底四边形**平移**到光线在地面上的落点，画成一块压暗的多边形。
+        ///
+        /// v0.13.0 需求 7 的「完全看不清楚有什么」有一半是**没有影子**：一堆白盒子贴在同一片绿上，
+        /// 眼睛分不出谁高谁低、谁离谁远。平行光下的影子是「平移 + 同形」，所以这里不做透视变换，
+        /// 只把四边形搬到 shX/shZ 再投影 —— 便宜，而且与楼自己的占地严格同形。
+        /// 画在 ORD_ZONE-2：压在地皮之上、功能区块/道路/楼之下（影子不该盖住路面）。
+        /// </summary>
+        private static void DrawShadow(Sink sink, Proj p, double wx, double baseY, double wz,
+            double shX, double shZ, double halfX, double halfZ, double yaw)
+        {
+            double cy = Math.Cos(yaw), sy = Math.Sin(yaw);
+            double[,] loc = { { -halfX, -halfZ }, { halfX, -halfZ }, { halfX, halfZ }, { -halfX, halfZ } };
+            double[] xs = new double[4], ys = new double[4];
+            double y = baseY + 0.06;                 // 略高于地面，免得与地形同深度打架
+            for (int k = 0; k < 4; k++)
+            {
+                double lx = loc[k, 0], lz = loc[k, 1];
+                double px = shX + lx * cy - lz * sy;
+                double pz = shZ + lx * sy + lz * cy;
+                double s0, s1, d;
+                p.Project(px, y, pz, out s0, out s1, out d);
+                xs[k] = s0; ys[k] = s1;
+            }
+            sink.Poly(ORD_ZONE - 2, 1e6, xs, ys, 4, "#0a1512", 0.26, null, 0, 1.0);
         }
 
         /// <summary>

@@ -13,7 +13,11 @@ namespace BlueprintHub.Bpc
         public string AuthorName = string.Empty;
         public string Name = string.Empty;
         public string Description = string.Empty;
-        public string Category = string.Empty;
+        /// <summary>
+        /// v0.13.0 需求 1：社区类型是**一组**（作者要「可多选」）。第一项是主类型（封面配色 / 目录的 primary 口径）。
+        /// 空 = 兜底成住宅区，长度受 schema 的 categories.enum 约束（只认 CatalogKit.CategoryIds 里那 7 个）。
+        /// </summary>
+        public string[] Categories = new string[0];
         public string DistrictName = string.Empty;
         public string GameBuild = string.Empty;
         public string GeneratorVersion = string.Empty;
@@ -78,8 +82,25 @@ namespace BlueprintHub.Bpc
             w.Str("authorName", Clamp(d.AuthorName, 48));
             w.Str("name", Clamp(d.Name, 48));
             w.Str("description", Clamp(d.Description, 2000));
+            // v0.13.0 需求 1：多选。schema 是 `minItems:1, uniqueItems:true`，所以这里**去重 + 至少一个**，
+            // 而且只写 CatalogKit.CategoryIds 里那 7 个（写个别的进去工坊 builder 会整张拒收）。
             w.BeginArr("categories");
-            w.Str(string.IsNullOrEmpty(d.Category) ? CatalogKit.CategoryIds[0] : d.Category);
+            string[] cats = d.Categories;
+            int written = 0;
+            if (cats != null)
+            {
+                for (int i = 0; i < cats.Length; i++)
+                {
+                    string one = cats[i];
+                    if (!CatalogKit.IsKnownCategory(one)) continue;
+                    bool dup = false;
+                    for (int k = 0; k < i; k++) if (cats[k] == one) { dup = true; break; }
+                    if (dup) continue;
+                    w.Str(one);
+                    written++;
+                }
+            }
+            if (written == 0) w.Str(CatalogKit.CategoryIds[0]);
             w.End();
             w.Str("areaClass", CatalogKit.AreaClass(u));
             w.Str("createdAt", Iso(d.CreatedUtc));
@@ -120,6 +141,11 @@ namespace BlueprintHub.Bpc
             w.Num("segments", c.Edges.Count);
             Num(c, w, "buildings", "props", "trees");
             w.Num("zones", c.Blocks.Count);
+            // v0.13.0 需求 5/9：路网总长（米）。作者要求上传页与详情页都显示「道路总长」，
+            // 而上传页手里有 CaptureModel、详情页只有 meta —— 所以这个数必须进 meta。
+            // 落到 0.1m（一位小数）：读侧只是显示，不需要厘米级精度，而且把它写细会让同一张蓝图
+            // 因为浮点尾差算出不同字符串，白占内容寻址的缓存。
+            w.Num("roadsM", Math.Round(c.TotalRoadLengthM, 1));
             w.End();
 
             w.Str("cover", d.Cover);

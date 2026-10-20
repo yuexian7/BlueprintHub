@@ -131,6 +131,26 @@ namespace BlueprintHub.Bpc
             }
         }
 
+        /// <summary>
+        /// v0.13.0 需求 5/9：区内路网总长（米）。上传页的「蓝图信息」与详情页的同一行都用它 ——
+        /// 作者点名要「道路总长」这一个数，而它只能从这里算（路由 <see cref="Edges"/> 的 LengthM 累加）。
+        /// 采集侧给的是曲线真长（<c>Game.Net.Curve.m_Length</c>），不是直线距离，所以立交/弯道不会被算短。
+        /// </summary>
+        public double TotalRoadLengthM
+        {
+            get
+            {
+                double sum = 0d;
+                for (int i = 0; i < Edges.Count; i++)
+                {
+                    CaptureEdge e = Edges[i];
+                    if (e == null || e.LengthM <= 0d) continue;
+                    sum += e.LengthM;
+                }
+                return sum;
+            }
+        }
+
         public double WidthM { get { return Math.Max(1d, MaxX - MinX); } }
         public double DepthM { get { return Math.Max(1d, MaxZ - MinZ); } }
 

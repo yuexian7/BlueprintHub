@@ -89,9 +89,82 @@ const fmtM = (cm: number): string => {
   return (r > 0 ? "+" : "") + r.toFixed(1);
 };
 
-/** 地形晕渲：cells×cells 的灰度 rect。576 个静态节点，Cohtml 吃得下，且只在详情页这一屏存在 */
+/** 缓存的网格：一串 <g> 节点 + 画布尺寸（由 b64 决定，内容变了才重算）。 */
+interface TerrainMesh { node: React.ReactElement[]; w: number; h: number; viewBox: string }
+
+/** 把 C# 那份 24×24 灰度格画成等距柱。纯函数、无副作用 —— 好让 useMemo 直接吃它。 */
+function buildTerrainMesh(tr: { b64: string; cells: number }): TerrainMesh | null {
+  const cells = tr.cells || 24;
+  const bytes = b64Bytes(tr.b64);
+  if (bytes.length < cells * cells) return null;
+  const step = Math.max(1, Math.ceil(cells / 16));
+  const cols = Math.floor(cells / step);
+  const hw = 12;                       // 等距菱形半宽
+  const hh = 6;                        // 等距菱形半高
+  const heightScale = 46;              // 高程 → 视觉高度的缩放
+  const originX = cols * hw + 14;
+  const originY = 16;
+  const rects: React.ReactElement[] = [];
+  const groundY = (ix: number, iy: number) => (ix + iy) * hh + originY;
+  const heightColor = (h: number): [string, string] => {
+    const low: [number, number, number] = [52, 105, 74];
+    const mid: [number, number, number] = [166, 142, 90];
+    const high: [number, number, number] = [226, 230, 236];
+    let c: [number, number, number];
+    if (h < 0.5) {
+      const k = h / 0.5;
+      c = [
+        Math.round(low[0] + (mid[0] - low[0]) * k),
+        Math.round(low[1] + (mid[1] - low[1]) * k),
+        Math.round(low[2] + (mid[2] - low[2]) * k),
+      ];
+    } else {
+      const k = (h - 0.5) / 0.5;
+      c = [
+        Math.round(mid[0] + (high[0] - mid[0]) * k),
+        Math.round(mid[1] + (high[1] - mid[1]) * k),
+        Math.round(mid[2] + (high[2] - mid[2]) * k),
+      ];
+    }
+    return ["rgb(" + c[0] + "," + c[1] + "," + c[2] + ")", "rgb(" + Math.round(c[0] * 0.62) + "," + Math.round(c[1] * 0.62) + "," + Math.round(c[2] * 0.62) + ")"];
+  };
+  // 行主序遍历：等距投影里 (ix+iy) 大的格子靠前，让它们后画 —— 后画的盖先画的，山体前后关系才对
+  for (let iy = 0; iy < cols; iy++) {
+    for (let ix = 0; ix < cols; ix++) {
+      const v = bytes[(iy * step) * cells + (ix * step)] / 255;
+      const gy = groundY(ix, iy);
+      const topY = gy - v * heightScale;
+      const [col, dark] = heightColor(v);
+      const cx = ix * hw * 2 - iy * hw * 2 + originX;
+      const top = [cx - hw, topY - hh, cx, topY, cx + hw, topY + hh, cx, topY + hh * 2].join(",");
+      const left = [cx - hw, topY + hh, cx, topY + hh * 2, cx, gy + hh * 2, cx - hw, gy + hh].join(",");
+      const right = [cx + hw, topY + hh, cx, topY + hh * 2, cx, gy + hh * 2, cx + hw, gy + hh].join(",");
+      rects.push(
+        <g key={iy * cols + ix}>
+          <polygon points={left} fill={dark} />
+          <polygon points={right} fill={dark} />
+          <polygon points={top} fill={col} stroke={dark} strokeWidth="0.6" />
+        </g>
+      );
+    }
+  }
+  const w = cols * hw * 2 + 28;
+  const h = cols * hh * 2 + heightScale + 28;
+  return { node: rects, w: w, h: h, viewBox: "0 0 " + w + " " + h };
+}
+
+/**
+ * 地形晕渲：cells×cells 的等距柱。只在详情页这一屏存在。
+ *
+ * <b>v0.13.0 需求 3：整段用 useMemo 缓存（按 b64 那份数据），不再每次渲染重建。</b>
+ * 作者那条「点进一张蓝图要卡一会」的另一半根因就在这里：这一块最多要建 16×16×3 = 768 个多边形，
+ * 而它是**每次 React 重渲染**都从头算一遍 —— 而详情页在 meta 回来、点赞数回来、评论回来……
+ * 任何一次状态变化都会重渲染。于是一次进页要算好几遍，每一遍都在 UI 线程上。
+ * 缓存键是那一串 b64（内容变了才重算），与 C# 的缓存口径一致。
+ */
 const TerrainPreview = ({ d, t }: { d: DetailState; t: Translate }) => {
   const tr = d.terrain;
+  const mesh = React.useMemo(() => (tr && tr.b64 ? buildTerrainMesh(tr) : null), [tr ? tr.b64 : ""]);
   if (!tr) return null;
   if (!tr.b64) {
     if (tr.note === "big") {
@@ -112,72 +185,16 @@ const TerrainPreview = ({ d, t }: { d: DetailState; t: Translate }) => {
     }
     return null;                       // 这张蓝图没动地形：不占地方，也不说废话
   }
-  const cells = tr.cells || 24;
-  const bytes = b64Bytes(tr.b64);
-  if (bytes.length < cells * cells) return null;
-  // 0.9.0 需求 7：地形预览从「平面灰度格」升级成**等距 3D 块**（本地渲染，不依赖任何外部地图服务）。
-  // 每个格子的高程 h（0..255）画成一根「柱子」：顶面菱形 + 左右两个可见侧面的等距投影。
-  // 块数封顶：24×24 全画是 1728 个多边形，Cohtml 的 SVG 能吃但没必要 —— 采样到 ≤16×16，
-  // 地图轮廓和山体走势都在，节点数只有全量版的四分之一（性能红线：只在这一屏存在，且只在详情页）。
-  const step = Math.max(1, Math.ceil(cells / 16));
-  const cols = Math.floor(cells / step);
-  const hw = 12;                       // 等距菱形半宽
-  const hh = 6;                        // 等距菱形半高
-  const heightScale = 46;              // 高程 → 视觉高度的缩放（占满预览框的中部，留顶）
-  const originX = cols * hw + 14;
-  const originY = 16;
-  const rects: React.ReactElement[] = [];
-  const groundY = (ix: number, iy: number) => (ix + iy) * hh + originY;
-  // 高程 → 山体色：低处草绿 → 中段土黄 → 高处亮白（雪线），按 h 在两端之间线性插值
-  const heightColor = (h: number): [string, string] => {
-    const low: [number, number, number] = [52, 105, 74];
-    const mid: [number, number, number] = [166, 142, 90];
-    const high: [number, number, number] = [226, 230, 236];
-    let c: [number, number, number];
-    if (h < 0.5) {
-      const t = h / 0.5;
-      c = [
-        Math.round(low[0] + (mid[0] - low[0]) * t),
-        Math.round(low[1] + (mid[1] - low[1]) * t),
-        Math.round(low[2] + (mid[2] - low[2]) * t),
-      ];
-    } else {
-      const t = (h - 0.5) / 0.5;
-      c = [
-        Math.round(mid[0] + (high[0] - mid[0]) * t),
-        Math.round(mid[1] + (high[1] - mid[1]) * t),
-        Math.round(mid[2] + (high[2] - mid[2]) * t),
-      ];
-    }
-    return ["rgb(" + c[0] + "," + c[1] + "," + c[2] + ")", "rgb(" + Math.round(c[0] * 0.62) + "," + Math.round(c[1] * 0.62) + "," + Math.round(c[2] * 0.62) + ")"];
-  };
-  // 行主序遍历：等距投影里 (ix+iy) 大的格子靠前，让它们后画 —— 后画的盖先画的，山体前后关系才对
-  for (let iy = 0; iy < cols; iy++) {
-    for (let ix = 0; ix < cols; ix++) {
-      const v = bytes[(iy * step) * cells + (ix * step)] / 255;
-      const gy = groundY(ix, iy);
-      const topY = gy - v * heightScale;
-      const [col, dark] = heightColor(v);
-      const top = [ix * hw * 2 - iy * hw * 2 + originX - hw, topY - hh, ix * hw * 2 - iy * hw * 2 + originX, topY, ix * hw * 2 - iy * hw * 2 + originX + hw, topY + hh, ix * hw * 2 - iy * hw * 2 + originX, topY + hh * 2].join(",");
-      const left = [(ix * hw * 2 - iy * hw * 2 + originX) - hw, topY + hh, (ix * hw * 2 - iy * hw * 2 + originX), topY + hh * 2, (ix * hw * 2 - iy * hw * 2 + originX), gy + hh * 2, (ix * hw * 2 - iy * hw * 2 + originX) - hw, gy + hh].join(",");
-      const right = [(ix * hw * 2 - iy * hw * 2 + originX) + hw, topY + hh, (ix * hw * 2 - iy * hw * 2 + originX), topY + hh * 2, (ix * hw * 2 - iy * hw * 2 + originX), gy + hh * 2, (ix * hw * 2 - iy * hw * 2 + originX) + hw, gy + hh].join(",");
-      rects.push(
-        <g key={iy * cols + ix}>
-          <polygon points={left} fill={dark} />
-          <polygon points={right} fill={dark} />
-          <polygon points={top} fill={col} stroke={dark} strokeWidth="0.6" />
-        </g>
-      );
-    }
-  }
+  // 这里开始是**纯计算**：mesh 由 useMemo 缓存（见函数头注释），重渲染不再重建这几百个节点。
+  if (!mesh) return null;
   return (
     <div className="bph-terr">
       <div className="bph-terr-h">{t("TERRAIN_TITLE")}</div>
       <div className="bph-terr-img">
-        <svg className="bph-terr-svg" viewBox={"0 0 " + (cols * hw * 2 + 28) + " " + (cols * hh * 2 + heightScale + 28)}
-          preserveAspectRatio="none" xmlns="http://www.w3.org/2000/svg">
-          <rect width={(cols * hw * 2 + 28)} height={(cols * hh * 2 + heightScale + 28)} fill="#0d151f" />
-          {rects}
+        <svg className="bph-terr-svg" viewBox={mesh.viewBox} preserveAspectRatio="none"
+          xmlns="http://www.w3.org/2000/svg">
+          <rect width={mesh.w} height={mesh.h} fill="#0d151f" />
+          {mesh.node}
         </svg>
       </div>
       <div className="bph-terr-note">{t("TERRAIN_RANGE", {
@@ -326,7 +343,15 @@ export const DetailBody = ({ st, t }: { st: UiState; t: Translate }) => {
       </div>
     );
   }
-  if (d.loading || !it) {
+  // v0.13.0 需求 3：**进详情页不再先转一圈圈**。作者原话「为什么每次点进首页的一张模拟蓝图都要卡一会？」
+  // 根因有两条，这一条是主体验：
+  //  · 上一版这里 `d.loading || !it` 就直接返回一整屏转圈 —— 而卡片那一份数据（名字/封面/作者/面积/计数）
+  //    **在点下去的那一刻 C# 就已经有了**（DetailService.Item 是同步塞进去的），只有 meta.json 还在网上跑。
+  //    于是玩家看到的是「点了 → 整屏空白转圈 → 一两秒后突然全出来」。
+  //  · 现在改成：拿不到 item 才转圈（那才是真的还没东西可画）；item 有了就**立刻铺满整页**，
+  //    meta 里才有的那几项（资产清单、地形、道路总长、创建时间）先显示「—」，回来再自己补上。
+  //    页面结构一帧都不跳，只是数字从「—」变成真值 —— 这就是「不卡」的观感来源。
+  if (!it) {
     return (
       <div className="bph-detail">
         <div className="bph-state">
@@ -338,6 +363,9 @@ export const DetailBody = ({ st, t }: { st: UiState; t: Translate }) => {
   }
 
   const cats = (it.cats || "").split(",").map((x) => x.trim()).filter(Boolean);
+  // v0.13.0 需求 9：**与上传页完全一致**的那一栏（建筑/道具/树/路长/路段/功能区/数据包）。
+  // 行序、单位、取整都由 C# 的 Bpc.BlueprintInfo.Rows 决定，这里只负责画 —— 两页不许各算一遍。
+  const infoRows = d.infoRows || [];
   const counts = d.counts;
   const assets = d.assets || [];
   const modded = assets.filter((a) => a.modId || a.modName);
@@ -415,22 +443,21 @@ export const DetailBody = ({ st, t }: { st: UiState; t: Translate }) => {
               v0.12.0 补：**属性排在晕渲图前面**。原来晕渲图在最上面，它是一张定高 96rem 的图，
               一进来就把这一屏的可见高度吃掉一半 —— 属性被挤到滚动区底下，玩家得先滚一下才看得见
               「这块地多大、几栋楼」。数字是决策依据，图是锦上添花，所以数字在前、图在后。 */}
+          {/* meta 还没到：给一句不刺眼的「正在补全」，别让「—」看起来像失败 */}
+          {d.loading ? <div className="bph-dloading"><IconSpinner size={12} /><span>{t("DETAIL_LOADING")}</span></div> : null}
           <FactList t={t} rows={[
             { k: t("DETAIL_DISTRICT"), v: d.districtName || "—" },
             { k: t("DETAIL_SIZE"), v: t("CARD_AREA", args) },
             { k: t("DETAIL_EXTENT"), v: Math.round(d.widthM || 0) + " × " + Math.round(d.depthM || 0) + " m" },
-            ...(counts ? [
-              { k: t("DETAIL_BUILDINGS"), v: String(counts.buildings) },
-              { k: t("DETAIL_PROPS"), v: String(counts.props + counts.trees) },
-              { k: t("DETAIL_ZONES"), v: String(counts.zones) },
-              { k: t("DETAIL_ROADS"), v: String(counts.segments) },
-            ] : []),
-            { k: t("DETAIL_BYTES"), v: fmtBytes(d.totalBytes || 0) },
+            // v0.13.0 需求 9：这一叠与上传页的「蓝图信息」**同一份口径**（C# 的 BlueprintInfo.Rows 算好的）。
+            // 上一版这里自己数 counts 里的字段，于是两页的单位与取整迟早各说一套。
+            ...infoRows.map((r) => ({
+              k: t("INFO_" + r.k),
+              v: r.v + (r.u ? " " + t("UNIT_" + r.u.toUpperCase()) : ""),
+            })),
             { k: t("DETAIL_CREATED"), v: d.createdAt || "—" },
             { k: t("DETAIL_UPDATED"), v: it.agoUnit ? t("AGO_" + it.agoUnit.toUpperCase(), { n: it.agoN }) : "—" },
             // 「要不要先装 MOD」是决定套不套用的依据，所以它留在基本信息这一叠里（需求 4 撤的是分节/哈希那一类）。
-            // 两句都说：缺 MOD 时讲缺几项，一样不缺时讲「全是原版资产」—— 只报坏消息会把「不需要任何东西」
-            // 这件好事说成沉默，玩家反而要去别处找答案。
             { k: t("DETAIL_NEEDS_MOD"), v: modded.length
                 ? t("APPLY_NEEDS_MOD", { n: String(modded.length) })
                 : t("APPLY_VANILLA") },
@@ -473,67 +500,70 @@ export const DetailBody = ({ st, t }: { st: UiState; t: Translate }) => {
             ))}
           </div>
           {it.desc ? <div className="bph-ddesc">{it.desc}</div> : <div className="bph-ddesc bph-ddim">{t("DETAIL_NODESC")}</div>}
+        </div>{/* /bph-dhead —— 「放进你的城市」不在这里面了（v0.13.0 需求 9 把它挪到右栏底部） */}
 
-          {/* 需求 11 + v0.11.0 需求 3：两颗主按钮挪到右上，跟着名称与简介走（原来到左下去了）。
-              落点、进度、跳过、撤销这四条实话仍然紧跟在按钮下面 —— 它们说的就是「这颗按下去会怎样」。
-              v0.11.0 需求 4：右下角那颗「返回」撤了（顶栏右上角本来就有，两个出口做同一件事）。 */}
-          <div className="bph-dapply">
-            <div className="bph-dapply-t">{t("APPLY_TITLE")}</div>
-            <div className="bph-btn-row">
-              {!d.downloaded
-                ? <div className="bph-btn bph-btn-main" onClick={() => cmd("dl", it.id)}>
-                  <IconDownload size={13} /><span>{t("BTN_DOWNLOAD")}</span></div>
-                : <div className={"bph-btn bph-btn-main" + (busy || !onDistrict ? " bph-btn-off" : "")}
-                  title={onDistrict ? t("APPLY_GO_TIP") : t("APPLY_NEEDS_ANCHOR")}
-                  onClick={() => { if (!busy && onDistrict) cmd("apply", it.id); }}>
-                  <IconArea size={13} /><span>{t("BTN_APPLY")}</span></div>}
-              {/* 需求 2：只有我自己发过的那几张有「编辑」—— 点它带着原来的名字/类型/简介回上传视图 */}
-              {d.mine
-                ? <div className="bph-btn" onClick={() => cmd("upform", "edit:" + it.id)}><span>{t("BTN_EDIT")}</span></div>
-                : null}
-              {d.apply && d.apply.canUndo
-                ? <div className="bph-btn bph-btn-warn" onClick={() => cmd("applyundo")}><span>{t("APPLY_UNDO")}</span></div>
-                : null}
-              <div className="bph-spacer" />
-              {d.downloaded
-                ? <div className="bph-btn bph-btn-lib" onClick={() => cmd("libgo")}>
-                  <IconBox size={13} /><span>{t("BTN_LIBRARY")}</span></div>
-                : null}
-            </div>
-            {/* 落点那一句话只在**还没选中区**的时候说：选中之后它就是废话，而按钮已经不灰了 */}
-            {!onDistrict ? <div className="bph-dapply-s"><span>{t("APPLY_NEEDS_ANCHOR")}</span></div> : null}
-            {/* 需求 4 撤的是「分节 / 哈希 / 游戏版本」那一类**只有开发者看得懂**的字；
-                这两句留着 —— 它们回答的是玩家按下去之前真正担心的那两件事：会不会扣钱、会不会改地形。
-                说全（包括做不到什么）比只说优点更让人敢按（README《话不说满》那条口径）。 */}
-            <div className="bph-dapply-s"><span>{t("APPLY_NO_COST")}</span></div>
-            {d.terrain && d.terrain.b64 ? <div className="bph-dapply-s"><span>{t("APPLY_SKIP_TERRAIN")}</span></div> : null}
-            {ap && ap.phase === "busy"
-              ? <div className="bph-dapply-row"><IconSpinner size={13} />
-                <span>{t("APPLY_PROGRESS", { q: String(ap.queued || 0), m: String(ap.planTotal || 0) })}</span></div>
+        {/* 评论在自己的容器里滚，整页不滚（0.11.0 需求 3 的口径不变）。
+            没部署 Worker 时这一整块不出现（writeOn=false）。 */}
+        {st.writeOn ? <Comments d={d} st={st} t={t} /> : null}
+
+        {/* v0.13.0 需求 9：「放进你的城市」这一块**放到右栏底部**（作者原话），
+            并且「下面的套用不扣钱这些不用显示说明」—— 那两句（不扣钱 / 地形不套）整条撤掉。
+            留下的只有**真实状态**：落点从哪来、进度多少、跳过了几项、失败为什么。
+            已下载的那一张：套用右边多一颗**删除**，删的是本机那一份（与本机库同一份数据，`del:lib:`）。 */}
+        <div className="bph-dapply">
+          <div className="bph-dapply-t">{t("APPLY_TITLE")}</div>
+          <div className="bph-btn-row">
+            {!d.downloaded
+              ? <div className="bph-btn bph-btn-main" onClick={() => cmd("dl", it.id)}>
+                <IconDownload size={13} /><span>{t("BTN_DOWNLOAD")}</span></div>
+              : <div className={"bph-btn bph-btn-main" + (busy || !onDistrict ? " bph-btn-off" : "")}
+                title={onDistrict ? t("APPLY_GO_TIP") : t("APPLY_NEEDS_ANCHOR")}
+                onClick={() => { if (!busy && onDistrict) cmd("apply", it.id); }}>
+                <IconArea size={13} /><span>{t("BTN_APPLY")}</span></div>}
+            {/* v0.13.0 需求 9：下载过的蓝图，套用右边一颗删除（作者原话「如果下载过了，在套用按钮右边再加个删除的按钮，
+                这些操作都是跟已下载的蓝图界面的数据打通的」）。走的就是本机库那条删除（先二次确认）。 */}
+            {d.downloaded
+              ? <div className="bph-btn bph-btn-del" title={t("DEL_TIP_LIB")}
+                onClick={() => cmd("del", "lib:" + it.id)}>
+                <IconTrash size={13} /><span>{t("BTN_DELETE")}</span></div>
               : null}
-            {ap && ap.phase === "done"
-              ? <div className="bph-dapply-row bph-dapply-ok"><IconArea size={13} />
-                <span>{t("APPLY_DONE", {
-                  o: String(ap.objects || 0), r: String(ap.edges || 0),
-                  z: String(ap.zones || 0), n: String(ap.undoCount || 0),
-                })}</span></div>
+            {/* 需求 2：只有我自己发过的那几张有「编辑」—— 点它带着原来的名字/类型/简介回上传视图 */}
+            {d.mine
+              ? <div className="bph-btn" onClick={() => cmd("upform", "edit:" + it.id)}><span>{t("BTN_EDIT")}</span></div>
               : null}
-            {ap && ap.phase === "failed" && ap.detail
-              ? <div className="bph-dapply-row bph-dapply-bad"><IconWarning size={13} /><span>{t(failKey(ap.detail))}</span></div>
+            {d.apply && d.apply.canUndo
+              ? <div className="bph-btn bph-btn-warn" onClick={() => cmd("applyundo")}><span>{t("APPLY_UNDO")}</span></div>
               : null}
-            {/* 带冒号的那一种（prefab-query:NetPiece / apply:23）是**排障用的原始键**，不是文案：
-                句子已经按上面的词条说完了，这一行小字给玩家复制给我们查问题用。没有冒号的（no-anchor 之类）
-                本来就是词条的索引，贴出来只会变成一句半生不熟的英文。 */}
-            {ap && ap.phase === "failed" && failTech(ap.detail)
-              ? <div className="bph-state-tech">{failTech(ap.detail)}</div>
-              : null}
-            {ap && ap.skipped
-              ? <div className="bph-dapply-s"><span>{t("APPLY_SKIPPED", { n: String(ap.skipped) })}</span></div>
+            <div className="bph-spacer" />
+            {d.downloaded
+              ? <div className="bph-btn bph-btn-lib" onClick={() => cmd("libgo")}>
+                <IconBox size={13} /><span>{t("BTN_LIBRARY")}</span></div>
               : null}
           </div>
+          {/* 落点那一句话只在**还没选中区**的时候说：选中之后它就是废话，而按钮已经不灰了 */}
+          {!onDistrict ? <div className="bph-dapply-s"><span>{t("APPLY_NEEDS_ANCHOR")}</span></div> : null}
+          {ap && ap.phase === "busy"
+            ? <div className="bph-dapply-row"><IconSpinner size={13} />
+              <span>{t("APPLY_PROGRESS", { q: String(ap.queued || 0), m: String(ap.planTotal || 0) })}</span></div>
+            : null}
+          {ap && ap.phase === "done"
+            ? <div className="bph-dapply-row bph-dapply-ok"><IconArea size={13} />
+              <span>{t("APPLY_DONE", {
+                o: String(ap.objects || 0), r: String(ap.edges || 0),
+                z: String(ap.zones || 0), n: String(ap.undoCount || 0),
+              })}</span></div>
+            : null}
+          {ap && ap.phase === "failed" && ap.detail
+            ? <div className="bph-dapply-row bph-dapply-bad"><IconWarning size={13} /><span>{t(failKey(ap.detail))}</span></div>
+            : null}
+          {/* 带冒号的那一种（prefab-query:NetPiece / apply:23）是**排障用的原始键**，不是文案。 */}
+          {ap && ap.phase === "failed" && failTech(ap.detail)
+            ? <div className="bph-state-tech">{failTech(ap.detail)}</div>
+            : null}
+          {ap && ap.skipped
+            ? <div className="bph-dapply-s"><span>{t("APPLY_SKIPPED", { n: String(ap.skipped) })}</span></div>
+            : null}
         </div>
-
-        {st.writeOn ? <Comments d={d} st={st} t={t} /> : null}
       </div>
     </div>
   );

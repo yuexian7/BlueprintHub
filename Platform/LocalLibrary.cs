@@ -58,6 +58,31 @@ namespace BlueprintHub.Platform
         /// <summary>本机点赞记录（state/votes.json，只在没有 Worker 时当本地兜底）。退出登录要删。</summary>
         public static string VotesFile { get { return Path.Combine(StateDir, "votes.json"); } }
 
+        /// <summary>
+        /// v0.13.0 需求 4：「我评论的」那一栏的本机账本（state/my-comments.json）。
+        /// 记的是「这台机器上我在哪些蓝图下说过话」，评论的真值仍在 Worker —— 这一份只是入口导航。
+        /// 退出登录要删（评论是账号侧的东西，与署名同一条口径）。
+        /// </summary>
+        public static string MyCommentsFile { get { return Path.Combine(StateDir, "my-comments.json"); } }
+
+        /// <summary>
+        /// v0.13.0 需求 2：**跨重启**的签出标记（state/login-state.json）。
+        ///
+        /// 为什么必须在盘上：作者点名的症状是「退出登录后用户id还是存在」。上一版把「玩家点过退出」只记在
+        /// <c>AccountKit</c> 的静态字段里，重启一次就没了 —— 而平台退出后 <c>userName</c> 常留残值，
+        /// 新进程里 <c>LoginGate</c> 的启动窗口兜底又会把登录态判回来，用户 ID 于是重新出现在个人页。
+        /// 这一份是三份身份文件里唯一**写着比删掉更有用**的那一份：它记录的是「别再把登录态捡回来」。
+        /// 平台亲口报出一次真登录时删掉（见 AccountKit.Tick）。
+        /// </summary>
+        public static string LoginStateFile { get { return Path.Combine(StateDir, "login-state.json"); } }
+
+        /// <summary>
+        /// v0.13.0 需求 2：本机兜底身份（state/device.json）。退出登录要删 —— 它的内容是一串随机 GUID，
+        /// 但它是**用户 ID 的一份落盘形态**（16 位作者键就是从它哈希出来的），留着就是作者说的「用户ID的信息还在」。
+        /// 下次真要用（新建草稿）时会当场重新生成一串，不影响任何已有草稿。
+        /// </summary>
+        public static string DeviceFile { get { return Path.Combine(StateDir, "device.json"); } }
+
         /// <summary>删一个文件，不存在不算错。退出登录那条路逐份调用（删不掉一份不拦下一份）。</summary>
         public static bool DeleteQuiet(string file)
         {

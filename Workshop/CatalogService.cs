@@ -86,7 +86,7 @@ namespace BlueprintHub.Workshop
         {
             Query = new BrowseKit.Query
             {
-                Category = "",
+                Categories = new string[0],
                 Search = "",
                 Area = "all",
                 Sort = CatalogKit.DefaultSort,
@@ -249,16 +249,40 @@ namespace BlueprintHub.Workshop
 
         // ---------------- 查询条件（全部由前端 trigger 驱动）----------------
 
+        /// <summary>
+        /// v0.13.0 需求 1：左栏类型改成**多选**（点已选中的那颗 = 取消它）。
+        /// <paramref name="id"/> = "all" 或空串时**清空整个选择**（「全部」永远是单选语义：它不属于集合）。
+        /// 这个函数只改集合本身，别处一律读 <see cref="IsCategorySelected"/> / <see cref="SelectedCategories"/> ——
+        /// 判据只允许一处（硬规则 12），否则「界面选中态」与「筛选结果」迟早各说各话。
+        /// </summary>
         public void SetCategory(string id)
         {
-            if (id == "all") id = "";
-            if (!string.IsNullOrEmpty(id) && !CatalogKit.IsKnownCategory(id)) return;
-            if (Query.Category == id) id = "";                          // 再点同一个小类 = 取消选择（需求 1 的小标题只在选中时显示）
-            Query.Category = id;
+            if (string.IsNullOrEmpty(id) || id == "all") { Query.Categories = new string[0]; }
+            else if (!CatalogKit.IsKnownCategory(id)) return;
+            else
+            {
+                var list = new System.Collections.Generic.List<string>(Query.Categories ?? new string[0]);
+                int at = list.IndexOf(id);
+                if (at >= 0) list.RemoveAt(at);          // 再点一次 = 取消（作者要的多选就是这个手感）
+                else list.Add(id);
+                Query.Categories = list.ToArray();
+            }
             Query.Page = 1;
             Bump();
             Recompute();
         }
+
+        /// <summary>这一类型现在选中没有（左栏画选中态用）。「全部」= 集合为空。</summary>
+        public bool IsCategorySelected(string id)
+        {
+            if (string.IsNullOrEmpty(id) || id == "all") return Query.Categories == null || Query.Categories.Length == 0;
+            string[] cats = Query.Categories;
+            if (cats == null) return false;
+            for (int i = 0; i < cats.Length; i++) if (cats[i] == id) return true;
+            return false;
+        }
+
+        public string[] SelectedCategories { get { return Query.Categories ?? new string[0]; } }
 
         public void SetSearch(string text)
         {

@@ -45,8 +45,12 @@ namespace BlueprintHub.Tests
                 inp[i, 3] = (i & 1) != 0;     // signOutRequested
             }
 
-            // ① 平台说登录 = 唯一一等判据：后面三位怎么组合都是 true（第 8~15 格，platform 是最高那一位）
+            // ① 平台说登录 = 一等判据，但**签出意图优先**（v0.13.0 需求 2 改了顺序）：
+            //    第 8~15 格里，凡是带「点过退出」（最低位 =1）的那几格现在必须是 false。
+            //    —— 这就是作者那条「点了退出、提示已退出，用户ID 还在」的根因：
+            //    SignOut() 是异步的，紧接着的轮询仍读到 true，旧顺序里 ① 先命中就把退出顶掉了。
             for (int i = 8; i < 16; i++) want[i] = true;
+            for (int i = 8; i < 16; i++) if ((i & 1) != 0) want[i] = false;   // bit0 = signOutRequested
             // ④ 启动窗口（platform=0、有名、没曾登录、没点退出 = 第 4 格）：认 userName 有没有值
             //    —— 0.5.0 需求 4 那条「我已经登录了，按钮还显示未登录」就靠这一格不再回来
             want[4] = true;
@@ -69,14 +73,42 @@ namespace BlueprintHub.Tests
 
             // R11 那一格的单独重申：退出之后 userName 仍有值，必须是未登录
             Check(LoginGate.Decide(false, true, false, true) == false, "点过退出 + userName 残留 = 未登录（R11）");
+            // v0.13.0 需求 2 的核心那格：**平台还报登录**，但玩家点过退出 ⇒ 仍然是未登录
+            Check(LoginGate.Decide(true, true, false, true) == false,
+                "平台仍报登录 + 玩家点过退出 = 未登录（需求 2：异步 SignOut 期间不许把退出顶掉）");
+            Check(LoginGate.Decide(true, true, true, true) == false,
+                "平台报登录 + 曾登录 + 点过退出 = 未登录");
             Check(LoginGate.Decide(false, true, true, false) == false, "曾登录 + 平台现在说没有 = 未登录（不信残留名）");
             // 0.5.0 需求 4 那一格：刚进游戏、平台还没把 isUserSignedIn 置好，但 userName 已有值
             Check(LoginGate.Decide(false, true, false, false) == true, "启动窗口只见到 userName = 已登录（0.5.0 需求 4）");
-            // 退出之后又登录：平台重新报 true 时必须能回到登录态（①），且那一格要把退出位清掉，否则下次轮询又掉回未登录
-            Check(LoginGate.Decide(true, true, false, true) == true, "退出位还挂着但平台重新报登录 = 已登录");
-            Check(LoginGate.ClearSignOutIntent(true, true) == true, "平台报登录 + 有退出意图 = 该清退出位");
-            Check(LoginGate.ClearSignOutIntent(false, true) == false, "只有残留名不许自己清退出位（否则 R11 复活）");
-            Check(LoginGate.ClearSignOutIntent(true, false) == false, "没有退出意图就不存在清不清");
+            // 玩家重新点登录（SignIn 把内存位清掉）之后，平台报 true 必须能回到登录态
+            Check(LoginGate.Decide(true, true, false, false) == true, "点过退出后重新登录（意图已清）= 已登录");
+            Check(LoginGate.ClearPersistedSignOut(true, false) == true, "平台报登录 + 没有签出意图 = 该清盘上标记");
+            Check(LoginGate.ClearPersistedSignOut(true, true) == false,
+                "平台报登录但玩家还挂着签出意图 = **不许**清（否则异步 SignOut 一读就把标记洗掉，重启又复活）");
+            Check(LoginGate.ClearPersistedSignOut(false, false) == false, "平台没报登录就不清标记");
+
+            // ---- v0.13.0 需求 2 的第二格：盘上的签出标记（跨重启）----
+            // 作者原话「退出登录后用户id怎么还是存在？…完全回到需要登录 paradox 账户界面之前的状态」。
+            // 根因：签出意图只活在本进程内存里，重启之后 ④ 那条启动窗口兜底又被 userName 残值点亮。
+            // 这一格是**跨进程**的，所以必须比 ④ 硬：盘上有签出标记时，启动窗口一律不作数。
+            Check(LoginGate.Decide(false, true, false, false, true) == false,
+                "盘上签出 + 启动窗口只见 userName = 未登录（需求 2：重启后不许把登录态捡回来）");
+            Check(LoginGate.Decide(false, true, false, true, true) == false,
+                "盘上签出 + 内存签出 = 未登录");
+            Check(LoginGate.Decide(false, false, false, false, true) == false,
+                "盘上签出 + 没名字 = 未登录");
+            Check(LoginGate.Decide(true, true, false, true, true) == false,
+                "盘上签出 + 内存签出 + 平台仍报登录 = 未登录（平台一读不许翻案；要回登录态得玩家自己点登录）");
+            // 玩家重新点登录之后：内存位清掉、盘上标记也清掉，平台报 true 才回到已登录
+            Check(LoginGate.Decide(true, true, false, false, false) == true, "签出标记已清 + 平台报登录 = 已登录");
+            // 没有签出标记时，五参调用必须与四参调用逐格同值（新加的格子不许改动旧判据）
+            for (int i = 0; i < 16; i++)
+            {
+                bool four = LoginGate.Decide(inp[i, 0], inp[i, 1], inp[i, 2], inp[i, 3]);
+                bool five = LoginGate.Decide(inp[i, 0], inp[i, 1], inp[i, 2], inp[i, 3], false);
+                Check(four == five, "五参 + 无签出标记 与 四参同值（第 " + i + " 格）");
+            }
         }
 
         // ---------------- 面貌图：v0.12.0 需求 6 改成**矢量渲染** ----------------

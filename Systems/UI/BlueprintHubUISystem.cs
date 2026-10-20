@@ -436,6 +436,10 @@ namespace BlueprintHub.Systems.UI
                     // v0.12.0 需求 2（作者追加）：左栏那颗「草稿箱」。与 libgo 同一个形状 ——
                     // 不 toggle，点一下就进那一屏；已经在草稿箱时再点也不该把人扔回工坊。
                     case "draftsgo": OpenDrafts(); break;
+                    // v0.13.0 需求 4：两个本机池子（草稿箱 / 已下载）里**只有一颗**返回键，它回工坊首页。
+                    // 这与 libgo（进库）方向相反，所以必须单独一条命令 —— 复用 lib/libgo 会把玩家在
+                    // 草稿箱里按「返回」送到「已下载」去（数据源被换掉、画面没换，正是 0.10.0 那个老症状）。
+                    case "backshop": GoList(); break;
                     case "back": GoBack(); break;
                     // 0.5.5 需求 4 / 0.8.0 需求 2·3：那颗按钮 = 进上传视图；带参数 = 编辑某一张已有蓝图
                     case "upform": OpenUpload(arg); break;
@@ -579,7 +583,9 @@ namespace BlueprintHub.Systems.UI
                 // （换类型、点空白处都走这条），一律置位就等于「刚跟过去一次名字，从此再也不跟了」。
                 if (name != UploadService.FormName) UploadService.FormNameTouched = true;
                 UploadService.FormName = name;
-                if (!string.IsNullOrEmpty(cat)) UploadService.FormCategory = cat;
+                // v0.13.0 需求 1：类型是**逗号分隔的一组**（前端把选中的 chip 用 ',' 拼起来发过来）。
+                // 空串 = 前端还没选（或这一条不是类型变动）：保留服务端那份，别把玩家已有的选择清掉。
+                if (!string.IsNullOrEmpty(cat)) UploadService.SetCategories(SplitCategories(cat));
                 UploadService.FormDesc = desc;
                 // 需求 8：玩家在这一屏动了手（打字 / 失焦 / 换类型），那一排就该回到正常四颗
                 // —— 「刚传完」说的是上一张，不是他正在填的这一张。
@@ -607,15 +613,23 @@ namespace BlueprintHub.Systems.UI
                     if (m_Districts[i] != null && m_Districts[i].Ent == m_PickedDistrict) { target = m_PickedDistrict; break; }
             }
 
-            string err = UploadService.Save(target, name, cat, desc, publish);
+            // v0.13.0 需求 1：类型那一格是逗号分隔的一组；空串 = 用表单里现有那组（不拿空串把类型清成默认）。
+            string[] cats = SplitCategories(cat);
+            if (cats.Length == 0) cats = UploadService.CategoryList();
+            // v0.13.0 需求 5：名称必填（界面上的灰字占位就是「必填」）。空名字在这里挡住并把人送回名称框，
+            // 而不是等到采集完、编码完、写到一半才报一句「上传失败」。
+            if (string.IsNullOrWhiteSpace(name)) { Toast("DUPLOAD_NEED_NAME", "warn"); Bump(); return; }
+            string err = UploadService.Save(target, name, cats, desc, publish);
             if (err.Length == 0)
             {
                 Toast(publish ? "SUBMIT_OK" : "SAVE_DRAFT_OK", "ok");
                 ProfileService.Refresh(true);        // 刚生成的那张必须立刻出现在个人页的草稿箱里（需求 4）
                 if (!publish)
                 {
-                    m_View = "profile";              // 存完草稿把人带到草稿箱：看得见摸得着的下一步
-                    UploadService.Reset();           // 这张表单到此为止（人在个人页，表单留着反而会把下一张带脏）
+                    // v0.13.0 需求 4：草稿箱从个人页搬到首页左下角了 —— 存完草稿就把人**带到草稿箱那一屏**，
+                    // 否则玩家存完还停在一张已经交出去的表单上，找不到自己刚存的东西。
+                    UploadService.Reset();           // 这张表单到此为止（表单留着反而会把下一张带脏）
+                    OpenDrafts();
                 }
                 else
                 {
@@ -782,6 +796,13 @@ namespace BlueprintHub.Systems.UI
         /// <summary>上一次绘制的图是为哪一块地（用区的环点数当指纹）、以及那一份采集结果。</summary>
         private int m_VizRing = -1;
         private CaptureModel m_VizModel;
+
+        /// <summary>
+        /// v0.13.0 需求 5：上传页「蓝图信息」那一栏的数字（与左边那张 3D 图同一份采集结果）。
+        /// **算一次就缓存**：`Build()` 会在每次 seq 变化时重跑，而 Measure 要遍历全部路段数曲线 —— 
+        /// 放在那里就是每拖一下透明度滑条重算一遍（性能红线）。采集完成时算一次，采集换了才重算。
+        /// </summary>
+        private BlueprintInfo.Summary m_VizInfo;
         private float m_VizNextTry;          // 限流：采集是重活（遍历 ECS），失败之后别每帧重试
 
         /// <summary>
@@ -807,6 +828,7 @@ namespace BlueprintHub.Systems.UI
                 Workshop.VizRender.Ensure(-1, null);
                 m_VizRing = -1;
                 m_VizModel = null;
+                m_VizInfo = null;
                 return;
             }
 
@@ -837,6 +859,13 @@ namespace BlueprintHub.Systems.UI
                 }
                 m_VizRing = ring;
                 m_VizModel = cap.Model;
+                m_VizInfo = null;          // 换了块地：旧的那份数字作废
+            }
+            // 蓝图信息与图用同一份采集结果；算一次就够（Measure 要过一次路段表）
+            if (m_VizInfo == null && m_VizModel != null)
+            {
+                try { m_VizInfo = BlueprintInfo.FromModel(m_VizModel, BpcCodec.Measure(m_VizModel)); }
+                catch (Exception ex) { BlueprintHubMod.log.Warn("蓝图信息: " + ex.GetType().Name); }
             }
 
             CaptureModel model = m_VizModel;
@@ -876,12 +905,30 @@ namespace BlueprintHub.Systems.UI
         private int m_PickedDistrictRingHint;
 
         /// <summary>
+        /// v0.13.0 需求 1：桥层收到的「逗号分隔类型」→ 字符串数组。空串/空项一律丢掉（前端取消全部选择时就是这个形状）。
+        /// </summary>
+        private static string[] SplitCategories(string raw)
+        {
+            if (string.IsNullOrEmpty(raw)) return new string[0];
+            string[] parts = raw.Split(',');
+            System.Collections.Generic.List<string> list = new System.Collections.Generic.List<string>(parts.Length);
+            for (int i = 0; i < parts.Length; i++)
+            {
+                string c = parts[i].Trim();
+                if (c.Length == 0) continue;
+                list.Add(c);
+            }
+            return list.ToArray();
+        }
+
+        /// <summary>
         /// 表单默认类型：跟着左栏当前选中的那一类走（玩家刚在找住宅区蓝图，表单就先给住宅区）。
         /// </summary>
         private string NextCategory()
         {
             CatalogService svc = CatalogService.Instance;
-            string c = svc == null ? null : svc.Query.Category;
+            // v0.13.0 需求 1：左栏是多选，默认类型取**第一个选中的**（一个都没选就落到住宅区）。
+            string c = svc == null ? null : (svc.SelectedCategories.Length > 0 ? svc.SelectedCategories[0] : null);
             return Bpc.CatalogKit.IsKnownCategory(c) ? c : Bpc.CatalogKit.CategoryIds[0];
         }
 
@@ -904,7 +951,7 @@ namespace BlueprintHub.Systems.UI
             string cat = it.Categories != null && it.Categories.Length > 0 ? it.Categories[0] : NextCategory();
             string created = DetailService.Current != null && DetailService.BpId == bpId
                 ? DetailService.Current.CreatedAt : it.CreatedAt;
-            UploadService.OpenForEdit(bpId, it.Name, cat, it.Description, created ?? string.Empty);
+            UploadService.OpenForEdit(bpId, it.Name, it.Categories ?? new string[0], it.Description, created ?? string.Empty);
         }
 
         private ListItem FindItem(string bpId)
@@ -943,6 +990,10 @@ namespace BlueprintHub.Systems.UI
             if (i < 0 || i >= m_Districts.Count || m_Districts[i] == null) return;
             m_PickedDistrict = m_Districts[i].Ent;
             UploadService.ReadyDistrict = m_PickedDistrict;
+            // v0.13.0：这一格原本声明了却没有任何赋值点（CS0649 警告挂了两个版本）。
+            // 它的用途写在 RingFingerprint 里：玩家换区时扰动指纹，保证「换成另一块大小一样、位置巧合的地」
+            // 也能被认出来。这里按实体 index 给一个稳定的小扰动，正好补上那条缺口。
+            m_PickedDistrictRingHint = (m_PickedDistrict.Index & 0xffff) + 1;
             // 需求 10：换一块地 = 默认名换成那块地的名字，但**只在玩家没自己起过名字的时候**
             // （判据是 UploadService.FormNameTouched 那一格，理由写在那里）。
             UploadService.ApplyDistrictName(m_Districts[i].Name ?? string.Empty);
@@ -1433,8 +1484,11 @@ namespace BlueprintHub.Systems.UI
             Entity target = EffectiveDistrict();
             if (target == Unity.Entities.Entity.Null) { Toast("DUPLOAD_NONE", "warn"); return; }
 
-            string name = UploadService.FormName, cat = UploadService.FormCategory, desc = UploadService.FormDesc;
-            string err = UploadService.Save(target, name, cat, desc, false);   // publish=false：只落盘，不进投递队列
+            string name = UploadService.FormName, desc = UploadService.FormDesc;
+            string[] cats = UploadService.CategoryList();
+            // v0.13.0 需求 5：名称必填（与 SubmitForm 同一条判据，预览也不许用一张没有名字的表单去落盘）
+            if (string.IsNullOrWhiteSpace(name)) { Toast("DUPLOAD_NEED_NAME", "warn"); Bump(); return; }
+            string err = UploadService.Save(target, name, cats, desc, false);   // publish=false：只落盘，不进投递队列
             if (err.Length != 0)
             {
                 Toast(err.StartsWith("too-big", StringComparison.Ordinal) ? "DUPLOAD_TOO_BIG" : "DUPLOAD_FAIL", "warn");
@@ -1791,10 +1845,16 @@ namespace BlueprintHub.Systems.UI
             // authorId = 本机作者键（IdentityKit 在 OnCreate 里算过一次并缓存，这里只是读字段）：
             // 个人页用它挑出「我发布的」，它不是 SteamID 也不是账号名，进公开仓库的是同一串（需求 1 的口径）。
             // 0.8.0 需求 8：这一层不再有 avatar —— 头像一律是「纯色底 + 署名首字母」，平台图片不取了。
+            //
+            // v0.13.0 需求 2：**未登录时 author 与 authorId 一律发空串**。作者原话「用户id的信息也删掉，
+            // 完全回到需要登录 paradox 账户界面之前的状态」—— 上一版这里无条件发 PlayerKey，
+            // 于是退出登录之后个人页那行「用户ID：xxxx」照样有值（它读的就是这一格）。
+            // 键本身仍留在 C# 里（草稿的 bpId 尾段要用它），但**不上界面**：界面上的账号信息只有登录之后才存在。
+            bool signedInNow = AccountKit.LoggedInNow;
             w.BeginObj("account");
-            w.Bool("loggedIn", AccountKit.LoggedIn);
-            w.Str("author", UploadService.AuthorName());
-            w.Str("authorId", string.IsNullOrEmpty(svc.PlayerKey) ? string.Empty : svc.PlayerKey);
+            w.Bool("loggedIn", signedInNow);
+            w.Str("author", signedInNow ? UploadService.AuthorName() : string.Empty);
+            w.Str("authorId", signedInNow && !string.IsNullOrEmpty(svc.PlayerKey) ? svc.PlayerKey : string.Empty);
             w.End();
 
             // ---- 挂钩情况：市辖区面板那颗按钮没挂上时，主面板要留一条能走通的路（不死路）----
@@ -1822,7 +1882,8 @@ namespace BlueprintHub.Systems.UI
             w.Str("descSlug", "");                 // 作者要求：全部不需要定义说明
             w.Str("label", "all");
             w.Num("count", all.Count);
-            w.Bool("selected", string.IsNullOrEmpty(svc.Query.Category) || svc.Query.Category == "all");
+            // 「全部」= 集合为空（v0.13.0 需求 1：它是**单选**语义，永远不属于那个多选集合）
+            w.Bool("selected", svc.IsCategorySelected("all"));
             w.End();
             for (int i = 0; i < CatalogKit.CategoryIds.Length; i++)
             {
@@ -1836,14 +1897,17 @@ namespace BlueprintHub.Systems.UI
                 w.Str("descSlug", "DESC_" + id);
                 w.Str("label", id);                 // 未知 id 才用得上；已知 id 前端按 slug 取词
                 w.Num("count", count);
-                w.Bool("selected", svc.Query.Category == id);
+                w.Bool("selected", svc.IsCategorySelected(id));
                 w.End();
             }
             w.End();
-            // 当前选中类型（含「全部」）：左栏下方那句定义说明取它的 descSlug
-            w.Str("catSlug", "CAT_" + (string.IsNullOrEmpty(svc.Query.Category) ? "all" : svc.Query.Category));
-            w.Str("catDescSlug", string.IsNullOrEmpty(svc.Query.Category) || svc.Query.Category == "all"
-                ? "" : "DESC_" + svc.Query.Category);
+            // 当前选中类型（含「全部」）：左栏下方那句定义说明取它的 descSlug。
+            // 多选时**只在恰好选中一类**时显示定义 —— 两类同时选中时那一段该写哪一句都不对（写两句又挤），
+            // 宁可不显示：作者要的是筛选手感，不是百科。
+            string[] picked = svc.SelectedCategories;
+            string catSlugId = picked.Length == 1 ? picked[0] : "all";
+            w.Str("catSlug", "CAT_" + catSlugId);
+            w.Str("catDescSlug", picked.Length == 1 ? "DESC_" + picked[0] : "");
 
             // ---- 菜单条 ----
             BrowseKit.Query q = svc.Query;
@@ -1900,7 +1964,8 @@ namespace BlueprintHub.Systems.UI
                 ListItem it = new ListItem();
                 it.Id = r.BpId ?? string.Empty;
                 it.Name = r.Name ?? string.Empty;
-                it.Categories = string.IsNullOrEmpty(r.Category) ? new string[0] : new string[] { r.Category };
+                it.Categories = r.Categories ?? new string[0];
+                it.Queued = r.Queued;
                 it.AreaM2 = 0L;
                 it.U = r.AreaU;
                 it.Tiles = 0L;
@@ -1971,7 +2036,8 @@ namespace BlueprintHub.Systems.UI
 
             // 需求 2/6/11：这一屏要知道三件事 —— 这张是不是我的（才给「编辑」）、
             // 本机库有没有它（决定按钮写「下载」还是「套用」）、以及套用的实时进度。
-            string key = svc == null ? string.Empty : (svc.PlayerKey ?? string.Empty);
+            // v0.13.0 需求 2：未登录就不存在「我的」—— 退出登录之后那张卡不该再亮出「编辑」（它要写盘、要账号）。
+            string key = Platform.AccountKit.LoggedInNow && svc != null ? (svc.PlayerKey ?? string.Empty) : string.Empty;
             w.Bool("mine", key.Length > 0 && it != null && it.AuthorId == key);
             w.Bool("downloaded", it != null && LibraryService.Has(it.Id));
             WriteApply(w, it == null ? string.Empty : it.Id);
@@ -1996,6 +2062,29 @@ namespace BlueprintHub.Systems.UI
                 w.Num("props", d.Props);
                 w.Num("trees", d.Trees);
                 w.Num("zones", d.Zones);
+                w.Num("roadsM", Round1(d.RoadsM));      // v0.13.0 需求 5/9：与上传页同一行（0 = 旧蓝图没这个字段）
+                w.End();
+
+                // v0.13.0 需求 9：**与上传页完全一致的那一栏**。
+                // 作者原话：「蓝图界面展示的信息和上传界面的对一下，保持一致。」
+                // 两页共用 Bpc.BlueprintInfo.Rows —— 行序、单位、四舍五入只有一处定义，谁都不会各说一个数。
+                BlueprintInfo.Summary info = BlueprintInfo.FromMeta(d.RoadsM, d.Buildings, d.Props, d.Trees,
+                    d.Zones, d.Segments, d.Nodes, d.TotalBytes);
+                w.BeginArr("infoRows");
+                {
+                    var rows = BlueprintInfo.Rows(info);
+                    for (int i = 0; i < rows.Count; i++)
+                    {
+                        w.BeginObj();
+                        w.Str("k", rows[i].Key);
+                        w.Str("v", rows[i].Value);
+                        w.Str("u", rows[i].Key == "ROADS" ? (BlueprintInfo.RoadIsKm(info.RoadsM) ? "km" : "m")
+                            : rows[i].Key == "PACKAGE" ? (BlueprintInfo.ByteUnit(info.PackageBytes) == 2 ? "mb"
+                                : BlueprintInfo.ByteUnit(info.PackageBytes) == 1 ? "kb" : "b")
+                            : string.Empty);
+                        w.End();
+                    }
+                }
                 w.End();
 
                 // v0.11.0 需求 4：「分节」那一整块从界面上撤了（作者点名「不重要就去掉」），
@@ -2080,11 +2169,15 @@ namespace BlueprintHub.Systems.UI
              w.Bool("justPublished", UploadService.JustPublished);
                 w.Str("bpId", UploadService.EditBpId ?? string.Empty);
                 w.Str("name", UploadService.FormName ?? string.Empty);
-                w.Str("cat", UploadService.FormCategory ?? string.Empty);
+                // v0.13.0 需求 1：类型是一组。桥层用逗号拼（前端按 ',' 切）—— 单个字符串的旧形状保留在同一个键里，
+                // 老前端读到 "park" 与新前端读到 "park,transit" 都能工作，不需要再加一个新的键。
+                w.Str("cat", string.Join(",", UploadService.CategoryList()));
                 w.Str("desc", UploadService.FormDesc ?? string.Empty);
                 w.Str("created", UploadService.FormCreated ?? string.Empty);
 
-                // 这块地叫什么、多大：唯一出处（需求 10 的默认名与这里必须同源，不然界面与表单会各说一个区）
+                // 这块地的名字与面积：唯一出处（需求 10 的默认名与这里必须同源，不然界面与表单会各说一个区）。
+                // v0.13.0 需求 5：标签从「采集这块地」改成「区域名称」，那句「先选中一个市辖区再上传」整条撤掉 ——
+                // 从区面板或草稿箱点进来时区名早就记下了，没记下就是一句「—」，不再对玩家讲一遍操作步骤。
                 string dname; long du;
                 EffectiveDistrictInfo(out dname, out du);
                 w.Str("districtName", dname);
@@ -2092,6 +2185,56 @@ namespace BlueprintHub.Systems.UI
                 w.Str("tiles", du > 0L
                     ? BrowseKit.TilesValue((long)Math.Round(du * CatalogKit.U_AREA_M2), CatalogKit.TILE_AREA_M2)
                     : string.Empty);
+
+                // ---- v0.13.0 需求 5：上传页那块「蓝图信息」----
+                // 作者原话：「下面的属性板块，标题改为『蓝图信息』，不要显示封面截图的文件大小什么的，
+                // 你要显示蓝图的建筑数量、道具数量、道路总长、树木数量等等，下面再列出所有资产清单。」
+                // 数从**这一块地的采集结果**算（与左边那张 3D 图同一份模型）：
+                //  · 有模型 → 精确值；
+                //  · 还没有（刚进表单、采集还没跑完）→ 全部 0 且 packageKnown=false，界面显示「—」而不是编个数；
+                // 需求 9 要求详情页与这里一致，两页共用 Bpc.BlueprintInfo.Rows 那一份行序。
+                // 编辑一张已有蓝图时用**那张蓝图自己的数字**（EditInfo，打开表单时从 meta.json 读的）；
+                // 新建表单才用左边那块地刚采出来的（m_VizInfo）。两者不混用 —— 否则「编辑 A 却显示 B 的楼数」。
+                BlueprintInfo.Summary info = UploadService.Editing && UploadService.EditInfo != null
+                    ? UploadService.EditInfo
+                    : m_VizInfo;
+                w.Bool("infoReady", info != null);
+                w.BeginArr("infoRows");
+                if (info != null)
+                {
+                    var rows = BlueprintInfo.Rows(info);
+                    for (int i = 0; i < rows.Count; i++)
+                    {
+                        w.BeginObj();
+                        w.Str("k", rows[i].Key);
+                        w.Str("v", rows[i].Value);
+                        w.Str("u", rows[i].Key == "ROADS" ? (BlueprintInfo.RoadIsKm(info.RoadsM) ? "km" : "m")
+                            : rows[i].Key == "PACKAGE" ? (BlueprintInfo.ByteUnit(info.PackageBytes) == 2 ? "mb"
+                                : BlueprintInfo.ByteUnit(info.PackageBytes) == 1 ? "kb" : "b")
+                            : string.Empty);
+                        w.End();
+                    }
+                }
+                w.End();
+                w.BeginArr("infoAssets");
+                int shownAssets = 0;
+                if (info != null)
+                {
+                    for (int i = 0; i < info.Assets.Count; i++)
+                    {
+                        BlueprintInfo.Asset a = info.Assets[i];
+                        if (a == null || string.IsNullOrEmpty(a.Name)) continue;
+                        w.BeginObj();
+                        w.Str("name", a.Name);
+                        w.Str("kind", a.Kind ?? string.Empty);
+                        w.Str("mod", a.ModName ?? string.Empty);
+                        w.Bool("fromMod", a.FromMod);
+                        w.End();
+                        shownAssets++;
+                    }
+                }
+                w.Num("infoAssetTotal", info == null ? 0 : info.Assets.Count);
+                w.Bool("infoAssetsMore", info != null && info.AssetsTruncated);
 
                 // 轮廓：只有正在表单这一屏才发（一串 0..1000 的坐标，最多 128 个点）
                 w.Str("ring", DistrictUploadSection.ReadyRingPts ?? string.Empty);
@@ -2154,44 +2297,35 @@ namespace BlueprintHub.Systems.UI
             w.End();
         }
 
-        /// <summary>个人页：草稿箱（本机目录）+ 我发布的（目录里作者键等于本机键的那些）。</summary>
+        /// <summary>
+        /// 个人页：**左「我发布的」/ 右「我评论的」**（v0.13.0 需求 4）。
+        ///
+        /// 作者原话：「个人页的草稿箱板块就去掉吧，左边是『我发布的』，右边是『我评论的』
+        /// （可以点击评论前往评论的蓝图界面）。所有草稿都只保存在本地，也只能从首页的草稿箱入口点进去。」
+        /// 于是这一段**不再发 drafts**：草稿箱只剩首页左下角那一个入口，两处各发一份迟早会分叉。
+        ///
+        /// 「我评论的」一行 = 那张蓝图卡片需要的最少字段 + 我说过的那句话 + 什么时候说的。
+        /// 蓝图本身可能已经不在目录里（下架/镜像没更新），那种行照样发出去（bpid/body/at 三个字段就够点），
+        /// 前端据此画一行「看得到标题、点得进详情」的条目 —— 不发就等于把玩家自己说过的话也藏了。
+        /// </summary>
         private void WriteProfile(JsonWriter w, CatalogService svc, DateTime now)
         {
             w.BeginObj("profile");
             w.Bool("open", m_View == "profile");
             // 需求 9：退出登录后这两栏都不能用（草稿在本机还在，但那一屏的入口收起来，别让人对着不能用的东西点）
-            w.Bool("signedIn", Platform.AccountKit.LoggedIn);
+            w.Bool("signedIn", Platform.AccountKit.LoggedInNow);
 
-            System.Collections.Generic.List<ProfileService.Row> rows = ProfileService.Rows;
-            w.Num("draftsBytes", ProfileService.TotalBytes);
-            w.Num("draftKeep", UploadService.KEEP_DRAFTS);   // 那句「最多留 N 张」要的是草稿箱上限，不是目录封顶
             // 0.6.0：昵称的三态 —— 本机这份、工坊上那份、以及还有没有待发布的改动
             w.Str("nick", UploadService.AuthorName());
             w.Str("serverName", Workshop.ProfileService.ServerName);
             w.Bool("serverKnown", Workshop.ProfileService.ServerKnown);
             w.Bool("nickPending", UploadService.NicknamePending());
-            // 草稿箱：0.8.0 需求 5 把它做成与工坊列表同一种卡片，所以字段要凑齐卡片那一套
-            w.BeginArr("drafts");
-            for (int i = 0; i < rows.Count; i++)
-            {
-                ProfileService.Row r = rows[i];
-                if (r == null) continue;
-                w.BeginObj();
-                w.Str("bpId", r.BpId ?? string.Empty);
-                w.Str("name", r.Name ?? string.Empty);            // 玩家自己起的名字：原样发（需求 5）
-                w.Str("category", r.Category ?? string.Empty);
-                w.Str("path", r.Path ?? string.Empty);
-                w.Num("bytes", r.Bytes);
-                w.Str("createdAt", r.CreatedAt ?? string.Empty);
-                w.Num("missing", r.Missing);
-                w.Str("cover", r.CoverUrl ?? string.Empty);       // coui 地址；还没生成 = 空串，前端画占位图案
-                w.Num("areaU", r.AreaU);
-                w.Str("queued", r.Queued ? "1" : "0");           // 按过「上传工坊」的那份会在这一栏标出来
-                w.End();
-            }
-            w.End();
 
             string key = svc.PlayerKey ?? string.Empty;
+            // v0.13.0 需求 2：未登录时「我发布的」必须为空。作者要求「完全回到需要登录之前的状态」——
+            // 上一版这里只要 PlayerKey 非空就照配，而退出登录之后那个键仍会从设备 ID 重算出来，
+            // 于是玩家的卡片照样挂着「我的」。现在这一栏的存在前提就是登录态。
+            if (!Platform.AccountKit.LoggedInNow) key = string.Empty;
             w.BeginArr("mine");
             if (key.Length > 0)
             {
@@ -2203,6 +2337,38 @@ namespace BlueprintHub.Systems.UI
                     if (it == null || it.AuthorId != key) continue;
                     WriteItem(w, it, svc, now);
                     shown++;
+                }
+            }
+            w.End();
+
+            // ---- 右栏：我评论的（v0.13.0 需求 4）----
+            // 逐行：能配到目录里那张卡就带上卡片数据（标题/封面/面积/分类），配不到就只有 bpId + 摘要。
+            // 未登录不发（评论是账号侧的东西，与「我发布的」同一条口径）。
+            w.BeginArr("comments");
+            if (Platform.AccountKit.LoggedInNow)
+            {
+                System.Collections.Generic.List<string> ids = Workshop.MyComments.Ids();
+                IReadOnlyList<ListItem> all = svc.Items;
+                for (int i = 0; i < ids.Count; i++)
+                {
+                    string bpId = ids[i];
+                    if (string.IsNullOrEmpty(bpId)) continue;
+                    ListItem found = null;
+                    for (int k = 0; k < all.Count; k++)
+                    {
+                        ListItem cand = all[k];
+                        if (cand != null && cand.Id == bpId) { found = cand; break; }
+                    }
+                    w.BeginObj();
+                    w.Str("bpId", bpId);
+                    w.Str("body", Workshop.MyComments.BodyOf(bpId));
+                    string iso = Workshop.MyComments.AtOf(bpId);
+                    string unit; int n;
+                    if (BrowseKit.AgoParts(iso, now, out unit, out n)) { w.Str("agoUnit", unit); w.Num("agoN", n); }
+                    else { w.Str("agoUnit", string.Empty); w.Num("agoN", 0); }
+                    if (found != null) { w.Key("item"); WriteItem(w, found, svc, now); }
+                    else w.Str("name", string.Empty);   // 目录里没有这张（下架了）：前端画一行「已不在工坊」的条目
+                    w.End();
                 }
             }
             w.End();
@@ -2295,6 +2461,8 @@ namespace BlueprintHub.Systems.UI
             w.Num("assets", it.AssetCount);
             w.Str("desc", it.Description ?? string.Empty);
             w.Str("cats", string.Join(",", it.Categories ?? new string[0]));   // 前端按 id 取色与取词
+            // v0.13.0 需求 4：草稿箱那一屏的「已排进投递队列」小标（只有本机草稿会是 true）
+            if (it.Queued) w.Bool("queued", true);
             w.End();
         }
 

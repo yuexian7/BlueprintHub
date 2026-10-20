@@ -44,6 +44,80 @@ namespace BlueprintHub.Platform
         static bool s_SignOutRequested;
 
         /// <summary>
+        /// v0.13.0 需求 2：盘上那份「玩家签出过」的标记（<c>state/login-state.json</c>）。
+        /// **跨进程**活下来 —— 这是它与 <see cref="s_SignOutRequested"/> 的唯一差别，
+        /// 也正是作者那句「退出登录后用户id还是存在」在重启之后复活的原因
+        /// （平台退出后 userName 常留残值，新进程里启动窗口兜底又把登录态判回来）。
+        /// 载入时读一次（懒读）；平台亲口报 true 时清掉并删文件（那说明玩家重新登录了）。
+        /// 只在登录态真的翻转时才写盘 —— 这条 getter 每帧跑，不能碰 I/O。
+        /// </summary>
+        static int s_PersistedSignOut = -1;      // -1 = 还没读过；0 = 没有标记；1 = 有标记
+
+        static bool PersistedSignOut
+        {
+            get
+            {
+                if (s_PersistedSignOut >= 0) return s_PersistedSignOut == 1;
+                s_PersistedSignOut = ReadSignOutMarker() ? 1 : 0;
+                return s_PersistedSignOut == 1;
+            }
+        }
+
+        static bool ReadSignOutMarker()
+        {
+            try
+            {
+                string text = LocalLibrary.ReadText(LocalLibrary.LoginStateFile);
+                if (string.IsNullOrEmpty(text)) return false;
+                Bpc.JsonValue v;
+                string err;
+                if (!Bpc.Json.TryParse(text, out v, out err) || !v.IsObject) return false;
+                return v.Bool("signedOut", false);
+            }
+            catch (Exception ex)
+            {
+                BlueprintHubMod.log.Warn("login-state 读: " + ex.GetType().Name);
+                return false;
+            }
+        }
+
+        static void WriteSignOutMarker()
+        {
+            s_PersistedSignOut = 1;
+            try
+            {
+                LocalLibrary.EnsureDirs();
+                LocalLibrary.WriteText(LocalLibrary.LoginStateFile,
+                    "{\"schemaVersion\":1,\"signedOut\":true,\"at\":\""
+                    + DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ", System.Globalization.CultureInfo.InvariantCulture)
+                    + "\"}\n");
+            }
+            catch (Exception ex) { BlueprintHubMod.log.Warn("login-state 写: " + ex.GetType().Name); }
+        }
+
+        static void ClearSignOutMarker()
+        {
+            s_PersistedSignOut = 0;
+            try { LocalLibrary.DeleteQuiet(LocalLibrary.LoginStateFile); }
+            catch (Exception ex) { BlueprintHubMod.log.Warn("login-state 删: " + ex.GetType().Name); }
+        }
+
+        /// <summary>
+        /// v0.13.0 需求 2：**「这一刻到底算不算登录」的最终答案**（界面与身份写入都用它）。
+        ///
+        /// 为什么不是直接用 <see cref="LoggedIn"/>：那个字段由 <see cref="Tick"/> 每 2 秒才重算一次，
+        /// 而 <c>SignOut()</c> 是异步的 —— 玩家点完退出的那几百毫秒里 <c>LoggedIn</c> 还是 true，
+        /// 于是「删除署名文件 → 下一次 Build() 读署名 → 发现没有又造一个」这条环路**当场**就把个人数据写回来了。
+        /// 所以凡是「账号侧的数据该不该存在」的判断，一律走这一格：签出意图一立，立刻为 false。
+        ///
+        /// 与 <c>LoginGate.Decide</c> 同一条口径（签出意图优先），只是这里不重新读平台（每帧路径，不能读跨程序集属性）。
+        /// </summary>
+        public static bool LoggedInNow
+        {
+            get { return LoggedIn && !s_SignOutRequested && !PersistedSignOut; }
+        }
+
+        /// <summary>
         /// 由桥层 getter 每帧带一次，内部限流到 2 秒一次：登录状态是外部事件，读它要花钱（跨程序集属性），
         /// 而 getter 是**每帧**跑的，不能每帧去读。
         /// </summary>
@@ -72,14 +146,20 @@ namespace BlueprintHub.Platform
             }
             catch (Exception ex) { BlueprintHubMod.log.Warn("isUserSignedIn: " + ex.GetType().Name); }
 
-            // 平台亲口报登录：那一次退出就成了过去式（玩家可能在 Paradox 那边重新登过）。
-            if (platform)
+            // v0.13.0 需求 2：**不再**「平台一报 true 就把签出意图洗掉」。
+            // 那是上一版最要命的一处：SignOut() 是异步的，紧接着几次轮询读到的仍是 true，
+            // 于是这里把 s_SignOutRequested 清零 ⇒ 判据又回「已登录」⇒ 用户 ID 还挂在那儿。
+            // 现在签出意图**只由玩家点登录清**（SignIn）；平台报 true 只用来记「这个会话里确实登录过」。
+            if (platform) s_EverSignedIn = true;
+
+            // 盘上那份标记：平台报 true **且**玩家已经重新点过登录，才删（判据在 LoginGate，离线钉着）。
+            if (PersistedSignOut && Bpc.LoginGate.ClearPersistedSignOut(platform, s_SignOutRequested))
             {
-                s_EverSignedIn = true;
-                s_SignOutRequested = false;
+                BlueprintHubMod.log.Info("平台已重新登录：清掉盘上的签出标记");
+                ClearSignOutMarker();
             }
 
-            bool on = Bpc.LoginGate.Decide(platform, named, s_EverSignedIn, s_SignOutRequested);
+            bool on = Bpc.LoginGate.Decide(platform, named, s_EverSignedIn, s_SignOutRequested, PersistedSignOut);
 
             if (on != LoggedIn)
             {
@@ -89,7 +169,8 @@ namespace BlueprintHub.Platform
                     + "（平台=" + (platform ? "1" : "0")
                     + " 有名=" + (named ? "1" : "0")
                     + " 曾登录=" + (s_EverSignedIn ? "1" : "0")
-                    + " 已点退出=" + (s_SignOutRequested ? "1" : "0") + "）");
+                    + " 已点退出=" + (s_SignOutRequested ? "1" : "0")
+                    + " 盘上签出=" + (PersistedSignOut ? "1" : "0") + "）");
                 if (!on) DeleteAvatar();           // 登出：把上一版可能留下的那张 PNG 删掉
                 Systems.UI.BlueprintHubUISystem.BumpIfAny();
             }
@@ -111,6 +192,9 @@ namespace BlueprintHub.Platform
             {
                 if (PlatformManager.instance == null) return false;
                 s_SignOutRequested = true;
+                // v0.13.0 需求 2：**先写盘再调平台**。平台那一跳是异步的，而「玩家点过退出」这件事
+                // 必须在这一刻就落盘 —— 否则玩家点完立刻退游戏，下一次启动又会被 userName 残值判成已登录。
+                WriteSignOutMarker();
                 var t = PlatformManager.instance.SignOut();
                 s_NextCheck = -1f;                                  // 外部事件：下一帧就重读，别等满 2 秒
                 if (t != null) t.ContinueWith(x =>

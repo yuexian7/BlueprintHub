@@ -246,22 +246,12 @@ t3 加了一条「数据包**不在** infoRows 里」的断言，防止下次又
 封面与截图：第一选择是玩家从**Windows 资源管理器**挑的照片（多选、≤7 张、白名单 png/jpg/jpeg）；没挑就用 3D 面貌图那张 SVG（同一个文件、一个字节都不转）；两者都没有才退回模组自绘的 `cover.svg`。
 
 ## 署名（昵称）这条写路径
-「改昵称并保存到服务器」这句话在本项目里必须拆开答，因为**客户端没有任何写公共仓库的凭据**（硬约束，不是遗漏）。所以做成「本机立即生效 + 随投递发布 + 读回来对照」三段，每条通道的边界都标清楚：
-
-| 通道 | 位置 | 跨用户读 | 谁写 | 何时生效 |
-|---|---|---|---|---|
-| 本机署名 | `ModsData/BlueprintHub/state/author.json` | **不能**（在玩家自己机器上） | `UploadService.SaveAuthorName()`，点保存那一下 | 立刻：之后每张草稿 `meta.json` 的 `authorName` 都是它 |
-| 待发布档 | `state/nickname-pending.json` | **不能** | 同上一条一起写 | 只是个「欠一次发布」的标记，被 ingest 消费后删除 |
-| 工坊署名档 | 仓库 `profiles/<authorId>.json` | **能**（三个 CDN 镜像，与 catalog 同一条读路径） | 只有跑 `scripts/ingest-draft.mjs` 的作者本人 | **随时**：`--profile-only` 只发署名、不动蓝图 |
-| 面板上那行「工坊上的署名」 | `ProfileService.ServerName` | — | 读上面那个文件 | 打开个人页时后台取一次，**5 分钟限流**（跟着 UI 刷新走 = 每帧一次网络请求，红线） |
-
-**改名之后旧蓝图怎么办**：`meta.json` 里的 `authorName` 是发布那一刻的快照，而 meta 与 blob 一旦写下不可变（内容寻址 + CDN 永久缓存的地基），所以**不能靠回写历史 meta 改名**。做法是把 `profiles/<authorId>.json` 定成**作者显示名的唯一真值（身份层）**：工坊的 `build-catalog.mjs` 生成 catalog 时按它解析 —— 卡片、搜索结果、`index.json` 的 `authors` 表都取身份层，没有署名档才退回 meta 快照。于是**改一次名、这位作者的所有蓝图同时改名**。代价：改了 `profiles/` 必须重建 catalog，否则工坊 `--check` 直接红。历史 meta 里那份快照**有意留着**，它是出处信息，不是显示依据。
-
-界面上因此有四种状态，全走词条：与本机一致 / 工坊还是旧名字 / 有未投递的改动 / 从没发布过。**没做到的那一条要说清**：改完昵称不会**自动**出现在别人机器上 —— 中间那一步只有作者本人能做。真要玩家秒级发布，只有两条路（可写 token —— 已明确否决；中转写服务 —— 见最后一节），都归作者拍板。
-
-`ingest-draft` 对这份文件只做三件事：校验 `authorKey` 是 16 位小写十六进制、校验名字清洗后 4~48 字符（清洗规则与 C# `SanitizeNick`、工坊 builder 三处同源），然后写进仓库并重建索引；不合格就**跳过且不消费**待发布档。**它不接受面板直接送来的任意字符串** —— 两处任一不过都进不了仓库。
-
-**临时文件**：载入时 `LocalLibrary.PurgeTemp()` 清整个 TempDir；面板关闭再清一次（正在预览的封面用 pinned 名单保住）；封面缓存限量 240 个 / 160 MB，按最后访问时间淘汰；草稿箱只留最近 12 张；写入先落 `.tmp` 再改名；登出与卸载删掉旧头像缓存（0.8.0 起界面不再向平台要任何图片）。
+署名是**本机**的（`state/author.json`），第一次用时随机分配，玩家可改；**不是** Paradox 账号名 ——
+官方只有 async 的 `Profile.Get()`，而把账号名写进公开仓库里每张 meta.json 与「玩家账号不对外展示」相冲。
+只收英文（4~48 位、字母起头）：头像就是这个名字的首字母，非拉丁文字取不出那个字母。
+改完同时落一份 `state/nickname-pending.json`（待发布档），由 `scripts/ingest-draft.mjs` 发布成
+`profiles/<作者键>.json` —— 那是「作者显示名的唯一真值」，改一次名，这个作者所有蓝图同时改名。
+**未登录时不生成、不落盘**（v0.13.0 需求 2，理由见版本史）。
 
 ## 点赞、评论与那一个套用数（写路径靠 Worker，本机账仍是本机账）
 **点赞与评论写的是 Worker，不是工坊仓库**：客户端没有能写公共仓库的凭据（0.3.x 定死的纪律），所以 0.11.0 在旁边另开了一条写路径。
@@ -276,17 +266,12 @@ t3 加了一条「数据包**不在** infoRows 里」的断言，防止下次又
 ＋ 本机 `ApplyLedger`（`state/applies.json`，每真的套一次 +1，永不出机器）。热度排序只用 downloads 这一个来源。
 
 ## 套用这条链怎么跑（0.8.0 需求 11）
-**为什么不自己写实体**：CS2 里一条路 = node/edge/lane/segment/geometry/composition 十几张表，一栋楼 = object/building/instance/lot/spawn 一整套，还要连电网水路、进存档、算维护费。手写必然做出「看得见但存档里没有」或「存档里有但模拟不认」的东西 —— 需求要的是**真的落进存档**，所以模组只做一件事：**把蓝图换算成计划表，逐帧交给游戏自己的建造管线**。
-
-三段分工（`Workshop/ApplyService.cs` = 计划与状态，`Systems/Apply/BlueprintHubApplySystem.cs` = 投喂）：
-
-1. **计划层（后台线程）**：取回内容包 → 解 BPC → 以「玩家当前选中的那块地」的中心重锚坐标 → 出计划表。这一段不碰 ECS（唯一碰的地方是记一个锚点 Entity）。没选中任何地就不给套，界面写 `APPLY_NEEDS_ANCHOR`。
-2. **投喂层（游戏工具阶段）**：按游戏自己的时序建**定义实体**（`CreationDefinition` + 一个几何组件 + `Updated`），`Generate*System` 在 Modification1/2 把定义变成 `Temp` 预览，然后我们自己调一次 `UpdateSystem.Update(SystemUpdatePhase.ApplyTool)`（FACT：官方工具自己就是这么调的），`Apply*System` 把预览**就地**变真实体（实体 id 不变）—— 与玩家按下「确认建造」跑的是同一批系统，所以路口合并、车道、花费、存档序列化全都自动成立。**为什么不注册成 `ToolBaseSystem`**：它按类名绑输入动作，模组往 `ToolSystem.tools` 塞新工具要么抢按键、要么拿到 null ProxyAction，而 `applyMode` 是 `protected set`。
-3. **结算层**：`Created` 组件被 `CleanUpSystem` 摘掉之前抢先快照成撤销表，「撤销这次套用」把这些实体逐帧交回游戏的拆除路径。计划数 / 投喂数 / `Warning` 数三个都上报到界面，投喂完一个实体都没有则报 `rejected`（那句「放下了」绝不替游戏撒谎）。
-
-**四条钉死的边界**：每帧预算 `PER_FRAME = 600` 条定义（投完才进结算，且每帧开头先 `DestroyBatch()`，否则同一栋楼放两次）；**地形与区界不投**（`TerrainToolSystem` 的预览是跟鼠标走的笔刷圈，没有入口接受外部高程图；区界投下去会顶掉玩家自己画的行政边界 —— 计划里计入 skipped 并用 `APPLY_SKIP_TERRAIN` 明说）；**钱**：ApplyTool 前抄一份 `PlayerMoney`，之后把这次扣掉的差额原样加回去（不花建造费，但放下去之后的维护费仍由游戏照常算），异常路径也必须先 `RestoreMoney()` 再 `Fail()`；**卸载**：`Shutdown()` 把在飞的定义收干净，路径不抛。
-
-详情页那张地形晕渲是同一份数据的读侧解释（`Bpc/TerrainKit.cs`：解出高差网格 → 降采样 24×24 → 西北光 Lambert 着色），纯函数、t3 钉死；地形节超过 512 KB 不下载，界面写「超过预览上限，略过」，不拿一张空图冒充预览。
+三层分工：`ApplyService` 解包 + 重锚出**计划表**（后台线程，不碰世界）；`Systems/Apply/BlueprintHubApplySystem`
+在 `PreTool` 阶段逐帧投喂 ≤600 条**定义实体**，由游戏自己的 `Generate*System` 生成预览；
+队列见底后调一次 `Update(ApplyTool)` 让游戏把预览**就地**变成真实体 —— 路口合并、车道、维护费、存档序列化全归游戏。
+钱在事后补回（否则一张满区蓝图能扣掉玩家几百万）。撤销 = 删掉这一轮 `Created` 的那批实体。
+地形与区界**不投**（前者只有按帧时间缩放的 GPU 刷子，后者会把玩家自己的边界顶掉），界面如实报 `skippedSections`。
+预览走同一条管线，但**不调 ApplyTool**、退出即删；落点取**鼠标所指的地面点**（v0.13.0 需求 8）。
 
 ## 上传视图左边那块大图（3D 矢量渲染，v0.12.0 回来、v0.13.0 重做边界）
 **一句话现状**：`Bpc/VizSvg.cs` 是纯函数渲染器（吃 `CaptureModel` + 一个种子，吐 SVG），落进 TEMP、由 `coui://` 宿主当图片用。
@@ -327,17 +312,14 @@ t3 加了一条「数据包**不在** infoRows 里」的断言，防止下次又
 **重活不重复做**（按区缓存采集结果、`VizRender.Ensure` 同区不重画）。v0.13.0 加的两条：**详情页立刻铺、只有 meta 那几项后补**；
 **「蓝图信息」与数据包大小算一次就缓存**（`Measure` 要过一次路段表，不能挂在每次 `Build()` 上）。
 
-## 卸载安全（需求 9：删了模组要能回到原版）
-判据三条：**模组没了之后不留自家的东西**、**模组不在了不再有任何代码在跑**、**没挂上钩子时游戏也不报错**。
-
-- **存档写入只经游戏自己的建造管线**（0.8.0 起，这条是 C8 纠正过来的假断言）：套用会在玩家存档里造出**普通游戏实体**（node/edge/building…），那是有意为之的功能，不是泄漏 —— 与玩家自己用建造工具放下去的东西同一种形状，删掉模组之后它们就是普通存档内容，游戏照常读。
-- **自家定义的组件类型不留**：模组唯一自定义的 `IComponentData` 是 `BlueprintHubDefinition`（投喂期给定义实体打的标记），`SweepDefinitions()` 在结算与 `Shutdown()` 两条路径上都收；`AddComponentData` / `CreateEntity` 只出现在 `Systems/Apply/BlueprintHubApplySystem.cs` 那一个文件里（`grep` 可核）。所以「取消订阅 / 删文件夹」之后进存档 = 原版行为，不会有半截的定义实体。
-- **在飞的活儿全部作废**：`CatalogService` / `DetailService` / `ProfileService` 的 `CancelAll()` 在 UISystem `OnDestroy` 与 `OnDispose` 两处都调；后台请求全部带 `CancellationToken`；`DistrictViz.Shutdown()` 也在同一把锁里（B4）。
-- **词条源按官方成对接口摘掉**：`LocalizationManager.RemoveSource(localeId, source)`，12 个语言 × 2 份源都存了引用，`OnDispose` 逐个摘。
-- **区面板那条条目不会留下报错**：`InfoSectionBase` 没有移除口（`m_BottomSections` 是 private）⇒ 做的是「前端没挂上组件时 C# 干脆不送」（`hookok|0` 关 `visible`）。
-- **条目自身不抛，临时产物也不留**：`OnProcess` / `OnWriteProperties` 整段包 try（游戏的 `PerformUpdate` 不 catch），属性先取成局部变量再一次性写出 —— 中途抛异常会截断整块 `bottomSections`，坏掉的是整个区面板而不是我们那一格；`OnDestroy` 删旧头像缓存与面貌图，`AddHostLocation` 有配对的 `RemoveHostLocation`，草稿/封面缓存各有数量与体积上限并按 mtime 淘汰。
-
-仍需实机确认的三条（离线测不到，别当已验）：① 游戏的设置文件里本模组那一段在模组消失后是否被静默忽略；② 读档重建世界时 `BlueprintHubUISystem.OnCreate` 是否会被再跑一次（若会，重复注册都各自包了 try，最坏是一条警告）；③ **套用之后删模组**，进存档看得到那些实体（这是设计如此），确认没有 `BlueprintHubDefinition` 残留。
+## 卸载安全（删了模组要能回到原版）
+三条判据：**模组没了之后不留自家的东西**、**不在了不再有代码在跑**、**没挂上钩子时游戏也不报错**。
+存档写入只经游戏自己的建造管线（套用造出的是**普通游戏实体**，删模组后就是普通存档内容）；
+唯一的自定义 `IComponentData`（`BlueprintHubDefinition`）由 `SweepDefinitions()` 在结算与 `Shutdown()` 两条路上收，
+`AddComponentData`/`CreateEntity` 只出现在 `BlueprintHubApplySystem` 一个文件里；在飞的请求全带 `CancellationToken`，
+`OnDestroy`/`OnDispose` 两处都 `CancelAll()`；词条源按 `RemoveSource` 成对摘掉；区面板那条条目只做「不送 visible」。
+仍有三条要实机确认：设置文件里本模组那一段在模组消失后是否被静默忽略；读档重建世界时 `OnCreate` 是否会再跑一次；
+套用之后删模组，进存档看得到那些实体（设计如此）且没有 `BlueprintHubDefinition` 残留。
 
 ## 闪退怎么归因（别猜，看 dump）
 `%LOCALLOW%\Colossal Order\Cities Skylines II\.cache\backtrace\crashpad\reports\*.dmp` 是游戏的 crashpad 落盘处，一个 dmp 一次事件。minidump 可以自己解析：stream 6 = 异常记录（`code` 在 +8、`ExceptionAddress` 在 +24、参数从 +32 起），stream 4 = 模块表（本机实测 stride 108，`base` 在 +0、`size` 在 +8、`nameRVA` 在 +20，UTF-16 串），拿地址去模块区间里查就得到「崩在哪个 dll + 偏移」。`0xc0000005` 是真访问违例；`0x0517a7ed` 是 CLR 的托管异常 / ANR 上报（`ANRException: Blocked thread detected.` = 主线程卡住被看门狗记一笔），不是同一种事。2026-09-28 那六条记录里三条真崩溃全部落在游戏自己的 `lib_burst_generated.dll + 0x164e3ea`。

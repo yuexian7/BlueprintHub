@@ -30,9 +30,9 @@ Platform/    数据面客户端（复用 HttpClient、12s 超时、三镜像并�
 Systems/UI/  Cohtml 桥：一条 GetState（C# 是唯一真值源）+ 一条 Cmd（前端只回报动作）；市辖区面板条目 + 把按钮并进游戏那一排 ActionsSection 的包装
 Systems/Apply/ 投喂器：逐帧把计划表交给游戏自己的 Generate*/ApplyTool 管线，含撤销与卸载路径（这一段只能在实机验）
 UI/          React + webpack 面板源码（入口方块 = 原版 FloatingButton + 随包 images/*.svg 图案；样式唯一来源 UI/src/styles.ts）；全部玩家可见文案在 `Locale.cs`：选项页 + 面板 191 条 × 12 个官方语言（zh-HANS / zh-HANT / en-US 全量，其余 9 种同表同量）
-tools/       check-copy · check-css · check-classes · **check-glyphs（字体 cmap 逐字符）** · emit-css · dev-preview · verify-ui · shot · seed-dev-catalog
+tools/       check-copy · check-css · check-classes · **check-glyphs（字体 cmap 逐字符）** · emit-css · dev-preview · verify-ui · shot · seed-dev-catalog · **refresh-viz-fixture（把真渲染器的面貌图刷成预览台夹具）**
 scripts/     ingest-draft.mjs 草稿投递 · pull-live.mjs 线上核对 · publish.mjs 推模组
-tests/t3/    离线回归壳：与 Bpc/ 共用同一份源码，不写桩不复制；`-- --draft <目录>` 用真编码链造一张草稿
+tests/t3/    离线回归壳：与 Bpc/ 共用同一份源码，不写桩不复制；`-- --draft <目录>` 用真编码链造一张草稿 · `-- --viz <目录>` 把面貌图按夹具画出来落盘（人眼验收渲染器用）
 blueprinthub-workshop/   公共数据面仓库（已迁入本目录）：schema、catalog 生成器、容量与限速实据
 docs/history/        冻结层：版本史 · 设计文档 · RoadBuilder机制分析 · 开发计划-v0.1.0 · 开发计划-v0.10.0
 releases/    每次发布的**发布物快照**（不可变）：dll + mjs + mod.json + images/ + 当次的 PublishConfiguration.xml
@@ -115,7 +115,9 @@ node tools/verify-ui.mjs      # 交互后状态：156 条 DOM 断言（先起 de
 | 采集没有 manager：区界 = `DynamicBuffer<Game.Areas.Node>`，四类四叉树 = `Game.{Net,Objects,Zones,Areas}.SearchSystem.Get*SearchTree()`，迭代器必须同时实现 `INativeQuadTreeIterator` 与 `IUnsafeQuadTreeIterator` | `research/dumps/`、ZoneSnapper `WorldSampler.cs` |
 | 玩家的 SteamID64 **拿不到**：PSI 只暴露 `Social.DisplayName`。所以 `authorId = sha256(userSpecificPath / 设备号)` 前 16 位，`bpId = b<GUID>-<authorId>` | `research/PdxSdkPlatform.cs`、`Bpc/BlueprintId.cs` |
 | 平台登录态：`isUserSignedIn => m_PrincipalUserBackend?.isUserSignedIn ?? false`，而登录完成与 backend 交接有先后 ⇒ 0.5.0 用 `userName` 兜底；但**登出后 `userName` 往往仍有值** ⇒ 兜底只能覆盖「本会话还没见过平台报 true」那段窗口（判据在 `Bpc/LoginGate.cs`，16 格真值表由 t3 钉死） | `research/PdxSdkPlatform.cs`、0.8.0 需求 9 的实机现场、t3 `[LoginGate]` |
-| `Game.Simulation.WaterSystem` **没有只读的水面高度入口**（只有材质参数），水面高度在 GPU 侧缓冲 ⇒ "真实水面"拿不到，只能按地形推断 | `research/dumps-apply/fullasm/Game.Simulation/WaterSystem.cs` |
+| `Game.Simulation.WaterSystem` **有**只读的水面数据入口 —— **v0.12.0 更正**：`GetDepths(out JobHandle)` 返回 `m_depthsReader.WaterSurfaceCPUArray`，即 **CPU 侧** `NativeArray<SurfaceWater>`，而 `SurfaceWater` 的第一个字段就是 `float m_Depth`；另有 `GetSurfaceData(out deps)` 给同一份数据的 resolution/scale/offset。0.10.0~0.11.0 那三版写的「只有材质参数、只能按地形推断」**是错的**（照那个结论曾经整层不画水）。数组可能还没建好（刚读档那一帧），调用方必须判 IsCreated/Length 并允许失败；**只读，绝不写** | `research/dumps-apply/fullasm/Game.Simulation/WaterSystem.cs:758` + `SurfaceWater.cs`（m_Depth）+ `WaterSurfaceData.cs` |
+| 道路的**真实宽度**在 prefab 上：`Game.Prefabs.NetGeometryData.m_DefaultWidth` / `m_ElevatedWidth`，`Game.Net.GeometryFlags.RaisedIsElevated = 0x20` 表示可高架；桥的**真实高度**来自贝塞尔的 y 与节点 `Game.Net.Elevation.m_Elevation.x`。**不要按「线段长度」猜主次干道**（那会把短的主干道画得比长小巷还细） | `ilspycmd -t Game.Prefabs.NetGeometryData Game.dll` + `-t Game.Net.GeometryFlags` |
+| 游戏目录里的 `System.Windows.Forms.dll` 是 **Unity/Mono 版**，它的 `OpenFileDialog` 只调 `comdlg32!GetOpenFileNameW`（**老式**对话框），**不认** `AutoUpgradeEnabled`（微软桌面版才有的开关）⇒ 要「此电脑/地址栏/搜索框」那套资源管理器对话框必须自己走 COM 的 `IFileDialog` | 作者实机看到老式小窗口 + 0.12.0 COM 探针（GetOptions/SetOptions/SetFileTypes/SetFolder/GetFolder 全 S_OK，多选位生效，SetFolder 往返落在截图目录） |
 | 本模组**零 WebGL / 零 `<canvas>` / 零 `Texture2D`**，且 `UnityEngine.ImageConversionModule` 未被引用 ⇒ 图只能出 SVG | `BlueprintHub.csproj` 引用清单 |
 | 存档写入**只经游戏自己的建造管线**（0.8.0 起）；模组自己的组件只有 `BlueprintHubDefinition`（定义实体的标记，`SweepDefinitions` 负责收干净） | `Systems/Apply/BlueprintHubApplySystem.cs:25-28,801,996` |
 | `pull-live.mjs` 的**详情 / search** 三个读接口不吃 Session 认证（一律 403，ModPublisher 走另一条认证路径）；「没查到」≠「线上没有」。0.10.0 发布后实测补一条：**`mods/versions?modId=` 是匿名 200 的** —— 它才是「新版落地没有」的凭据，脚本现在先打它、读到就退 0；仍然判不了的是「线上文案有没有被网页端手改过」 | 2026-10-13 发布实录（线上回 `0.7.0 → 0.10.0`）+ `scripts/pull-live.mjs` |
@@ -143,43 +145,43 @@ node tools/verify-ui.mjs      # 交互后状态：156 条 DOM 断言（先起 de
 
 ## 版本状态与本轮修订
 
-**0.11.0 已发到线上，AccessLevel 仍是 Private**（ModId **162361**，发布物快照 `releases/0.11.0/`；线上版本清单实测 200 已列出 0.7.0 / 0.10.0 / 0.11.0）｜上一版 0.10.0 的快照同目录留着。
+**0.12.0 已发到线上，AccessLevel 仍是 Private**（ModId **162361**，发布物快照 `releases/0.12.0/`）｜上一版快照 0.11.0 / 0.10.0 同目录留着。
 
-**这一版是「作者点名直接发」的，两笔账要照实记着**：① 发出去的这一版含需求 8 的修复（传成功留在这一屏 + 「再传一张」），而**实机只跑过修复前那一版** —— 实拍采集、预览生成、资源管理器对话框、点赞评论这四件机器测不到的，都还没有在真游戏里验过这一版的代码；② 发布前 `pull-live` 只能读到版本清单，`mods?modId=` 与两个 search **一律 403 不吃 Session 认证** ⇒ 「线上描述有没有被网页端手改过」判不了，而发布是**无条件覆盖**元数据的（作者知情后选择照发）。
+**这一版替换了上一版的一整条技术路线，要照实记着**：0.11.0 把 SVG 渲染撤掉、改截游戏画面，作者实机看过之后判定「截图效果还不如 3D 矢量图」，于是这一版把渲染器请回来并重写。所以 0.11.0 那一节里关于 `DistrictShot` / `ShotGate` / manual 态的描述**全部作废**（那三样已删除），别照旧代码去理解现在。
 
-**v0.11.0 做完的十条**（作者 2026-10-18 的原话逐条落地；完整记录冻结进 `docs/history/版本史.md` 那一节）：
+**v0.12.0 做完的七条**（作者 2026-10-20 的原话逐条落地；完整记录冻结进 `docs/history/版本史.md` 那一节）：
 
-- **需求 1 卡片删除**：三池（草稿箱 / 我发布的 / 已下载）封面右下角那颗 `.bph-del`，二次确认，三种池子三句不一样的话；「我发布的」走服务端下架。
-- **需求 2 写模型**：`worker/`（Cloudflare Worker，**作者本人部署**）按用户 id 鉴权；点赞数存全部点赞者 id 列表，重复点 = `LIKE_DUP`，客户端**从不本地 +1**。
-- **需求 3 详情页重排 + 玩家评论**：四块分区，整页不滚（新增的 `fit:` 量法把这条变成数出来的判据），评论列表自己滚。
-- **需求 4 面板精简**：「分节」整块与详情页那颗「返回」撤掉；顶栏右上角 = 唯一的退路。
-- **需求 5 返回来源视图**：`GoBack()` 回到刚才那一屏，不是首页。
-- **需求 6 字形 / 实拍**：**SVG 渲染整条退役**（`VizSvg` / `VizGate` / `DistrictViz` 删除），改 `DistrictShot` 斜拍实拍，拍不成 = 把相机留给玩家；措辞本轮只进中英两份。
-- **需求 7 入口路由**：区面板那颗上传直接进上传视图，草稿点开的带着那张表单。
-- **需求 8 上传视图**：输入框加宽（根因是 flex 的 `align-items:stretch` **不尺寸被替换元素**），右列 627rem 顶到面板边；资源管理器默认落到玩家截图文件夹；上传成功**留在这一屏**换一张全新表单、最右多一颗「再传一张」（原来那四颗一颗不少，替换掉「上传工坊」的话第二张就传不出去了；`JustPublished` 归 C# 存，前端看 toast 自己记会被「toast 三秒二消失」与「新表单换了 bpId」两条各自抹掉）；截图可拖拽排序。
-- **需求 9 预览 / 测试一下**：`RequestPreview` 落一份临时草稿、关面板、真生成；右键 / ESC 退出并清掉那份草稿（退游戏由 `DiscardPreviewOnQuit` 兜住）。
-- **需求 10 顶栏 / 退出登录**：「测试数据」标签整条撤，顶栏图标与入口方块同源；退出后头像回默认。
+- **需求 1 已下载删不掉**：根因是两条线程池任务没有先后 —— 删完立刻从盘上重读，重读先跑到就把刚删的那行读回来。删除路径改成同步落盘 + 会话内墓碑挡住「删除之前就排队的那条 Load」。
+- **需求 2 退出登录还留着个人数据**：`SignOutWipe()` 清内存快照 + 盘上三份身份文件（署名 / 待发布昵称 / 点赞记录）+ 作者键重算；个人页头像与「用户ID」那一行改成「没登录就没有身份」。**作者追加**：草稿箱从个人页搬到首页左下角，与「已下载的蓝图」并排（既然退出登录不删草稿，它就不能藏在账号页里）。
+- **需求 3 重新选择区域的下拉框朝上展开**（那一列在面板靠下的位置，往下展开会顶出面板）。
+- **需求 4 输入框文字与光标居中**：根因是给了死高度却没给 `line-height`，浏览器按默认行高从顶部排。
+- **需求 5 资源管理器对话框**：根因不是参数 —— 游戏目录里那份 `System.Windows.Forms` 是 **Mono 版**，它只会调 `comdlg32!GetOpenFileNameW`（老式窗口），`AutoUpgradeEnabled` 那个开关微软桌面版才认。改走 Vista 起的 COM 接口 `IFileDialog`，那才是带「此电脑」/地址栏/搜索框的那一套；失败退路回 WinForms。按钮改名「直接用3D矢量图」。
+- **需求 6 3D 矢量图（本轮最大项）**：截图路线整条退场（`DistrictShot` / `ShotGate` / `ImageConversionModule` / manual 态一起删），渲染器重写 —— 真水深（`WaterSystem.GetDepths` 拿 CPU 侧 `SurfaceWater.m_Depth`，0.10/0.11 那两句「拿不到水面高度」是错的）、真路宽（`NetGeometryData.m_DefaultWidth/m_ElevatedWidth`）、真桥高（贝塞尔带真 y + 节点 Elevation）、真楼高与朝向（四元数解 yaw）、植被单独一层、不画楼里的路；「像素感」的真根因是逐格算法线导致色差网，改用半径 2 格的平滑法线 + 面片外扩半像素盖接缝。
+- **需求 7 一行两个属性**：详情页基本信息两列一格，十行压成五行；格子宽度必须写死 `calc(50% - 4rem)`（值的 `nowrap` 配 `flex:1 1 0` 会把值挤成 0 宽）；属性叠挪到晕渲图前面。
 
-**本轮的欠账（照实记）**：新词条 61 条**只进了 zh-HANS 与 en-US**（作者定案），其余十份含 zh-HANT 由英文兜底 —— 下一版补翻译；`Worker` 未部署（部署前界面不画点赞与评论）；实机四条仍是机器测不到的（见上面那段）。
+**本轮的欠账（照实记）**：`Worker` 仍未部署（部署前界面不画点赞与评论）；0.11.0 那 61 条新词条仍然**只有中英**；实机四条仍是机器测不到的（见下面台账）。
 
-**上一版（0.10.0 的 R8~R16 与三轮审查遗留 C4~C12）**已整体冻结进 `docs/history/版本史.md` 的 0.10.0 那一节，这里不再重复（两层制：本文件只保当前版本）。其中三条被 0.11.0 **推翻**，写在这里免得有人去翻旧代码：`Bpc/VizSvg.cs`、`Bpc/VizGate.cs`、`Workshop/DistrictViz.cs` 三份**已删除**（需求 6：作者定案不要 SVG 渲染），R14/R15 那两整节讲的是被撤掉的那套渲染；`R15` 的语义没有丢，它换了实现 —— 判据现在在 `Bpc/ShotGate.cs`（t3 钉着「同一块地重开不重拍 / 手动态不许被抢走」）。
+**上一版（0.11.0 的十条）与 0.10.0（R8~R16 + 三轮审查遗留）**已整体冻结进 `docs/history/版本史.md`，这里不再重复（两层制：本文件只保当前版本）。**被 0.12.0 推翻的三条**写在这里免得有人去翻旧代码：`Workshop/DistrictShot.cs`、`Bpc/ShotGate.cs` 两份**已删除**（需求 6：作者定案「截图效果还不如 3D 矢量图」）；`Bpc/VizSvg.cs` **回来了**，但内容是重写的（不是 0.10.0 那份），差别见文件头的「相对 0.10.0 变了什么」。
 
 **验证台账**
 
-- **已验证（离线，本轮全绿）**：t3 **426** / verify-ui **156** / check-copy / check-css / check-classes / check-glyphs 全绿；`dotnet build -c Release` 0 警告 0 错误；Worker 侧离线自测 `node worker/test.mjs` **249 条全绿**（不要账号不要网络）；实拍 68 屏出图；部署包内容核对（.css 在、只剩一张随包 svg）；详情页「整页不滚」与「表单铺满」是**量**出来的（`fit:` / `geom:` 两个新判据），不是人眼看的。
-- **已验证（发布这一侧）**：`node scripts/publish.mjs --new-version` 回 `New mod version published`；匿名版本清单 `mods/versions?modId=162361` 实测 200 列出 **0.7.0 / 0.10.0 / 0.11.0**（这条是发布后验证唯一的凭据，见《CS2 Mod Ops》§4）；`releases/0.11.0/` 与本机部署目录**逐字节相同**（dll / mjs / mod.json 三份哈希一致）；`AccessLevel` 仍是 Private（匿名 `mods?modId=` 回 403 = 条目在且不公开）。
-- **未验证（要实机）**：① `DistrictShot` 的**真截图与落盘**（台子里没有游戏画面，替身是 SVG；`ShotGate` 的判据离线钉着，拍出来对不对只有实机知道）；② **预览套用**那条链（临时草稿生成 → 右键 / ESC 退出 → 清掉），尤其退出时输入轮询与 `ApplyTool` 的交接；③ **Worker 那条写路径**（点赞 / 评论 / 下架）—— 作者部署之前界面上根本不画这两块；④ 原生文件对话框在零售版能否弹出并多选；⑤ 登出/重登的真实平台行为；⑥ `InfoSectionBase` 与 `ActionsSection` 包装在当前游戏版本上仍挂得上；⑦ 1520rem 面板在 1080p 之外的分辨率上是否挤（评论 + 基本信息那两块的高度预算是按 800rem 算死的）。
-- **已知限制（不做高风险改动的结果）**：地形高度与区界不套用；蓝图上传仍需作者本机 `ingest-draft` 一步；区界外的地皮会露出一格宽的边；**v0.11.0 的 61 条新词条只有中英**（其余十份走英文兜底，见门禁表那条）。
+- **已验证（离线，本轮全绿）**：t3 **432** / verify-ui **159** / check-copy / check-css / check-classes / check-glyphs 全绿；`dotnet build -c Release` 0 错误；Worker 侧离线自测 `node worker/test.mjs` **249 条全绿**；实拍 68 屏出图；部署包内容核对（.css 在、只剩一张随包 svg）。
+- **已验证（渲染器这一侧，`[VizSvg]` 组）**：真数据真的进图（水/路宽/楼高/朝向改了图就变）、没水数据的模型绝不画水、空模型出占位图、同一份数据 + 同一个种子**逐字节一致**（「同一块地不重画」那张缓存的基石）、没有真实尺寸的楼照样画（作者要的「等尺寸方块」）、图里**一个非 ASCII 字符都没有**（SVG 文字没有字体凭据）。人眼验收另有 `t3 -- --viz <目录>` 出样张。
+- **已验证（资源管理器对话框）**：`IFileDialog` 的 COM 声明在本机实测**全部 `S_OK`**（GetOptions / SetOptions / SetFileTypes / SetDefaultExtension / SetTitle / SetFolder / GetFolder 回读），多选位 `FOS_ALLOWMULTISELECT` 生效，`SetFolder` 往返**正好落在截图目录**（探针一次过，0 失败）。
+- **未验证（要实机）**：① 资源管理器对话框在**游戏进程里**弹出（探针是在独立进程里验的 COM 可用性；游戏内还要过 STA 线程那一道）；② 渲染器在**真实采集数据**上的观感（离线夹具是造出来的，真城里楼更密、路更杂）；③ **预览套用**那条链；④ **Worker 写路径**（点赞/评论/下架）；⑤ 登出/重登的真实平台行为；⑥ `InfoSectionBase` 与 `ActionsSection` 包装仍挂得上。
+- **已知限制（不做高风险改动的结果）**：地形高度与区界不套用；蓝图上传仍需作者本机 `ingest-draft` 一步；区界外的地皮会露出一格宽的边；**0.11.0 的 61 条新词条只有中英**；矢量图用**平面多边形**近似建筑（不做真实贴图/阴影/曲面屋顶，那是零 WebGL 的硬边界）。
+
 
 **待办（按价值排序）**
 
-1. **实机验收**（作者本人，按《CS2 Mod Dev》§9 六步）：0.11.0 已经在线上，而**发出去的这一版含需求 8 的修复，实机只跑过修复前那一版** —— 重点拍需求 6 的实拍（自动拍 + 拍不成的手动态）、需求 9 的预览退出（右键 / ESC / 直接退游戏三条）、需求 1/2 的删除与写路径、需求 8 的「传成功留在这一屏 + 再传一张」。拍出问题就照 §4 走一次补丁版（版本号要抬）。
+1. **实机验收**（作者本人，按《CS2 Mod Dev》§9 六步）：重点看需求 6 的**真采集数据**渲染（离线夹具是造的，真城里楼更密、路更杂）、需求 5 的对话框在**游戏进程里**弹出（COM 可用性已在独立进程验过）、需求 9 的预览退出（右键 / ESC / 直接退游戏三条）、需求 1/2 的删除与写路径、需求 2 的退出登录清空。拍出问题就照 §4 走一次补丁版（版本号要抬）。
 2. **Worker 部署**（作者本人：Cloudflare + 自己的账号）—— 没部署之前点赞与评论在界面上不出现，这是刻意的（「部署前不给玩家看半成品」）。
 3. **补 10 份语言的 61 条新词条**（含 zh-HANT）：`tools/check-copy.mjs` 现在把「缺」放行为英文兜底，补完之后可以把门禁收回严格一致。
 4. 数据面：`scripts/build-catalog.mjs` 还不把 `likes` 带进 catalog（点赞的真值在 Worker 的 `/read`，catalog 那个字段只是兜底），下一轮要么补上要么把那个字段从 schema 里说明白。
-5. 拿到真实水体（或玩家标注）后再考虑画水面；区界边缘按多边形裁剪掉那一格外露。
-4. 采集耗时实测（`DistrictCapture` 的 `MAX_TERRAIN_SAMPLES`，慢就改「先粗采样占位、后台补细节」）。
-5. 12 语言实机抽查一轮（德/俄/日的长句会不会挤掉顶栏标签）。
+5. 采集耗时实测（`DistrictCapture` 现在多采一份水深，`MAX_TERRAIN_SAMPLES` 与水面栅格映射都要看一遍，慢就改「先粗采样占位、后台补细节」）。
+6. 12 语言实机抽查一轮（德/俄/日的长句会不会挤掉顶栏标签）。
+7. 渲染器可以继续往前走的几项（都在零 WebGL 的边界内）：楼顶按建筑类型分色、桥墩按跨度给数量、水面按流速加一点纹理。
+8. 区界边缘按多边形裁剪掉那一格外露的地皮。
 
 ---
 

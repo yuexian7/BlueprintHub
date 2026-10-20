@@ -99,6 +99,9 @@ export interface DetailState {
   counts?: { segments: number; nodes: number; buildings: number; props: number; trees: number; zones: number; roadsM?: number };
   /** v0.13.0 需求 9：与上传页「蓝图信息」**同一份口径**的那几行（C# 的 BlueprintInfo.Rows 算好的）。 */
   infoRows?: InfoRow[];
+  /** v0.13.0 需求 5：数据包大小（显示在「面积」右边，不进 infoRows）。 */
+  pkgValue?: string;
+  pkgUnit?: string;
   sections?: { name: string; bytes: number; sha16: string }[];
   assets?: { name: string; kind: string; modId: string; modName: string }[];
   requiredMods?: string[];
@@ -254,6 +257,9 @@ export interface UploadViewState {
   districtName: string;
   areaU: number;
   /** v0.13.0 需求 5：蓝图信息（建筑/道具/树/路长/…）与资产清单。infoReady=false = 采集还没跑完。 */
+  /** v0.13.0 需求 5：数据包大小跟着「面积」那一排走（作者：「面积右边再加个蓝图的数据包大小」）。 */
+  pkgValue?: string;
+  pkgUnit?: string;
   infoReady?: boolean;
   infoRows?: InfoRow[];
   infoAssets?: InfoAsset[];

@@ -301,6 +301,10 @@ export const UploadBody = () => {
             <span className="bph-up-fv">{uv.districtName || "—"}</span>
             <span className="bph-up-fk">{t("AREA_TITLE")}</span>
             <span className="bph-up-fv">{areaText(uv.areaU) || "—"}</span>
+            {/* v0.13.0 需求 5：**面积右边加数据包大小**（作者原话「也就是蓝图下载大小」）。
+                它与「蓝图信息」那张表分开：这张表讲的是「这块地里有什么」，数据包讲的是「这张图多大」。 */}
+            <span className="bph-up-fk">{t("INFO_PACKAGE")}</span>
+            <span className="bph-up-fv">{uv.pkgValue ? uv.pkgValue + " " + t("UNIT_" + (uv.pkgUnit || "b").toUpperCase()) : "—"}</span>
             <div className="bph-spacer" />
             <DistrictPicker uv={uv} open={pickOpen} onToggle={() => setPickOpen(!pickOpen)} />
           </div>

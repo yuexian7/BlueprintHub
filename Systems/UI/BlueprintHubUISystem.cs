@@ -2121,6 +2121,10 @@ namespace BlueprintHub.Systems.UI
                 // v0.13.0 需求 9：**与上传页完全一致的那一栏**。
                 // 作者原话：「蓝图界面展示的信息和上传界面的对一下，保持一致。」
                 // 两页共用 Bpc.BlueprintInfo.Rows —— 行序、单位、四舍五入只有一处定义，谁都不会各说一个数。
+                // v0.13.0 需求 5/9：数据包大小与上传页同一个位置（面积右边），所以单独发两个字段
+                w.Str("pkgValue", BlueprintInfo.Bytes(d.TotalBytes));
+                w.Str("pkgUnit", BlueprintInfo.ByteUnit(d.TotalBytes) == 2 ? "mb"
+                    : BlueprintInfo.ByteUnit(d.TotalBytes) == 1 ? "kb" : "b");
                 BlueprintInfo.Summary info = BlueprintInfo.FromMeta(d.RoadsM, d.Buildings, d.Props, d.Trees,
                     d.Zones, d.Segments, d.Nodes, d.TotalBytes);
                 w.BeginArr("infoRows");
@@ -2269,6 +2273,12 @@ namespace BlueprintHub.Systems.UI
                     }
                 }
                 w.End();
+                // v0.13.0 需求 5：数据包大小跟着「面积」走（作者：「面积右边再加个蓝图的数据包大小」）。
+                // 与 infoRows 分开两个字段，是因为它显示在**另一行**（面积旁边），而不是「蓝图信息」那张表里。
+                w.Str("pkgValue", info == null ? string.Empty : BlueprintInfo.Bytes(info.PackageBytes));
+                w.Str("pkgUnit", info == null ? string.Empty
+                    : BlueprintInfo.ByteUnit(info.PackageBytes) == 2 ? "mb"
+                    : BlueprintInfo.ByteUnit(info.PackageBytes) == 1 ? "kb" : "b");
                 w.BeginArr("infoAssets");
                 int shownAssets = 0;
                 if (info != null)

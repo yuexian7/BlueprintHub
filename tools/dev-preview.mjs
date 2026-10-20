@@ -667,7 +667,6 @@ function uploadViewPayload(src) {
       { k: "ROADS", v: "3.4", u: "km" },
       { k: "SEGMENTS", v: "620", u: "" },
       { k: "ZONES", v: "1840", u: "" },
-      { k: "PACKAGE", v: "2.4", u: "mb" },
     ] : [],
     infoAssets: session.vizState === "ready" ? [
       { name: "ResidentialLow", kind: "building", mod: "", fromMod: false },
@@ -677,6 +676,9 @@ function uploadViewPayload(src) {
       { name: "Harbour Crane", kind: "prop", mod: "4123", fromMod: true },
       { name: "Modded Station", kind: "building", mod: "9012", fromMod: true },
     ] : [],
+    // v0.13.0 需求 5：数据包大小（显示在面积右边；与 C# 的 pkgValue/pkgUnit 同名同义）
+    pkgValue: session.vizState === "ready" ? "2.4" : "",
+    pkgUnit: session.vizState === "ready" ? "mb" : "",
     infoAssetTotal: session.vizState === "ready" ? 6 : 0,
     infoAssetsMore: false,
     // v0.10.0 需求 12：pickErr / pickScan / pickTotal / picks 四条跟着面板内选择器一起退场
@@ -736,7 +738,7 @@ function detailPayload(src) {
     { k: "ROADS", v: (2 + seed(30) / 10).toFixed(1), u: "km" },
     { k: "SEGMENTS", v: String(400 + seed(500)), u: "" },
     { k: "ZONES", v: String(1000 + seed(900)), u: "" },
-    { k: "PACKAGE", v: (1 + seed(30) / 10).toFixed(1), u: "mb" },
+    // v0.13.0 需求 5：数据包**不在**这张表里（作者要它显示在「面积右边」，见 pkgValue/pkgUnit）
   ];
   const kinds = ["building", "prop", "tree", "other"];
   const assets = [];
@@ -758,7 +760,9 @@ function detailPayload(src) {
     districtName: "滨江新区 " + (1 + seed(9)),
     widthM: 640 + seed(320), depthM: 512 + seed(260),
     counts: { segments: 812 + seed(400), nodes: 233 + seed(90), buildings: 96 + seed(60), props: 140 + seed(70), trees: 511 + seed(300), zones: 74 + seed(40) },
-    sections, assets, infoRows, totalBytes: sections.reduce((a, x) => a + x.bytes, 0),
+    sections, assets, infoRows,
+    pkgValue: (sections.reduce((a, x) => a + x.bytes, 0) / 1048576).toFixed(2), pkgUnit: "mb",
+    totalBytes: sections.reduce((a, x) => a + x.bytes, 0),
     // 需求 2/6/11：这一屏要知道三件事 —— 是不是我发的（才给「编辑」）、本机库有没有它（下载 vs 套用）、套用到哪了
     mine: it.author === session.authorId,
     downloaded: session.downloaded.has(it.id),

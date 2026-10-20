@@ -448,6 +448,8 @@ export const DetailBody = ({ st, t }: { st: UiState; t: Translate }) => {
           <FactList t={t} rows={[
             { k: t("DETAIL_DISTRICT"), v: d.districtName || "—" },
             { k: t("DETAIL_SIZE"), v: t("CARD_AREA", args) },
+            // v0.13.0 需求 5/9：数据包大小与上传页同一位置（面积右边），两页对得上
+            { k: t("INFO_PACKAGE"), v: d.pkgValue ? d.pkgValue + " " + t("UNIT_" + (d.pkgUnit || "b").toUpperCase()) : "—" },
             { k: t("DETAIL_EXTENT"), v: Math.round(d.widthM || 0) + " × " + Math.round(d.depthM || 0) + " m" },
             // v0.13.0 需求 9：这一叠与上传页的「蓝图信息」**同一份口径**（C# 的 BlueprintInfo.Rows 算好的）。
             // 上一版这里自己数 counts 里的字段，于是两页的单位与取整迟早各说一套。

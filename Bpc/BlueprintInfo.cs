@@ -144,8 +144,9 @@ namespace BlueprintHub.Bpc
             rows.Add(new KeyValuePair<string, string>("ROADS", RoadLength(s.RoadsM)));
             rows.Add(new KeyValuePair<string, string>("SEGMENTS", s.Segments.ToString(CultureInfo.InvariantCulture)));
             rows.Add(new KeyValuePair<string, string>("ZONES", s.Zones.ToString(CultureInfo.InvariantCulture)));
-            if (s.PackageBytes > 0L)
-                rows.Add(new KeyValuePair<string, string>("PACKAGE", Bytes(s.PackageBytes)));
+            // v0.13.0 需求 5 的**字面要求**：「面积右边再加个蓝图的数据包大小（也就是蓝图下载大小）」。
+            // 所以数据包**不在这张表里** —— 它跟着面积走，两页都画在「面积」右边，单独一格。
+            // 放在这里会变成「蓝图内容」那一栏的最后一行，位置就不对了（作者点名的是「面积右边」）。
             return rows;
         }
 

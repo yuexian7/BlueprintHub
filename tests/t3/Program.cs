@@ -259,7 +259,18 @@ namespace BlueprintHub.Tests
             Check(Math.Abs(info.RoadsM - 100d) < 0.001d, "蓝图信息：道路总长按路段真实长度累加（100m）");
             Check(info.PackageBytes == measured, "蓝图信息：数据包大小 = 编码长度");
             Check(info.Assets.Count == 2 && info.Assets[0].Name == "FineMall", "蓝图信息：资产清单照抄采集侧那张表");
-            Check(Bpc.BlueprintInfo.Rows(info).Count >= 6, "蓝图信息行数够（建筑/道具/树/路长/路段/功能区/数据包）");
+            var infoRows = Bpc.BlueprintInfo.Rows(info);
+            Check(infoRows.Count == 6, "蓝图信息正好 6 行（建筑/道具/树/路长/路段/功能区）");
+            bool hasPkg = false;
+            for (int i = 0; i < infoRows.Count; i++) if (infoRows[i].Key == "PACKAGE") hasPkg = true;
+            Check(!hasPkg, "数据包大小**不在**这张表里：作者要的是「面积右边」，它是另一行的字段（pkgValue/pkgUnit）");
+            // 夹具那份包很小（几百字节）⇒ B 档；这里钉的是「数字与单位档同源同函数」，不钉具体档位
+            Check(Bpc.BlueprintInfo.Bytes(info.PackageBytes).Length > 0
+                  && Bpc.BlueprintInfo.ByteUnit(info.PackageBytes) >= 0
+                  && Bpc.BlueprintInfo.ByteUnit(3L * 1048576L) == 2
+                  && Bpc.BlueprintInfo.ByteUnit(2048L) == 1
+                  && Bpc.BlueprintInfo.ByteUnit(512L) == 0,
+                "数据包大小的数字与单位档仍由 BlueprintInfo 出（两页同源；三个档位各自钉住）");
             // v0.13.0：数字与单位必须是**同一个判据**。上一版分开算，999.6m 会写出「1000 m」（米档却显示四舍五入后的千位）。
             // 现在先归一成整米（999.6 → 1000）再判档，于是它是 km 档、显示「1.0」。
             Check(Bpc.BlueprintInfo.RoadLength(999.6) == "1.0" && Bpc.BlueprintInfo.RoadIsKm(999.6),

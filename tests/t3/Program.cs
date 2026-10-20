@@ -532,7 +532,9 @@ namespace BlueprintHub.Tests
                 d.AuthorName = "离线夹具";
                 d.Name = "夹具·枢纽";
                 d.Description = "t3 --draft 造的离线夹具，只用来验投递链。";
-                d.Categories = new[] { "transit" };
+                // v0.13.0 需求 1：夹具故意给**两个**类型 —— 这样 `--draft` 出来的那份能把
+                // 「meta.categories 多值 → 工坊 builder 索引收全部」这条链一路验到底（单类型验不到它）。
+                d.Categories = new[] { "transit", "park" };
                 d.DistrictName = "夹具区";
                 d.GameBuild = "0.0.0-offline";
                 d.GeneratorVersion = "t3-draft";

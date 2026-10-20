@@ -84,6 +84,23 @@ node tools/verify-ui.mjs      # 交互后状态：156 条 DOM 断言（先起 de
 
 数据面（改契约时要跑）：`cd blueprinthub-workshop && npm ci && npm run check`。
 
+**没有写入服务也能端到端验「上传 → 目录 → 下载」（作者本机那条搬运路，2026-10-21 实测过）**
+
+```bash
+# ① 造一张草稿（离线编码，不需要游戏）：夹具故意带两种社区类型
+dotnet run --project tests/t3 -c Release -- --draft "$TEMP/bph-draft"
+# ② 搬进本机那份工坊仓库，并重建 catalog（脚本自己跑 builder）
+BLUEPRINTHUB_WORKSHOP=<仓库路径> node scripts/ingest-draft.mjs "<①打印的目录>"
+# ③ 校验收口：schema / 索引页数 / 每类型页数
+cd <仓库路径> && npm run check
+# ④ 让面板读这批本地数据：灌 dev-catalog 覆盖目录
+node tools/seed-dev-catalog.mjs --yes-dev-data
+```
+
+实测结论（0.13.4）：`meta.categories = ["transit","park"]` **两个都进了索引项**，
+`catalog/index.json` 里 park 与 transit **各记 1 页**，`npm run check` 全绿 ——
+这条链路不依赖 Worker、不依赖网络，也不写 git。**注意 ④ 之后顶栏会挂「测试数据」标签，报 bug 前先确认它没亮。**
+
 **发布时的一个硬坑（2026-10-21 实录）**：`ModPublisher` 的第一步会把内容从 `releases/<版本>/` **跨卷 Move** 到临时目录。
 Git Bash 里 `TEMP` 默认是 `C:\…\Temp`，而本仓库在 `D:` —— 于是第一刀就死在
 `[ModsDownloader.StartModDownload][Move] [DiskFailure] IOERR_101 … Move will not work across volumes`，

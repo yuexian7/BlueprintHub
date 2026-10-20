@@ -34,6 +34,11 @@
 		  v0.13.0 需求 4：「我评论的」那一栏的去重/封顶/清洗（纯函数）。
 		-->
 		<Compile Include="..\..\Bpc\CommentLedger.cs" />
+		<!--
+		  v0.13.0 需求 10：「仓库相对路径 → Worker 读取地址」的映射（读侧兜底的唯一判据）。
+		  映射写错不报错、只是静默读不到东西 —— 这种错只能靠离线逐条钉。
+		-->
+		<Compile Include="..\..\Bpc\WorkerPathKit.cs" />
 		<Compile Include="..\..\Bpc\CoverSvg.cs" />
 		<!-- 0.5.5 需求 5：地形晕渲是纯函数（解码 + 降采样 + Lambert 着色），离线钉死 -->
 		<Compile Include="..\..\Bpc\TerrainKit.cs" />

@@ -23,6 +23,104 @@ namespace BlueprintHub.Tests
             Viz(Check);
             Shots(Check);
             Posts(Check);
+            Comments(Check);
+            WorkerPaths(Check);
+            Clip(Check);
+        }
+
+        // ---------------- v0.13.0 需求 4：「我评论的」那一栏的账本 ----------------
+
+        /// <summary>
+        /// <see cref="CommentLedger"/> 是纯函数（去重 / 排序 / 封顶 / 清洗），这一组把它逐条钉住。
+        /// 为什么值得单列一组：那一栏是本机账本，坏了的表现是「我评论过的蓝图里冒出一张别人的」或
+        /// 「同一张出现两行」—— 两种都不会报错，只会让玩家以为界面在瞎编。
+        /// </summary>
+        private static void Comments(Action<bool, string> Check)
+        {
+            Console.WriteLine();
+            Console.WriteLine("[CommentLedger]");
+
+            string A = "b11111111-1111-1111-1111-111111111111-0123456789abcdef";
+            string B = "b22222222-2222-2222-2222-222222222222-0123456789abcdef";
+            string now = "2026-10-21T00:00:00Z";
+
+            var rows = new System.Collections.Generic.List<CommentLedger.Entry>();
+            CommentLedger.Upsert(rows, A, "第一句", now);
+            Check(rows.Count == 1 && rows[0].BpId == A, "记一条：列表里就一条");
+            CommentLedger.Upsert(rows, B, "另一张", now);
+            Check(rows.Count == 2 && rows[0].BpId == B, "再记一条：最新的排最前（那一栏是「最近评论」的次序）");
+            CommentLedger.Upsert(rows, A, "改了说法", now);
+            Check(rows.Count == 2 && rows[0].BpId == A && rows[0].Body == "改了说法",
+                "同一张再说一次：**覆盖**旧行并提到最前，不是多一行");
+            Check(CommentLedger.Remove(rows, A) && rows.Count == 1 && rows[0].BpId == B, "删掉我的评论就摘掉那一行");
+            Check(!CommentLedger.Remove(rows, A), "再删一次 = 没有这行，返回 false（幂等）");
+
+            // 封顶：超过 MAX_ROWS 丢最旧
+            var many = new System.Collections.Generic.List<CommentLedger.Entry>();
+            for (int i = 0; i < CommentLedger.MAX_ROWS + 12; i++)
+                CommentLedger.Upsert(many, "b" + i.ToString("x8") + "-1111-1111-1111-111111111111-0123456789abcdef", "x" + i, now);
+            Check(many.Count == CommentLedger.MAX_ROWS, "封顶：最多留 MAX_ROWS 条");
+            Check(many[0].Body == "x" + (CommentLedger.MAX_ROWS + 11), "封顶之后最新的仍在最前");
+
+            // 清洗：控制字符（中文输入法会混进来）、连续空白、超长截断
+            Check(CommentLedger.Summarize("ab") == "a b", "控制字符换成空格（不是删掉，避免两个词粘一起）");
+            Check(CommentLedger.Summarize("a   b		c") == "a b c", "连续空白折叠成一个");
+            Check(CommentLedger.Summarize("  两边带空格  ") == "两边带空格", "首尾空格去掉");
+            string longBody = new string('字', CommentLedger.MAX_BODY_CHARS + 40);
+            string cut = CommentLedger.Summarize(longBody);
+            Check(cut.Length <= CommentLedger.MAX_BODY_CHARS + 3 && cut.EndsWith("...", StringComparison.Ordinal),
+                "超长截断到 MAX_BODY_CHARS 并加 ASCII 省略号（界面里不塞中文字符号）");
+            Check(CommentLedger.Summarize("") == "" && CommentLedger.Summarize(null) == "", "空正文/空值不抛");
+
+            // 读盘过滤：坏 bpId、重复、脏数据一行都不能让整栏消失
+            var dirty = new System.Collections.Generic.List<CommentLedger.Entry>
+            {
+                new CommentLedger.Entry { BpId = "not-a-bpid", Body = "x", At = now },
+                new CommentLedger.Entry { BpId = A, Body = "ok", At = now },
+                new CommentLedger.Entry { BpId = A, Body = "dup", At = now },
+                null,
+            };
+            var clean = CommentLedger.Sanitize(dirty);
+            Check(clean.Count == 1 && clean[0].BpId == A && clean[0].Body == "ok", "读盘：坏 id / 重复 / null 全部丢掉，好的一行留下");
+            Check(CommentLedger.Sanitize(null).Count == 0, "读盘：null 进 = 空列表出（不抛）");
+        }
+
+        // ---------------- v0.13.0 需求 10：仓库路径 → Worker 地址 ----------------
+
+        /// <summary>
+        /// <see cref="WorkerPathKit.Url"/> 是读侧兜底的唯一判据。这条映射写错**不会报错**，
+        /// 只是静默读不到（「包传上去了、点进去一片空」），所以逐形状钉死。
+        /// </summary>
+        private static void WorkerPaths(Action<bool, string> Check)
+        {
+            Console.WriteLine();
+            Console.WriteLine("[WorkerPathKit]");
+
+            const string Base = "https://bp.example.workers.dev";
+            string bp = "b11111111-1111-1111-1111-111111111111-0123456789abcdef";
+
+            Check(WorkerPathKit.Url("blob/0123456789abcdef.bin", Base) == Base + "/bp-blob?sha=0123456789abcdef",
+                "分节：blob/<sha16>.bin → /bp-blob?sha=");
+            Check(WorkerPathKit.Url("blueprints/0123456789abcdef/" + bp + "/meta.json", Base) == Base + "/bp-meta?bpId=" + bp,
+                "详情：blueprints/<作者>/<bpId>/meta.json → /bp-meta?bpId=");
+            string winPath = "blueprints" + (char)92 + "0123456789abcdef" + (char)92 + bp + (char)92 + "meta.json";
+            Check(WorkerPathKit.Url(winPath, Base) == Base + "/bp-meta?bpId=" + bp,
+                "反斜杠路径同样认（Windows 那边拼出来的形状）");
+            Check(WorkerPathKit.Url("/blob/0123456789abcdef.bin", Base) == Base + "/bp-blob?sha=0123456789abcdef",
+                "前导斜杠不影响");
+
+            Check(WorkerPathKit.Url("blob/../etc/passwd.bin", Base) == null, "越界：blob/../… 不转发");
+            Check(WorkerPathKit.Url("blob/0123456789abcde.bin", Base) == null, "分节名 15 位 = 不认（形状不符）");
+            Check(WorkerPathKit.Url("blob/0123456789ABCDEF.bin", Base) == null, "分节名大写 = 不认（与 Hash16 同口径）");
+            Check(WorkerPathKit.Url("blueprints/0123456789abcdef/" + bp + "/cover.svg", Base) == null,
+                "预览图不转发（Worker 那边按 bpId 存，与仓库路径对不上，不猜）");
+            Check(WorkerPathKit.Url("blueprints/ffffffffffffffff/" + bp + "/meta.json", Base) == null,
+                "作者段与 bpId 尾段不一致 → 不转发（路径本身是拼错的）");
+            Check(WorkerPathKit.Url("catalog/all/p1.json", Base) == null, "目录页不走 Worker（读侧仍是 CDN）");
+            Check(WorkerPathKit.Url("blob/0123456789abcdef.bin", "") == null, "没配 Worker 基址 = 不转发（没部署时零多余请求）");
+            Check(WorkerPathKit.Url("", Base) == null && WorkerPathKit.Url(null, Base) == null, "空路径不抛、不转发");
+            Check(WorkerPathKit.Url("blob/0123456789abcdef.bin", Base + "/") == Base + "/bp-blob?sha=0123456789abcdef",
+                "基址带尾斜杠也不会拼出双斜杠");
         }
 
         // ---------------- 登录态：R11「退出登录没真的退出」 ----------------
@@ -310,6 +408,81 @@ namespace BlueprintHub.Tests
                 e.Bezier[k * 3 + 2] = pz[k];
             }
             m.Edges.Add(e);
+        }
+
+        // ---------------- v0.13.0 需求 7：地形按区多边形裁剪（那条锯齿的修法） ----------------
+
+        /// <summary>
+        /// <see cref="VizSvg.ClipToRing"/> 的逐形状断言。
+        ///
+        /// 为什么单列一组：作者那句「区域边界的锯齿感太严重了」的修法就是它 —— 上一版只画「格心在区内」
+        /// 的整格，边界必然是一串 8m 台阶；裁剪之后边界才是区界本身。而裁剪写错的两种表现都很安静：
+        /// 「整块地不见了」（裁没了）或「区外也画出来了」（方向判反）。两种都只能靠断言抓。
+        /// </summary>
+        private static void Clip(Action<bool, string> Check)
+        {
+            Console.WriteLine();
+            Console.WriteLine("[ClipToRing]");
+
+            double[] outX = new double[12], outZ = new double[12];
+            // 区界：100×100 的正方形
+            double[] rx = { 0, 100, 100, 0 };
+            double[] rz = { 0, 0, 100, 100 };
+
+            // ① 完全在里：原样返回四边形，面积不变
+            double[] qx = { 20, 40, 40, 20 }, qz = { 20, 20, 40, 40 };
+            int n = VizSvg.ClipToRing(qx, qz, 4, rx, rz, outX, outZ);
+            Check(n == 4 && Math.Abs(Area(outX, outZ, n) - 400d) < 1e-6, "完全在区内：四边形原样保留（面积 400）");
+
+            // ② 完全在外：0 个顶点
+            double[] ox = { 200, 240, 240, 200 }, oz = { 200, 200, 240, 240 };
+            Check(VizSvg.ClipToRing(ox, oz, 4, rx, rz, outX, outZ) == 0, "完全在区外：一个顶点都不留");
+
+            // ③ 跨边界：一半在里一半在外 → 面积正好一半
+            double[] sx2 = { 80, 120, 120, 80 }, sz2 = { 20, 20, 40, 40 };
+            n = VizSvg.ClipToRing(sx2, sz2, 4, rx, rz, outX, outZ);
+            Check(n >= 3 && Math.Abs(Area(outX, outZ, n) - 400d) < 1e-6,
+                "跨边界：裁出来正好是被包住的那一半（面积 400，不是全有也不是全无）");
+
+            // ④ 环反向（顺时针）必须给同样的结果 —— 环向由鞋带公式判，调用方不用管
+            double[] rrx = { 0, 0, 100, 100 }, rrz = { 0, 100, 100, 0 };
+            n = VizSvg.ClipToRing(sx2, sz2, 4, rrx, rrz, outX, outZ);
+            Check(n >= 3 && Math.Abs(Area(outX, outZ, n) - 400d) < 1e-6, "环是顺时针也给同一块（方向无关）");
+
+            // ⑤ 退化输入：环点数不足 / 输出缓冲太小 —— 一律返回 0，绝不越界写
+            Check(VizSvg.ClipToRing(qx, qz, 4, new double[] { 0, 1 }, new double[] { 0, 1 }, outX, outZ) == 0,
+                "环只有两点 = 不裁（返回 0，不抛）");
+            double[] tinyX = new double[4], tinyZ = new double[4];
+            Check(VizSvg.ClipToRing(qx, qz, 4, rx, rz, tinyX, tinyZ) == 0, "输出缓冲太小 = 放弃这一格（宁缺不越界）");
+            Check(VizSvg.ClipToRing(null, null, 4, rx, rz, outX, outZ) == 0, "null 输入 = 0，不抛");
+
+            // ⑥ 凹多边形（L 形区）——**这一条是「只裁局部边」那个修法的验收**。
+            // L：底边整条 100×40，再往上是左侧 40×60 的竖条。旧版拿整条环跑 SH 时，
+            // 「底边的延长线」会把竖条上段（z>40）当成区外整块切掉 —— 地形上就是莫名其妙的空洞。
+            double[] lx = { 0, 100, 100, 40, 40, 0 };
+            double[] lz = { 0, 0, 40, 40, 100, 100 };
+            double[] notchX = { 10, 25, 25, 10 }, notchZ = { 60, 60, 75, 75 };   // 竖条上段、离所有边都远
+            n = VizSvg.ClipToRing(notchX, notchZ, 4, lx, lz, outX, outZ);
+            Check(n == 4 && Math.Abs(Area(outX, outZ, n) - 225d) < 1e-6,
+                "凹多边形：竖条上段那块**必须原样保留**（面积 225）—— 旧版会被远处的边误裁");
+            double[] outNotchX = { 60, 80, 80, 60 }, outNotchZ = { 60, 60, 80, 80 };   // 凹口里（真在区外）
+            Check(VizSvg.ClipToRing(outNotchX, outNotchZ, 4, lx, lz, outX, outZ) == 0,
+                "凹多边形：凹口里那块（真在区外）一个顶点都不留");
+            double[] bottomX = { 50, 70, 70, 50 }, bottomZ = { 10, 10, 30, 30 };      // 底边条里（真在区内）
+            n = VizSvg.ClipToRing(bottomX, bottomZ, 4, lx, lz, outX, outZ);
+            Check(n == 4 && Math.Abs(Area(outX, outZ, n) - 400d) < 1e-6, "凹多边形：底边条里那块原样保留");
+        }
+
+        /// <summary>鞋带公式（绝对值）。测试里只用来比面积，不参与生产逻辑。</summary>
+        private static double Area(double[] xs, double[] zs, int n)
+        {
+            double a = 0d;
+            for (int i = 0; i < n; i++)
+            {
+                int j = (i + 1) % n;
+                a += xs[i] * zs[j] - xs[j] * zs[i];
+            }
+            return Math.Abs(a) * 0.5d;
         }
 
         // ---------------- 选图收口：R12（白名单 / 去重 / 封顶） ----------------

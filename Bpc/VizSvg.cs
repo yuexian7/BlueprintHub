@@ -705,13 +705,22 @@ namespace BlueprintHub.Bpc
         }
 
         /// <summary>
-        /// 把多边形裁到区多边形里（Sutherland–Hodgman，纯 2D）。返回顶点数（小于 3 = 完全在外）。
+        /// 把多边形裁到区多边形里（纯 2D）。返回顶点数（小于 3 = 完全在外）。
         ///
         /// 为什么要它：上一版只画「格心在区内」的整格，边界必然是一串 8m 台阶 ——
         /// 作者说的「区域边界锯齿感非常像素风」就是它。裁剪之后边界是**区界本身**。
-        /// 纯函数、只吃数组，所以 tests/t3 能直接钉：方形裁三角、全在外、全在内、环反向也一样。
-        /// 输出缓冲要能放 12 个顶点（格子四边形被一个多边形裁，顶点数上界有限；再大就当失败返回 0，
-        /// 宁可少画一格也不越界）。
+        /// 纯函数、只吃数组，所以 tests/t3 能逐形状钉（见 [ClipToRing] 组）。
+        ///
+        /// <b>为什么不是「Sutherland–Hodgman 拿整条环跑一遍」</b>（第一版就是，被 t3 当场抓住）：
+        /// SH 的每个半平面是**无限大**的，遇到凹多边形（L 形区、带凹口的区界）时，
+        /// 远处的边会把**本来在区内**的那块也切掉 —— 表现是地形上出现莫名其妙的空洞。
+        /// 而一张 8m 见方的地形格，真正能切到它的只有**穿过它的那几条边界边**，
+        /// 所以这里只取局部边：先把四边形包围盒与每条环边做「段-矩形」粗筛。
+        ///
+        /// 三个分支（第三种是常态）：
+        ///  · 没有边穿过 ⇒ 整块要么全在里、要么全在外：用格心做一次射线法，直接二选一；
+        ///  · 有边穿过 ⇒ 只对这几条边跑 SH（这么小的范围里它们足以唯一确定边界形状）；
+        ///  · 输出缓冲放不下 / 裁完中心跑到区外 ⇒ 返回 0（宁可少画一格，也不越界写、不画错）。
         /// </summary>
         public static int ClipToRing(double[] polyX, double[] polyZ, int n,
             double[] ringX, double[] ringZ, double[] outX, double[] outZ)
@@ -720,12 +729,12 @@ namespace BlueprintHub.Bpc
             if (n < 3 || ringX.Length < 3 || ringZ.Length < 3) return 0;
             if (outX == null || outZ == null || outX.Length < 12 || outZ.Length < 12) return 0;
 
+            int rn = Math.Min(ringX.Length, ringZ.Length);
+            int count = Math.Min(n, 12);
             double[] aX = new double[12], aZ = new double[12];
             double[] bX = new double[12], bZ = new double[12];
-            int count = Math.Min(n, 12);
             for (int i = 0; i < count; i++) { aX[i] = polyX[i]; aZ[i] = polyZ[i]; }
 
-            int rn = Math.Min(ringX.Length, ringZ.Length);
             // 环向：鞋带面积为正 = 逆时针（CCW）；以下统一按「内侧在边的左手边」判，符号跟着环向走
             double area = 0d;
             for (int i = 0; i < rn; i++)
@@ -735,12 +744,45 @@ namespace BlueprintHub.Bpc
             }
             double sign = area >= 0d ? 1d : -1d;
 
+            double minX = double.MaxValue, maxX = double.MinValue, minZ = double.MaxValue, maxZ = double.MinValue;
+            for (int i = 0; i < count; i++)
+            {
+                if (aX[i] < minX) minX = aX[i];
+                if (aX[i] > maxX) maxX = aX[i];
+                if (aZ[i] < minZ) minZ = aZ[i];
+                if (aZ[i] > maxZ) maxZ = aZ[i];
+            }
+            const double Fit = 1e-6;
+
+            bool anyCross = false;
+            for (int e = 0; e < rn; e++)
+            {
+                double ax = ringX[e], az = ringZ[e];
+                double bx = ringX[(e + 1) % rn], bz = ringZ[(e + 1) % rn];
+                if ((ax < minX - Fit && bx < minX - Fit) || (ax > maxX + Fit && bx > maxX + Fit)) continue;
+                if ((az < minZ - Fit && bz < minZ - Fit) || (az > maxZ + Fit && bz > maxZ + Fit)) continue;
+                anyCross = true;
+                break;
+            }
+
+            if (!anyCross)
+            {
+                // 没有边穿过：整块在里还是在外的唯一判据 = 格心（与旧版 InsideQuads 同一口径）
+                double cx0 = (minX + maxX) * 0.5d, cz0 = (minZ + maxZ) * 0.5d;
+                if (!PointInRing(ringX, ringZ, rn, cx0, cz0)) return 0;
+                for (int i = 0; i < count; i++) { outX[i] = aX[i]; outZ[i] = aZ[i]; }
+                return count;
+            }
+
+            // 有边穿过：只对「可能穿过」的边跑 SH
             for (int e = 0; e < rn && count >= 3; e++)
             {
                 double ax = ringX[e], az = ringZ[e];
                 double bx = ringX[(e + 1) % rn], bz = ringZ[(e + 1) % rn];
-                double ex = bx - ax, ez = bz - az;
+                if ((ax < minX - Fit && bx < minX - Fit) || (ax > maxX + Fit && bx > maxX + Fit)) continue;
+                if ((az < minZ - Fit && bz < minZ - Fit) || (az > maxZ + Fit && bz > maxZ + Fit)) continue;
 
+                double ex = bx - ax, ez = bz - az;
                 int outN = 0;
                 for (int i = 0; i < count; i++)
                 {
@@ -771,8 +813,30 @@ namespace BlueprintHub.Bpc
                 for (int i = 0; i < count; i++) { aX[i] = bX[i]; aZ[i] = bZ[i]; }
             }
 
+            // 裁完再确认一次它确实落在区里（凹口那种「一条边切完还剩一块在外」的情形）
+            if (count >= 3)
+            {
+                double cx1 = 0d, cz1 = 0d;
+                for (int i = 0; i < count; i++) { cx1 += aX[i]; cz1 += aZ[i]; }
+                cx1 /= count; cz1 /= count;
+                if (!PointInRing(ringX, ringZ, rn, cx1, cz1)) return 0;
+            }
+
             for (int i = 0; i < count; i++) { outX[i] = aX[i]; outZ[i] = aZ[i]; }
             return count >= 3 ? count : 0;
+        }
+
+        /// <summary>射线法点在内（与旧版 Inside 同一实现，抽出来给裁剪用）。</summary>
+        private static bool PointInRing(double[] xs, double[] zs, int n, double x, double z)
+        {
+            bool inside = false;
+            for (int i = 0, j = n - 1; i < n; j = i++)
+            {
+                if (((zs[i] > z) != (zs[j] > z)) &&
+                    (x < (xs[j] - xs[i]) * (z - zs[i]) / (zs[j] - zs[i] + 1e-12) + xs[i]))
+                    inside = !inside;
+            }
+            return inside;
         }
 
         /// <summary>

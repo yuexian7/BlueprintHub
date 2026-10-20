@@ -302,18 +302,9 @@ namespace BlueprintHub.Platform
             try
             {
                 if (!Workshop.WorkshopWrite.Enabled) return null;
-                string url = null;
-                if (rel.StartsWith("blob/", StringComparison.Ordinal) && rel.EndsWith(".bin", StringComparison.Ordinal))
-                {
-                    string sha = rel.Substring(5, rel.Length - 9);
-                    if (IsHex16(sha)) url = Workshop.WorkshopWrite.BaseUrl + "/bp-blob?sha=" + sha;
-                }
-                else if (rel.StartsWith("blueprints/", StringComparison.Ordinal) && rel.EndsWith("/meta.json", StringComparison.Ordinal))
-                {
-                    string[] parts = rel.Split('/');
-                    if (parts.Length == 4 && Bpc.BlueprintId.IsValid(parts[2]))
-                        url = Workshop.WorkshopWrite.BaseUrl + "/bp-meta?bpId=" + parts[2];
-                }
+                // 路径 → 地址的映射是纯函数，放在 Bpc/WorkerPathKit（t3 逐条钉着）：
+                // 这里只负责「有地址就发一次请求」，映射规则一处都不重复。
+                string url = Bpc.WorkerPathKit.Url(rel, Workshop.WorkshopWrite.BaseUrl);
                 if (url == null) return null;
 
                 using (var cts = CancellationTokenSource.CreateLinkedTokenSource(token))
@@ -335,16 +326,6 @@ namespace BlueprintHub.Platform
             }
         }
 
-        private static bool IsHex16(string s)
-        {
-            if (string.IsNullOrEmpty(s) || s.Length != 16) return false;
-            for (int i = 0; i < s.Length; i++)
-            {
-                char c = s[i];
-                if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return false;
-            }
-            return true;
-        }
 
         /// <summary>
          /// 下载一个分节并**按文件名哈希复核**：镜像脏了宁可失败也不落缓存。

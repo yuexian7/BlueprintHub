@@ -25,8 +25,28 @@ const fmtBytes = (n: number): string => {
   return (n / 1048576).toFixed(2) + " MB";
 };
 
-const Row = ({ k, v }: { k: string; v: React.ReactNode }) => (
-  <div className="bph-drow2"><span className="bph-dk">{k}</span><span className="bph-dv">{v}</span></div>
+/**
+ * v0.12.0 需求 7：「很多地方一行的空间是很长很充足的，完全可以放两个属性，只显示一个属性太浪费了。」
+ *
+ * 做法：把基本信息那一叠拆成**两列一格**（`.bph-dfacts` 是一个 flex 行、每格宽 50%、内部再分「名 / 值」），
+ * 于是同一行并排放两个「名字 + 值」，竖向占用直接减半 —— 而这一屏最缺的就是竖向空间
+ * （详情页整页不许滚，左下那块要和封面、面积条、地形预览一起挤进 800rem 预算）。
+ *
+ * 为什么不用 CSS grid：Cohtml 2.2 对 grid 的支持没有凭据（官方 index.css 里一次都没用），
+ * 而 flex + 50% 宽度是它天天在用的写法。所以两列靠「flex-direction:row + flex:1 1 0」实现。
+ *
+ * 属性个数是奇数时最后一个自动占满整行（`bph-dfact-wide`）——
+ * 半格空着会让人以为「这里还有一个属性没加载出来」。
+ */
+const FactList = ({ rows, t }: { rows: { k: string; v: React.ReactNode }[]; t: Translate }) => (
+  <div className="bph-dfacts">
+    {rows.map((r, i) => (
+      <div key={i} className={"bph-dfact" + (i === rows.length - 1 && rows.length % 2 === 1 ? " bph-dfact-wide" : "")}>
+        <span className="bph-dfact-k">{r.k}</span>
+        <span className="bph-dfact-v">{r.v}</span>
+      </div>
+    ))}
+  </div>
 );
 
 const PlanCover = ({ it }: { it: ItemCard }) => {
@@ -387,26 +407,39 @@ export const DetailBody = ({ st, t }: { st: UiState; t: Translate }) => {
             v0.11.0 需求 4：「分节」那一整块撤了（五个内部节名与哈希对玩家没有决策价值）；
             资产清单留着：它回答「我要不要先装某个 MOD」，是决定套不套用的依据。 */}
         <div className="bph-dinfo">
-          <TerrainPreview d={d} t={t} />
           <div className="bph-dsec-h">{t("DETAIL_FACTS")}</div>
-          <Row k={t("DETAIL_DISTRICT")} v={d.districtName || "—"} />
-          <Row k={t("DETAIL_SIZE")} v={t("CARD_AREA", args)} />
-          <Row k={t("DETAIL_EXTENT")} v={Math.round(d.widthM || 0) + " × " + Math.round(d.depthM || 0) + " m"} />
-          {counts ? <>
-            <Row k={t("DETAIL_BUILDINGS")} v={String(counts.buildings)} />
-            <Row k={t("DETAIL_PROPS")} v={String(counts.props + counts.trees)} />
-            <Row k={t("DETAIL_ZONES")} v={String(counts.zones)} />
-            <Row k={t("DETAIL_ROADS")} v={String(counts.segments)} />
-          </> : null}
-          <Row k={t("DETAIL_BYTES")} v={fmtBytes(d.totalBytes || 0)} />
-          <Row k={t("DETAIL_CREATED")} v={d.createdAt || "—"} />
-          <Row k={t("DETAIL_UPDATED")} v={it.agoUnit ? t("AGO_" + it.agoUnit.toUpperCase(), { n: it.agoN }) : "—"} />
-          {/* 「要不要先装 MOD」是决定套不套用的依据，所以它留在基本信息这一叠里（需求 4 撤的是分节/哈希那一类）。
-              两句都说：缺 MOD 时讲缺几项，一样不缺时讲「全是原版资产」—— 只报坏消息会把「不需要任何东西」
-              这件好事说成沉默，玩家反而要去别处找答案。 */}
-          <Row k={t("DETAIL_NEEDS_MOD")} v={modded.length
-            ? t("APPLY_NEEDS_MOD", { n: String(modded.length) })
-            : t("APPLY_VANILLA")} />
+          {/* v0.12.0 需求 7：这一叠改成**两列一格**（一行放两个属性），竖向占用减半。
+              顺序有意排过：同类的挨着 —— 名字/面积、范围/楼数、道具/分区、路段/体积、
+              创建/更新，最后「要不要装 MOD」自己占满一整行（它是最长的一句，半格会被压断行）。
+
+              v0.12.0 补：**属性排在晕渲图前面**。原来晕渲图在最上面，它是一张定高 96rem 的图，
+              一进来就把这一屏的可见高度吃掉一半 —— 属性被挤到滚动区底下，玩家得先滚一下才看得见
+              「这块地多大、几栋楼」。数字是决策依据，图是锦上添花，所以数字在前、图在后。 */}
+          <FactList t={t} rows={[
+            { k: t("DETAIL_DISTRICT"), v: d.districtName || "—" },
+            { k: t("DETAIL_SIZE"), v: t("CARD_AREA", args) },
+            { k: t("DETAIL_EXTENT"), v: Math.round(d.widthM || 0) + " × " + Math.round(d.depthM || 0) + " m" },
+            ...(counts ? [
+              { k: t("DETAIL_BUILDINGS"), v: String(counts.buildings) },
+              { k: t("DETAIL_PROPS"), v: String(counts.props + counts.trees) },
+              { k: t("DETAIL_ZONES"), v: String(counts.zones) },
+              { k: t("DETAIL_ROADS"), v: String(counts.segments) },
+            ] : []),
+            { k: t("DETAIL_BYTES"), v: fmtBytes(d.totalBytes || 0) },
+            { k: t("DETAIL_CREATED"), v: d.createdAt || "—" },
+            { k: t("DETAIL_UPDATED"), v: it.agoUnit ? t("AGO_" + it.agoUnit.toUpperCase(), { n: it.agoN }) : "—" },
+            // 「要不要先装 MOD」是决定套不套用的依据，所以它留在基本信息这一叠里（需求 4 撤的是分节/哈希那一类）。
+            // 两句都说：缺 MOD 时讲缺几项，一样不缺时讲「全是原版资产」—— 只报坏消息会把「不需要任何东西」
+            // 这件好事说成沉默，玩家反而要去别处找答案。
+            { k: t("DETAIL_NEEDS_MOD"), v: modded.length
+                ? t("APPLY_NEEDS_MOD", { n: String(modded.length) })
+                : t("APPLY_VANILLA") },
+          ]} />
+
+          {/* 晕渲图排在属性之后（理由见上）。它是「这块地长什么样」的一眼印象，
+              96rem 定高，player 想看地形就往这里看；但它不该挡在数字前面。 */}
+          <div className="bph-terr-gap" />
+          <TerrainPreview d={d} t={t} />
 
           {/* 资产清单留着（需求 4 点名「保留 assets 与路网名」）：它回答的是「我要不要先装某个 MOD」，
               是决定套不套用的依据，不是装饰。v0.11.0 只把上面那块「分节」撤了 ——

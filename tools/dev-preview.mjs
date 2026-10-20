@@ -262,6 +262,8 @@ const session = {
   actionRow: true,
   // 需求 6：左栏最下面那颗 —— 列表数据源是工坊还是本机已下载
   lib: false,
+  // v0.12.0 需求 2（作者追加）：第三个数据源 = 草稿箱。与 lib 互斥（C# 那边进一个清另一个）
+  drafts: false,
   view: "list",                       // list | detail | profile | upload
   authorId: "0f1e2d3c4b5a6978",       // 16 位作者键：个人页用它挑「我发布的」，与真机同一形状
   // 0.6.0：昵称三态。0.8.0 需求 8 之后署名**必须是英文起头的 ASCII**（头像取首字母），
@@ -371,9 +373,26 @@ async function buildState() {
   advanceApply();                      // 套用的 busy→done 按「出一次状态走一格」推进（见 advanceApply 的注释）
   const src = await getSource(session.demo);
   // 需求 6：同一个左栏、同一套筛选，数据源可以是工坊目录，也可以是**本机已下载**。
-  // 与 C# 一样：两条列表过同一条筛排算式，不会出现「工坊页能筛、本机页筛不动」。
+  // v0.12.0 需求 2：第三个数据源 = 草稿箱（ProfileService.Rows 那份，drafts 目录扫出来的）。
+  // 与 C# 一样：三条列表过同一条筛排算式，不会出现「工坊页能筛、本机页筛不动」。
   const libOn = !!session.lib;
+  const draftsOn = !!session.drafts;
   let pool = libOn ? src.items.filter((x) => session.downloaded.has(x.id)) : [...src.items];
+  if (draftsOn) {
+    // 草稿箱：卡片形状与工坊条目一致，所以从 savedDrafts 那一份拼出 ListItem。
+    // 没有面积（草稿只记 u），面积档按最小档给（卡片只拿它挑文案），
+    // 封面用 drafts 那份 coui 地址（与 C# 的 ProfileService.StageCover 同形）。
+    pool = draftRows().map((d) => ({
+      id: d.bpId, name: d.name, authorName: session.nick,
+      categories: d.category ? [d.category] : [],
+      areaClass: "small", areaM2: 0, u: d.areaU || 0, tiles: 0,
+      downloads: 0, hotTotal: 0, hotWeekly: 0,
+      updatedAt: d.createdAt, createdAt: d.createdAt,
+      desc: d.desc || "", assetCount: 0,
+      coverUrl: d.cover || "",
+      coverRepoPath: "",
+    }));
+  }
   const libTotal = pool.length;
   if (session.category) pool = pool.filter((x) => (x.categories || []).includes(session.category));
   if (session.area !== "all") pool = pool.filter((x) => x.areaClass === session.area);
@@ -412,6 +431,8 @@ async function buildState() {
   let status = session.forceStatus || (total === 0 ? (src.index && src.index.total === 0 ? "empty" : "noresult") : "ready");
   // 需求 6：本机库是空的 ≠ 工坊是空的 —— C# 给的状态字面量是 "library"，说的话与引导的下一步都不一样
   if (libOn && !session.forceStatus && libTotal === 0) status = "library";
+  // v0.12.0 需求 2：草稿箱空着又是另一句（三个池子三句话，别混用）
+  if (draftsOn && !session.forceStatus && libTotal === 0) status = "drafts";
   if (status === "error") session.forceStatus = "";   // 一次性的：点重试就恢复
   return {
     seq: Date.now(), visible: !session.closed, opacity: session.opacity, lang: session.lang,
@@ -426,6 +447,8 @@ async function buildState() {
     cellM: String(U_EDGE_M), tileU: tileUValue(),
     // 需求 6：这一屏的数据源（前端据此把左栏最下面那颗写成「返回社区工坊」还是「已下载的蓝图」）
     lib: libOn,
+    // v0.12.0 需求 2：草稿箱那一屏（前端把左栏第二颗写成「草稿箱」选中态）
+    drafts: draftsOn,
     // 顶栏那颗按钮 = 个人资料（需求 8：**这一层没有 avatar 这个字段了**，头像是署名首字母画出来的）
     account: { loggedIn: session.loggedIn, author: session.nick, authorId: session.authorId },
     // 需求 1/2：两条腿各自回执。没挂上时主面板出兜底入口；并进删除那一排时我们那条 section 不送数据
@@ -492,21 +515,20 @@ function ringOf(index) {
  *
  * 台子里没有模组在跑、也没有游戏画面可截，所以给一张**形状对得上**的替身图，
  * 要看的是「图铺满那块 845×520 的框、换一幅真的换了一张、manual 那一态两颗按钮出得来」。
- * 拍摄与落盘那条路（Workshop/DistrictShot.cs）全是游戏类型，只能实机验；
- * 但它那条「重开表单不许再拍 / 手动态不许被抢走」的判据剥成了 Bpc/ShotGate.cs，tests/t3 钉着。
+ * 这张图是 **VizSvg 画出来的 SVG**（v0.12.0 需求 6：截图路线整条退场），
+ * 判据从「要不要重拍」变成「这块地有没有画过」（Workshop/VizRender.Ensure 的 ForRing + State 两格），
+ * t3 的 [VizSvg] 一组钉渲染器本身，这里只钉界面表现。
  *
- * 五个态与 C# 的 DistrictShot.State 一字不差：none / wait / ready / **failed** / manual
- * （台子以前写的是 "fail"，界面按 C# 的字面量判，所以那边是什么这里就得是什么）。
- * 文件名也照那边：`shot-<种子 x8 位十六进制>`（DistrictShot 的第 390 行），
+ * 四个态与 C# 的 VizRender.State 一字不差：none / wait / ready / failed。
+ * **manual 这一态没了**（那是截图路线的「自动拍不成、镜头留给玩家」，矢量图不会拍不成）。
+ * 文件名照 C# 那个形状：`viz-<版次>-<区指纹>.svg`（VizRender 的第 ~107 行），
  * 台子给的是替身 SVG，扩展名留着 .svg 才能被浏览器按图片渲染。
- *
- * ?viz=manual 这一态是作者点名的兜底路径（自动拍不成 → 镜头留给玩家自己拍 + 两颗按钮）。
  */
 function vizPayload() {
   const st = session.vizState || "ready";
   if (st !== "ready") return { url: "", state: st, seed: session.vizSeed };
-  const hex = (session.vizSeed >>> 0).toString(16).padStart(8, "0");
-  return { url: `coui://blueprinthubcovers/shot-${hex}.svg`, state: "ready", seed: session.vizSeed };
+  // 版次固定 1、区指纹给个确定值（真机是那块地多边形的指纹，这里取个常数即可复现）
+  return { url: `coui://blueprinthubcovers/viz-1-1234.svg`, state: "ready", seed: session.vizSeed };
 }
 
 /**
@@ -834,6 +856,8 @@ async function onCmd(raw) {
   // v0.10.0 需求 13 / 审查 C2：详情页那颗 = **进本机库那一屏**（数据源 + 视图两条一起动，不 toggle）。
   // 与 C# 的 OpenLibrary 一一对应；还留在列表页的人点左栏那颗才是上面那条 toggle。
   else if (kind === "libgo") { session.lib = true; session.view = "list"; session.page = 1; session.detail = { open: false, loading: false, error: "", bpId: "" }; }
+  // v0.12.0 需求 2：左栏第二颗「草稿箱」。与 libgo 同构：不 toggle、进那一屏、两个本机池子互斥。
+  else if (kind === "draftsgo") { session.drafts = true; session.lib = false; session.view = "list"; session.page = 1; session.detail = { open: false, loading: false, error: "", bpId: "" }; }
   // 0.5.0 需求 7：点卡片 = 进详情页。真实现里 C# 会去拉 blueprints/<作者>/<bpId>/meta.json；
   // 预览台用「一次状态刷新 = 一格」的口径模拟在飞状态（?detailbusy=1 时先显示加载态，好截图）。
   else if (kind === "detail") {
@@ -844,7 +868,15 @@ async function onCmd(raw) {
   }
   // 需求 4：已登录时点右上角那颗 = 进**模组自己的**个人页（真实现不再打平台账号页）
   else if (kind === "profile") { session.view = "profile"; }
-  else if (kind === "back") { session.view = "list"; session.confirm = EMPTY_CONFIRM; session.detail = { open: false, loading: false, error: "", bpId: "" }; }
+  else if (kind === "back") {
+    session.view = "list";
+    session.confirm = EMPTY_CONFIRM;
+    session.detail = { open: false, loading: false, error: "", bpId: "" };
+    // v0.12.0：回首页 = 回**工坊**那一屏，两个本机池子（已下载 / 草稿箱）都退出来
+    // —— 与 C# 的 GoList 同一口径（那边 m_Lib / m_Drafts 一起清）。
+    session.lib = false;
+    session.drafts = false;
+  }
   // 需求 2/3：那颗按钮把人带进上传视图；带 bpId = 「编辑」那一张（草稿或我自己发的蓝图）
   else if (kind === "upform") openUpload(arg);
   // 需求 8/9：顶栏那颗按钮。预览台不能真登录（也不该真登录），点一下只把登录态翻面 ——
@@ -1874,13 +1906,19 @@ const server = http.createServer((req, res) => {
     // 真的那个窗口画不画得出来仍然只有实机能答。
     session.dialog = Math.max(0, Math.min(12, Number(g("dialog", "0")) || 0));
     session.dialogFail = g("dialogfail", "") === "1";
-    // 0.9.0 需求 10：左边那块 3D 面貌图的另外几态。?viz=none|wait|fail；
+    // 0.9.0 需求 10：左边那块 3D 面貌图的另外几态。?viz=none|wait|failed；
     // ?vizseed=N 换一幅（对应那颗「换一幅」按钮）
     const vz = g("viz", "ready");
-    // 五态与 C# 的 DistrictShot.State 逐字符一致：none / wait / ready / failed / manual。
-    // 台子以前叫 "fail"：那边发的是 "failed"，界面按 C# 的字面量判 → 那一态永远拍不到。
-    session.vizState = ["none", "wait", "failed", "manual"].includes(vz) ? vz : "ready";
+    // 四态与 C# 的 VizRender.State 逐字符一致：none / wait / ready / failed。
+    // （台子以前叫 "fail"：那边发的是 "failed"，界面按 C# 的字面量判 → 那一态永远拍不到。）
+    // v0.12.0 需求 6：manual 这一态随截图路线退场，台子也不收它了 ——
+    // 收了而界面不画，等于在台子里养一个线上不存在的分支（下一版有人照它写界面就错了）。
+    session.vizState = ["none", "wait", "failed"].includes(vz) ? vz : "ready";
     session.vizSeed = Math.max(1, parseInt(g("vizseed", "1"), 10) || 1);
+    // v0.12.0 需求 2（作者追加）：左栏那颗「草稿箱」= 第三个数据源（与 lib 互斥）。
+    // ?draftsgo=1 直接停在草稿箱那一屏，让断言能测它（?drafts=N 是「造 N 张草稿」，两回事）。
+    session.drafts = url.searchParams.get("draftsgo") === "1";
+    if (session.drafts) session.lib = false;
     // v0.11.0 需求 2/3：写入通道那一关的两面 + 评论区那一块。
     //   ?write=1        = 配了 Worker（界面才画点赞与评论）
     //   ?liked=1        = 这台机器给「详情页正在看的那张」点过赞
@@ -1935,9 +1973,17 @@ const server = http.createServer((req, res) => {
     // 名字一样图就一样，截图才可重复比对；界面拿的是 coui:// 地址，这条与真机同形。
     if (host === "blueprinthubcovers") {
       const name = seg[seg.length - 1] || "cover";
-      // shot-<seed>.svg = 左边那块实拍图的替身（v0.11.0 需求 6：真机是 DistrictShot 落的 PNG，
-      // 台子没法截游戏画面，给一张同尺寸的 SVG；viz- 那个前缀跟着 SVG 渲染一起退役）。
-      if (/^shot-/.test(name) || /^viz-/.test(name)) return send(vizSvg(name), MIME[".svg"]);
+      // v0.12.0 需求 6：面貌图现在是**真渲染器**画出来的 SVG（Bpc/VizSvg），
+      // 台子不该再给一张「假装是 3D 图」的替身 —— 那样截图与断言都验不到真东西。
+      // tools/fixtures/viz-real.svg 是 `dotnet run --project tests/t3 -c Release -- --viz <dir>`
+      // 产出的**真实**结果（同一份夹具、同一个种子）。找不到那份夹具时退回旧的等距替身（离线也能跑）。
+      if (/^viz-/.test(name)) {
+        const fx = path.join(ROOT, "tools", "fixtures", "viz-real.svg");
+        if (fs.existsSync(fx)) return send(fs.readFileSync(fx), MIME[".svg"]);
+        return send(vizSvg(name), MIME[".svg"]);
+      }
+      // shot-<seed>.svg = 截图路线留下的替身（v0.11.0）。那条路已经退场，这里只为老链接不 404 保留。
+      if (/^shot-/.test(name)) return send(vizSvg(name), MIME[".svg"]);
       let h = 2166136261;
       for (let i = 0; i < name.length; i++) { h ^= name.charCodeAt(i); h = Math.imul(h, 16777619); }
       const hue = Math.abs(h) % 360;

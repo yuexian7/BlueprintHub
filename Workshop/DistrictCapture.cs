@@ -101,6 +101,8 @@ namespace BlueprintHub.Workshop
                 };
 
                 if (hasTerrain) SampleTerrain(c, box, terrain, r);
+                // v0.12.0 需求 6：真实水深（与地形同栅格）。失败只记 missing，不影响蓝图生成。
+                Safe(r, "water", delegate { SampleWater(w, c, r); });
                 CollectNets(w, em, box, c, r);
                 CollectObjects(w, em, box, c, r);
                 CollectZones(w, em, box, c, r);
@@ -189,6 +191,92 @@ namespace BlueprintHub.Workshop
                 }
             }
             catch (Exception ex) { r.Missing.Add("terrain:" + ex.GetType().Name); }
+        }
+
+        /// <summary>
+        /// v0.12.0 需求 6：把**真实水深**采到与地形同一条栅格上（作者点名要河流）。
+        ///
+        /// 0.10.0/0.11.0 的记录里写着「WaterSystem 没有只读水面高度入口，只能按地形洼地猜」——
+        /// 那句是错的。反编译证据：`Game.Simulation.WaterSystem` 有
+        /// <c>GetDepths(out JobHandle deps)</c>（fullasm/Game.Simulation/WaterSystem.cs:758），
+        /// 返回 <c>m_depthsReader.WaterSurfaceCPUArray</c>，也就是 **CPU 侧的
+        /// NativeArray&lt;SurfaceWater&gt;**；<c>SurfaceWater</c> 的第一个字段就是 <c>float m_Depth</c>。
+        /// 另有一条 <c>GetSurfaceData(out deps)</c> 给出同一份数据带的 resolution/scale/offset。
+        ///
+        /// 为什么宁可用 GetDepths 也不用 GetSurfaceData：
+        ///  · 它直接给「扁平数组 + 我们自己的栅格」，不必再去解释分辨率与缩放；
+        ///  · 它是**只读视图**（我们只读，不写），符合「绝不改玩家存档」的硬规则。
+        /// 两者都可能返回「还没建好」的空数组（刚读档那一帧），所以外面套 Safe + 失败只记 missing，
+        /// 绝不让整个采集因为水面而失败 —— 没有水也要能生成蓝图。
+        /// </summary>
+        private static void SampleWater(World w, CaptureModel c, Result r)
+        {
+            if (c.TerrainNx < 1 || c.TerrainNy < 1) { r.Missing.Add("water:no-grid"); return; }
+            c.WaterDepthCm.Clear();
+            c.HasWater = false;
+            try
+            {
+                Game.Simulation.WaterSystem ws =
+                    w.GetOrCreateSystemManaged<Game.Simulation.WaterSystem>();
+                if (ws == null) { r.Missing.Add("water:no-system"); return; }
+
+                JobHandle deps;
+                Unity.Collections.NativeArray<Game.Simulation.SurfaceWater> depths = ws.GetDepths(out deps);
+                if (!depths.IsCreated || depths.Length == 0) { r.Missing.Add("water:not-ready"); return; }
+                deps.Complete();      // 读之前必须等写入完成（这是 JobWriters，不是我们自己的 job）
+
+                // 水面栅格的分辨率与地形栅格**不一样**（水是 GPU 侧的固定格，地形是我们的 u 格），
+                // 所以要把每个地形格映射到水面格上取一个值。水面的覆盖范围是世界坐标轴对齐的，
+                // 用它的 resolution/scale/offset 反解下标；越界（区外缘）一律当干地。
+                WaterSurfaceData<Game.Simulation.SurfaceWater> surf = ws.GetSurfaceData(out deps);
+                deps.Complete();
+                bool hasSurf = surf.isCreated && surf.hasDepths;
+                int wx = hasSurf ? surf.resolution.x : 0;
+                int wz = hasSurf ? surf.resolution.z : 0;
+                float sx = hasSurf ? surf.scale.x : 1f;
+                float sz = hasSurf ? surf.scale.z : 1f;
+                float ox = hasSurf ? surf.offset.x : 0f;
+                float oz = hasSurf ? surf.offset.z : 0f;
+
+                for (int j = 0; j < c.TerrainNy; j++)
+                {
+                    double wzWorld = c.TerrainOriginZ + j * c.TerrainStepM;
+                    for (int i = 0; i < c.TerrainNx; i++)
+                    {
+                        double wxWorld = c.TerrainOriginX + i * c.TerrainStepM;
+                        double depth = 0d;
+                        if (hasSurf && wx > 0 && wz > 0)
+                        {
+                            // 世界 → 水面格下标（scale = 一格多少米）
+                            int gi = (int)Math.Floor((wxWorld - ox) / Math.Max(0.001f, sx));
+                            int gj = (int)Math.Floor((wzWorld - oz) / Math.Max(0.001f, sz));
+                            if (gi >= 0 && gi < wx && gj >= 0 && gj < wz)
+                            {
+                                int idx = gj * wx + gi;
+                                if (idx >= 0 && idx < depths.Length)
+                                {
+                                    try { depth = depths[idx].m_Depth; }
+                                    catch (Exception) { depth = 0d; }
+                                }
+                            }
+                        }
+                        // 厘米量化（与地形同一个函数）：负水深（水面低于地面）与 0 都当干地
+                        short cm = depth > 0.01d
+                            ? CatalogKit.QuantizeCm16(depth)
+                            : (short)0;
+                        if (cm > 0) c.HasWater = true;
+                        c.WaterDepthCm.Add(cm);
+                    }
+                }
+                if (!c.HasWater) c.WaterDepthCm.Clear();   // 一块干地就不占内存
+            }
+            catch (Exception ex)
+            {
+                // 水面拿不到不影响蓝图本身：只记一笔，渲染侧按无水处理
+                c.WaterDepthCm.Clear();
+                c.HasWater = false;
+                r.Missing.Add("water:" + ex.GetType().Name);
+            }
         }
 
         // ---------------- 路网 ----------------
@@ -551,6 +639,30 @@ namespace BlueprintHub.Workshop
 
             int idx = r.Model.Asset(type, name, kind, modId, modName);
             if (idx == CaptureModel.NOT_FOUND) r.Missing.Add("asset-table-full");
+
+            // v0.12.0 需求 6：路网资产把**真实宽度**带给渲染侧（作者点名「道路宽度、桥梁跟游戏实际要一样」）。
+            // 出处 Game.Prefabs.NetGeometryData（ilspycmd 实测本机 Game.dll）：
+            //   m_DefaultWidth / m_ElevatedWidth / m_Flags（RaisedIsElevated = 0x20）。
+            // 只对 kind=="net" 读：别类 prefab 上没有这个组件，问了也是白问。
+            // 读不到就留 0（渲染侧退回按比例估计），绝不让宽度读失败影响采集。
+            if (idx >= 0 && kind == "net")
+            {
+                try
+                {
+                    if (em.HasComponent<Game.Prefabs.NetGeometryData>(prefab))
+                    {
+                        Game.Prefabs.NetGeometryData ng =
+                            em.GetComponentData<Game.Prefabs.NetGeometryData>(prefab);
+                        if (ng.m_DefaultWidth > 0.1f && ng.m_DefaultWidth < 200f)
+                            r.Model.Assets[idx].NetWidthM = ng.m_DefaultWidth;
+                        if (ng.m_ElevatedWidth > 0.1f && ng.m_ElevatedWidth < 200f)
+                            r.Model.Assets[idx].NetElevatedWidthM = ng.m_ElevatedWidth;
+                        r.Model.Assets[idx].NetSupportsBridge =
+                            (ng.m_Flags & Game.Net.GeometryFlags.RaisedIsElevated) != 0;
+                    }
+                }
+                catch (Exception) { /* 宽度读不到 → 留 0 = 未知，渲染侧按比例估计 */ }
+            }
             return idx;
         }
 

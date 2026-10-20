@@ -41,6 +41,10 @@ namespace BlueprintHub.Platform
         /// <summary>文件类型那一栏的字面：**只写格式名，不写句子**（PNG / JPEG 是术语词，任何语言的 Windows 都这么叫）。</summary>
         private const string FILTER_IMAGES = "PNG / JPEG (*.png;*.jpg;*.jpeg)|*.png;*.jpg;*.jpeg";
 
+        /// <summary>同一条过滤条件拆成两段，给 <see cref="ExplorerDialog"/>（它要 name / spec 分开传）。</summary>
+        private const string FILTER_NAME = "PNG / JPEG (*.png;*.jpg;*.jpeg)";
+        private const string FILTER_SPEC = "*.png;*.jpg;*.jpeg";
+
         private static readonly object s_Gate = new object();
         private static bool s_Busy;               // 有一条对话框在飞：不叠第二颗
         private static string[] s_Result;         // null = 取消/失败；数组 = 选中的（可能为空）
@@ -138,9 +142,36 @@ namespace BlueprintHub.Platform
             }
         }
 
-        /// <summary>STA 线程上的本体。返回 null = 失败/取消。</summary>
+        /// <summary>
+        /// STA 线程上的本体。返回 null = 失败/取消。
+        ///
+        /// v0.12.0 需求 5：**先走真正的资源管理器对话框**（<see cref="ExplorerDialog"/>，Vista 起的
+        /// IFileDialog），它画出来才是带左侧「此电脑」导航栏、地址栏、搜索框的那一套；
+        /// 只有在它整条路不可用时才退回下面这个 WinForms 版本 ——
+        /// 本机游戏目录里那份 System.Windows.Forms 是 Mono 版，它画的是 Vista 之前的**老式小窗口**
+        /// （作者实机看到的就是那个，原话「你打开的不知道是什么玩意」）。
+        /// 退路留着是为了「一颗点了什么都没发生的按钮」永远不出现：旧窗口丑，但能选文件。
+        /// </summary>
         private static string[] PickOnSta(string initialDir, int max, out string usedDir)
         {
+            // ---- 首选：资源管理器式对话框 ----
+            try
+            {
+                string used;
+                string[] got = ExplorerDialog.Show(initialDir, FILTER_NAME, FILTER_SPEC, max, out used);
+                if (got != null)
+                {
+                    usedDir = used;
+                    return got;     // 空数组 = 玩家取消，这也是有效结果，不要再退回去弹第二个窗口
+                }
+                // null = 这条路整个不可用 → 往下走 WinForms
+            }
+            catch (Exception ex)
+            {
+                BlueprintHubMod.log.Warn("资源管理器对话框不可用，退回旧式：" + ex.GetType().Name);
+            }
+
+            // ---- 退路：WinForms 那份（Mono 版画的是老式窗口，但能选文件）----
             usedDir = string.Empty;
             using (var dlg = new System.Windows.Forms.OpenFileDialog())
             {

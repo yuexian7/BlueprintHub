@@ -192,16 +192,17 @@ export interface DistrictOption { i: number; name: string; areaU: number; picked
 /**
  * 0.9.0 需求 10 → **v0.11.0 需求 6**：左边那块大图 = 游戏画面的**斜拍实拍**（不再是 SVG 渲染）。
  *
- * 只有一个 url —— 界面显示的与「用这一张当封面」收成封面的，是**同一份 PNG 文件**
- * （C# 侧 Workshop/DistrictShot 落一份盘，两头都指它，一个字节都不转）。
+ * 只有一个 url —— 界面显示的与「直接用3D矢量图」收成封面的，是**同一份 SVG 文件**
+ * （C# 侧 Workshop/VizRender 落一份盘，两头都指它，一个字节都不转）。
  *
- * state 是英文键不是句子：`none` 没选区 / `wait` 正在拍 / `ready` / `manual` 自动拍不成、
- * 镜头已就位让玩家自己拍（那两态界面要亮「用这一张 / 放弃」两颗）/ `failed`。
+ * state 是英文键不是句子：`none` 没选区 / `wait` 正在生成 / `ready` / `failed`（画不出来，可重试）。
+ * v0.12.0 需求 6 去掉了 `manual` —— 那是截图路线的「自动拍不成、镜头留给玩家」，
+ * 矢量图不会拍不成，所以那个态连同两颗兜底按钮一起退场。
  * seed 挂在 <img> 上当 cache-buster —— 同名文件换了内容，浏览器不会自动重取。
  */
 export interface VizState {
   url: string;
-  state: "" | "none" | "wait" | "ready" | "manual" | "failed" | string;
+  state: "" | "none" | "wait" | "ready" | "failed" | string;
   seed: number;
 }
 
@@ -295,6 +296,8 @@ export interface UiState {
   hooks?: { districtSection: boolean; actionRow: boolean };
   /** 需求 6：列表的数据源可以是工坊，也可以是本机已下载 */
   lib?: boolean;
+  /** v0.12.0 需求 2：第三个数据源 = 本机草稿箱（首页左下角那颗）。与 lib 互斥 */
+  drafts?: boolean;
   /** 需求 1/2：当前选中的是不是市辖区、它叫什么、多大（那颗按钮与面积数字都画在删除那一排里） */
   district?: { selected: boolean; name: string; areaU: number };
   /** 需求 9：二次确认那一层（现在只有登出用） */

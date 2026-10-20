@@ -125,8 +125,9 @@ const SHOTS = [
   { name: "56-comments-empty", q: "?view=detail&demo=24&write=1&posts=0", note: "需求 3：没人评论时那句是「占个楼」，不是空白", budget: 4600 },
   { name: "57-comments-loading", q: "?view=detail&demo=24&write=1&posts=0&postloading=1", note: "需求 3：服务端那份还没读回来时说「在读」，不冒充零条", budget: 4600 },
   { name: "58-comments-off", q: "?view=detail&demo=24&posts=5", note: "需求 2/3 的开关：没部署 Worker 时这两块整块不出现", budget: 4600 },
-  // 需求 6：拍不成那一态 —— 作者点名的兜底路径（镜头留给玩家）
-  { name: "59-shot-manual", q: "?view=upload&logged=1&viz=manual", note: "需求 6：自动拍不成 → 相机停在斜俯视交给玩家，两颗按钮（用这一张 / 放弃）", budget: 4600 },
+  // v0.12.0 需求 6：手动态退场了（矢量图不会「拍不成」），这一格改拍**画不出来**那一态：
+  // 没有相机可交，只有一句实话 + 一颗重试。这是替代原来那两颗按钮的东西。
+  { name: "59-viz-failed", q: "?view=upload&logged=1&viz=failed", note: "需求 6：图画不出来 → 一句实话 + 一颗重试（手动态已退场）", budget: 4600 },
   // 需求 8：表单铺满那一栏（「太窄」只能靠看图复核，verify-ui 已经量过宽度）
   { name: "60-up-input", q: "?view=upload&logged=1&demo=24&act=geom:.bph-up-right", note: "需求 8：名称/简介输入框吃满右栏（627rem），不再挤在左边一小截", budget: 5200 },
   { name: "61-shot-drag", q: "?view=upload&logged=1&fresh=1&dialog=4&act=clickN:.bph-shot-add=2;wait:900", note: "需求 8：四张截图 + 左右移那两颗（拖动没有静态画面，靠那两颗与高亮边框）", budget: 5200 },

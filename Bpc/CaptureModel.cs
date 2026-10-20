@@ -36,6 +36,27 @@ namespace BlueprintHub.Bpc
         public double TerrainStepM = CatalogKit.CELL_EDGE_M;
         public readonly List<short> TerrainDeltasCm = new List<short>();   // nx*ny，行主序（沿 z 逐行）
 
+        // ---- 水面（v0.12.0 需求 6）----
+        /// <summary>
+        /// 每个地形格的水深（厘米），与 <see cref="TerrainDeltasCm"/> **同一条栅格**、同一个下标。
+        /// 0 = 干地。
+        ///
+        /// 0.10.0/0.11.0 两版都写着「WaterSystem 没有只读的水面高度入口，只能按地形洼地猜」，
+        /// 于是那两版干脆不画水 —— 作者这一版点名要「河流」。查反编译发现那句结论是**错的**：
+        /// <c>Game.Simulation.WaterSystem</c> 有 <c>GetDepths(out JobHandle)</c> 与
+        /// <c>GetSurfaceData(out JobHandle)</c>，返回的是 **CPU 侧的 NativeArray&lt;SurfaceWater&gt;**
+        /// （`research/dumps-apply/fullasm/Game.Simulation/WaterSystem.cs:758` 起），
+        /// 而 <c>SurfaceWater</c> 的第一个字段就是 <c>float m_Depth</c>
+        /// （同目录 SurfaceWater.cs）。所以真实水深拿得到，不需要猜。
+        ///
+        /// 只给渲染用，**不进 BPC1 编码**（与 SizeXM/SizeZM/HeightM 同一口径）——
+        /// 分节哈希与跨玩家一致性都不受影响。
+        /// </summary>
+        public readonly List<short> WaterDepthCm = new List<short>();
+
+        /// <summary>这套栅格里有没有一格是水（false ⇒ 渲染侧整层跳过，省一堆判断）。</summary>
+        public bool HasWater;
+
         // ---- 资产表：blob 记录里的 asset 字段就是它的下标 ----
         public readonly List<CaptureAsset> Assets = new List<CaptureAsset>();
         private readonly Dictionary<string, int> m_AssetIndex = new Dictionary<string, int>(StringComparer.Ordinal);
@@ -171,6 +192,17 @@ namespace BlueprintHub.Bpc
         public string Kind;          // net / building / prop / tree / zone / areaStyle / other
         public int ModId;            // 0 = 原版资产（人人可套）
         public string ModName;
+
+        // ---- v0.12.0 需求 6：路网资产的**真实几何**（只给渲染用，不进 BPC1 编码）----
+        // 出处：Game.Prefabs.NetGeometryData（ilspycmd 实测，本机 Game.dll）
+        //   public float m_DefaultWidth;    // 地面道路的实际总宽（米，含车道与两侧人行道）
+        //   public float m_ElevatedWidth;   // 高架/桥梁的实际总宽（米）
+        //   public GeometryFlags m_Flags;   // RaisedIsElevated=0x20 / LoweredIsTunnel=0x10 等
+        // 0 = 不是路网资产，或没读到 —— 渲染侧退回按比例估计（但绝不再按「线段长度」猜，
+        // 那是 0.11.0 及以前那套的错：一条短的城市主干道会被画得比长的小巷还细）。
+        public double NetWidthM;         // m_DefaultWidth
+        public double NetElevatedWidthM; // m_ElevatedWidth
+        public bool NetSupportsBridge;   // m_Flags 含 RaisedIsElevated
     }
 
     public sealed class CaptureNode

@@ -326,11 +326,16 @@ namespace BlueprintHub.Workshop
         }
 
         /// <summary>
-        /// 把「实拍面貌图」那张 PNG 收成封面（0.9.0 需求 10 的「和3D面貌图一样」，v0.11.0 需求 6 换成实拍）。
+        /// 把「面貌图」那张收成封面（0.9.0 需求 10 的「和3D面貌图一样」，作者 v0.12.0 改叫「直接用3D矢量图」）。
         ///
-        /// 与 <see cref="AddShot"/> 同一条白名单（png/jpg/jpeg），所以这条就是 AddShot(cover) 的语义 ——
-        /// 但**不走 AddShot**：那条按 Thumbs.Count 排名字，封面那张要的是固定的 -cover 名（草稿目录与
-        /// 仓库 preview/cover.png 都认这个名字）。v0.11.0 起源文件本身就是 PNG，不再有任何 SVG 分支。
+        /// v0.12.0 需求 6：来源文件现在是 **.svg**（矢量渲染），不再是 .png（实拍截图）。
+        /// 所以这里必须**按来源文件的真实扩展名**落副本：
+        ///  · 以前写死 ".png"，接上 SVG 之后会把一份 XML 文本命名成 .png ——
+        ///    Cohtml 拿到 coui://…cover.png 会当 PNG 解，解不开就是一块碎图（而且提交时 CRC 也对不上）；
+        ///  · 封面白名单因此要放行 svg（见 MAX_COVER_BYTES 上方那条注释与 ShotPickKit）。
+        ///
+        /// 与 <see cref="AddShot"/> 同一条语义，但**不走 AddShot**：那条按 Thumbs.Count 排名字，
+        /// 封面这张要的是固定的 -cover 名（草稿目录与仓库 preview/ 都认这个名字）。
         /// </summary>
         /// <returns>空串 = 成功；否则是原因键（与 AddShot 同一套，界面按它说人话）</returns>
         public static string SetCoverFromShot(string pngPath)
@@ -341,13 +346,18 @@ namespace BlueprintHub.Workshop
                 if (string.IsNullOrEmpty(pngPath) || !File.Exists(pngPath)) return "bad-file";
                 FileInfo fi = new FileInfo(pngPath);
                 if (fi.Length <= 0L) return "bad-file";
-                // 上限仍按封面那张算：一张 845×520 的实拍 PNG 正常 300~900 KB，
-                // 真超了说明玩家的游戏分辨率出图太大，宁可退回去也不把一份巨大的文件写进草稿
+                // 上限仍按封面那张算：SVG 正常 400~900 KB（几十万个多边形），
+                // 真超了宁可退回去，也不把一份巨大的文件写进草稿
                 if (fi.Length > MAX_COVER_BYTES) { ShotError = "too-big"; return "too-big"; }
+
+                // 扩展名按来源文件取（v0.12.0：来源是 .svg）。写死 .png 会让 Cohtml 拿 PNG 解码器
+                // 去解一段 XML 文本 —— 结果是封面碎图，而提交时的 CRC 还会对不上。
+                string ext = (Path.GetExtension(pngPath) ?? string.Empty).ToLowerInvariant();
+                if (ext != ".svg" && ext != ".png" && ext != ".jpg" && ext != ".jpeg") ext = ".png";
 
                 LocalLibrary.EnsureDirs();
                 string id = string.IsNullOrEmpty(EditBpId) ? "form" : LocalLibrary.SafeSegment(EditBpId);
-                string name = "shot-" + id + "-cover.png";
+                string name = "shot-" + id + "-cover" + ext;
                 string dst = Path.Combine(LocalLibrary.TempDir, name);
                 if (File.Exists(dst)) { try { File.Delete(dst); } catch (Exception) { } }
                 File.Copy(pngPath, dst, true);
@@ -356,7 +366,7 @@ namespace BlueprintHub.Workshop
                 CoverShot = new Shot
                 {
                     File = dst,
-                    Ext = ".png",
+                    Ext = ext,
                     Bytes = fi.Length,
                     Url = "coui://" + LocalLibrary.CoverHost + "/" + name,
                 };
@@ -902,7 +912,7 @@ namespace BlueprintHub.Workshop
             try
             {
                 LocalLibrary.EnsureDirs();
-                string file = Path.Combine(LocalLibrary.StateDir, "author.json");
+                string file = LocalLibrary.AuthorFile;      // v0.12.0：路径的唯一出处（退出登录删的也是这一份）
                 string text = LocalLibrary.ReadText(file);
                 if (!string.IsNullOrEmpty(text))
                 {

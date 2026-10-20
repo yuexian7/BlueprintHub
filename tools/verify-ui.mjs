@@ -36,7 +36,9 @@ const CASES = [
     // 8 行类型各一个色点。0.9.0 需求 1：最下面那颗「已下载的蓝图」不再是类型行的形状了
     // （改成正经按钮：图标 + 居中文字 + 底色描边），所以这里从 9 回到 8。
     // 注意别数 "bph-lib"：它是 "bph-lib-t" 的前缀，会被数两遍 —— 数那个唯一的子元素类名。
-    counts: [["bph-cat-dot", 8], ["bph-lib-t", 1]],
+    // v0.12.0 需求 2：左栏最下面现在是**两颗**（「已下载的蓝图」+「草稿箱」），
+    // 所以 bph-lib-t 从 1 变成 2。两颗同构（同一个类、同一个形状），这正是作者要的「参考已下载的蓝图界面」。
+    counts: [["bph-cat-dot", 8], ["bph-lib-t", 2]],
     not: ["bph-cat bph-lib"],
   },
   { name: "选中类型才出定义（需求 9）", q: "?cat=transit", has: ["bph-side-desc", "以客运设施、货运设施、大型立交或复杂路网组成的区域"], counts: [["bph-side-desc", 1]] },
@@ -139,42 +141,39 @@ const CASES = [
     has: ["bph-up-viz"], not: ["正在拍照"], budget: 4600,
   },
   {
-    name: "还在拍的时候说实话，不留一块空白（0.9.0 需求 10）", q: "?view=upload&logged=1&viz=wait",
-    has: ["bph-up-viz-wait", "正在拍照"], not: ["bph-up-viz-regen"],
+    name: "还在画的时候说实话，不留一块空白（v0.12.0 需求 6）", q: "?view=upload&logged=1&viz=wait",
+    // v0.12.0：措辞从「正在拍照」改成「正在生成」（矢量渲染，不是拍）。
+    // 这一态仍然**不给**「换一张」：图还没出来，给它也没有意义（按下只会再排一次）。
+    has: ["bph-up-viz-wait", "正在生成"], not: ["bph-up-viz-regen"],
   },
   {
-    name: "没选区时那一块给一句人话（0.9.0 需求 10）", q: "?view=upload&logged=1&viz=none",
+    name: "没选区时那一块给一句人话（v0.12.0 需求 6）", q: "?view=upload&logged=1&viz=none",
     has: ["bph-up-viz-wait", "先选一块市辖区"], not: ["bph-up-viz-regen"],
   },
   {
-    // v0.11.0 需求 6 作者点名的兜底路径：自动拍不成 → 镜头停在斜俯视位置，玩家自己转、自己按。
-    // 那一格只出两颗按钮（用这一张 / 放弃）；那颗「换一张」不许出现 —— 自动路径正在让位给玩家。
-    // 注意 not 里不能写「用左边那张当封面」：那颗按钮在这一屏**永远渲染**（图没出来时是 disabled 态，
-    // 句子还在），断言要判的是手动那一态多出来的两颗，不是它少了什么。
-    name: "自动拍不成时把相机交给玩家，并给「用这一张 / 放弃」（v0.11.0 需求 6）", q: "?view=upload&logged=1&viz=manual",
-    has: ["bph-up-viz-manual", "bph-up-viz-acts", "用这一张", "放弃", "自动拍摄没成功"],
-    not: ["bph-up-viz-regen", "SHOT_USE", "VIZ_MANUAL"],
-  },
-  {
-    // 按「用这一张」之后那一格从手动态变成出图态（真机 = 拍下来 + 镜头交还；台子里 = 换成 ready）
-    name: "按下「用这一张」之后图落进来、相机还回来（v0.11.0 需求 6）",
-    q: "?view=upload&logged=1&viz=manual&act=click:.bph-up-viz-acts .bph-btn-main;wait:600",
-    has: ["bph-up-viz"], not: ["bph-up-viz-manual"], budget: 5200,
+    // v0.12.0 需求 6：**手动态整条退场**（矢量图不会「拍不成」）。
+    // 这是这一版删掉的东西，所以这里反过来钉「它不许再回来」：
+    //   · 台子就算按 ?viz=manual 递手动态，也会被归一成 ready（C# 那边这个态不存在了）；
+    //   · 界面因此永远不画「用这一张 / 放弃」那两颗，也不说「自动拍摄没成功」。
+    name: "手动态整条退场：不再有「用这一张 / 放弃」（v0.12.0 需求 6）", q: "?view=upload&logged=1&viz=manual",
+    has: ["bph-up-viz"],
+    not: ["bph-up-viz-manual", "bph-up-viz-acts", "用这一张", "自动拍摄没成功"],
   },
   {
     // 图没出来时那颗按钮必须**看起来**就是按不了的：这一屏里唯一的 disabled 元素就是它
     // （发布那颗有 logged=1，所以不是），且写明原因 —— 不给一颗按了没反应的按钮
-    name: "图没出来时「用左边那张当封面」按不了（0.9.0 需求 10 → v0.11.0 需求 6）", q: "?view=upload&logged=1&viz=wait",
-    has: ["用左边那张当封面", "disabled"], counts: [["bph-shot-add-viz", 1]],
+    // v0.12.0：按钮上的句子从「用左边那张当封面」改成「直接用3D矢量图」（作者点名改的名）。
+    name: "图没出来时「直接用3D矢量图」按不了（v0.12.0 需求 6）", q: "?view=upload&logged=1&viz=wait",
+    has: ["直接用3D矢量图", "disabled"], counts: [["bph-shot-add-viz", 1]],
     not: ["bph-up-viz-regen"],
   },
   {
-    // 「用左边那张」按下去之后，封面格里的 <img src> 与左边那张**同一个地址**
+    // 「直接用3D矢量图」按下去之后，封面格里的 <img src> 与左边那张**同一个地址**
     // （数法：class="bph-shot" 才是一张封面卡；"bph-shot" 光数前缀会连 bar/add/x 一起数进去）
-    // v0.11.0 需求 6：文件名跟着那边一起改了 —— 台子给的是 shot-<种子 8 位十六进制>，
-    // 与 DistrictShot 落进临时目录的那个名字逐字符相同（那边是 .png，台子里换成同尺寸的 SVG 替身）。
-    name: "图出来了「用左边那张」就能按，且封面用的就是左边那张（0.9.0 需求 10 → v0.11.0 需求 6）", q: "?view=upload&logged=1&coverviz=1",
-    has: ["bph-up-viz", "用左边那张当封面", "封面", "shot-00000001"], not: ["选择封面"],
+    // v0.12.0：文件名是 viz-<版>-<区指纹>.svg（台子给的是 viz-1-1234.svg）——
+    // 与 VizRender 落进临时目录的那个名字同构（那边多了版次与区指纹，这里给个确定的替身）。
+    name: "图出来了「直接用3D矢量图」就能按，且封面用的就是左边那张（v0.12.0 需求 6）", q: "?view=upload&logged=1&coverviz=1",
+    has: ["bph-up-viz", "直接用3D矢量图", "封面", "viz-1-1234"], not: ["选择封面"],
     counts: [['class="bph-shot"', 1]], budget: 3200,
   },
   { name: "那一屏没有「蓝图已生成」那种常驻状态（0.8.0 需求 2）", q: "?view=upload&uphase=done", not: ["正在采集", "bph-done", "bph-path"] },
@@ -196,7 +195,8 @@ const CASES = [
     // 数法要说清：verify 的 counts 是**子串计数**，所以数带引号的那个尾巴 ——
     // "bph-shot-add" 是 "bph-shot-add-viz" 的前缀，光数前缀会把那颗算两遍。
     name: "封面与截图是两个独立的收件口（0.8.0 需求 5）", q: "?view=upload&logged=1",
-    has: ["选择封面", "选择截图", "用左边那张当封面"],
+    // v0.12.0：第三颗的句子改成「直接用3D矢量图」（原来叫「用左边那张当封面」）。
+    has: ["选择封面", "选择截图", "直接用3D矢量图"],
     counts: [['bph-shot-add"', 2], ['bph-shot-add-viz"', 1], ['class="bph-shots"', 2]],
   },
   {
@@ -291,6 +291,28 @@ const CASES = [
     name: "库里也能按类型与面积筛（0.8.0 需求 6）", q: "?lib=1&demo=24&dl=demo-3-park,demo-10-park,demo-0-residential&cat=park",
     counts: [["bph-card", 2]], has: ["共 2 张"],
   },
+  // ---------------- v0.12.0 需求 2（作者追加）：草稿箱搬到首页左下角 ----------------
+  // 三件事要一起钉：① 左栏**两颗**本机入口（已下载 + 草稿箱）；
+  // ② 点草稿箱那颗真的进那一屏（不是只换数据源）；
+  // ③ 那一屏的卡片、筛选、分页复用同一套（所以断言可以只数卡片、只数空态文案）。
+  {
+    name: "左栏两颗本机入口并排（v0.12.0 需求 2）", q: "?demo=24&lib=1",
+    has: ["bph-lib-t", "返回社区工坊", "草稿箱"],
+    counts: [["bph-lib-t", 2], ["bph-lib-on", 1]], budget: 4600,
+  },
+  {
+    name: "点草稿箱那颗真的进那一屏（v0.12.0 需求 2）",
+    q: "?demo=24&draftsgo=1&drafts=3",
+    has: ["bph-lib-t", "草稿箱", "Draft 1 Riverside"],
+    counts: [["bph-lib-on", 1], ["bph-card", 3]], budget: 4600,
+  },
+  {
+    // 空箱那句话与空库那句话**不能一样**（三个池子三句话：草稿箱 / 已下载 / 工坊）。
+    // 这条是作者点名的「草稿箱入口要能进去」的另一半：进去了也得告诉他下一步该干什么。
+    name: "草稿箱空着说的话不一样（v0.12.0 需求 2）", q: "?demo=24&draftsgo=1",
+    has: ["草稿箱还是空的", "保存至草稿箱"],
+    not: ["这台机器还没下载过蓝图", "工坊还没有蓝图"], budget: 4600,
+  },
 
   // ---------------- 0.8.0 需求 11：下载 / 套用 / 撤销 ----------------
   { name: "点卡片进详情（需求 7）", q: "?demo=24&act=clickN:.bph-card=0;wait:600", has: ["bph-detail", "构成", "放进你的城市"], budget: 4200 },
@@ -320,6 +342,19 @@ const CASES = [
     has: ["FIT[.bph-detail] over=0", "FIT[.bph-dleft] over=0", "FIT[.bph-dright] over=0"], budget: 5600,
   },
   { name: "详情页带地形晕渲预览（0.5.5 需求 5）", q: "?view=detail&demo=24", has: ["bph-terr-svg", "地形晕渲预览", "高程"], not: ["TERRAIN_"] },
+  // ---------------- v0.12.0 需求 7：一行放两个属性 ----------------
+  // 作者原话：「很多地方一行的空间是很长很充足的，完全可以放两个属性，只显示一个属性太浪费了。」
+  // 判据要**量**：一行的两个格各占约一半宽（(左列内宽 − padding) / 2），
+  // 所以量 .bph-dfact 的 width，两个数应该相等且明显小于 .bph-dinfo 的宽。
+  // 光判「有 bph-dfact 这个类」是不够的 —— 那只能证明代码跑了，证不了「真的一行两个」。
+  {
+    name: "基本信息一行两个属性（v0.12.0 需求 7）",
+    q: "?view=detail&demo=24&did=demo-0-residential&act=geom:.bph-dinfo;geom:.bph-dfact",
+    has: ["bph-dfacts", "bph-dfact-k", "bph-dfact-v"],
+    // .bph-dinfo 那一行量的是容器宽；.bph-dfact 量的是「每格宽 / 每行几个」
+    // （geom 的 rows/perRow 是按子元素实际排布算的，列容器里就是每行几个格）
+    counts: [["bph-dfact-wide", 1]], budget: 4600,
+  },
   { name: "地形预览是等距 3D 块（0.9.0 需求 7）", q: "?view=detail&demo=24", has: ["polygon", "bph-terr-svg"], counts: [["bph-terr-svg", 1]] },
   // v0.11.0 需求 4：详情页右下角那颗「返回」撤了（顶栏右上角本来就有，两个出口做同一件事）。
   // 所以这一条改成点**顶栏**那颗：它现在是玩家唯一的退路，必须钉得住；
@@ -517,19 +552,19 @@ const CASES = [
   // ---------------- v0.10.0 需求 15 → v0.11.0 需求 6：实拍图不自动重拍 ----------------
   {
     // 作者点名「渲染后不要自动重新渲染」「草稿箱点击不重新生成」。
-    // 判据用种子：同一块地重开上传视图，图上挂的文件名必须还是同一颗。
-    // v0.11.0 需求 6 之后那个名字是 shot-<种子 8 位十六进制>（= DistrictShot 落盘那个文件的名字形状），
-    // 种子 2 → shot-00000002。cache-buster 也跟着换成「换个方位重拍」的表现。
-    name: "同一块地重开上传视图 = 实拍图不重拍（需求 15 → v0.11.0 需求 6）",
+    // 判据用种子：同一块地重开上传视图，图上挂的 cache-buster 必须还是同一颗。
+    // v0.12.0 需求 6：文件名从 shot-<种子> 变成 viz-<版>-<区指纹>，而**种子现在只当 cache-buster**
+    // （视角与窗灯由它挑，地形/水/路一个字都不改），所以判据改成看 ?s=N 那一位。
+    name: "同一块地重开上传视图 = 图不重画（需求 15 → v0.12.0 需求 6）",
     q: "?dpanel=1&logged=1&fresh=1&vizseed=2&act=click:.bph-act-btn;wait:700;clickN:.bph-form-foot .bph-btn=0;wait:600;click:.bph-act-btn;wait:700",
-    has: ["shot-00000002", "bph-up-canvas"], not: ["shot-00000003"], budget: 7000,
+    has: ["viz-1-1234.svg?s=2", "bph-up-canvas"], not: ["?s=3"], budget: 7000,
   },
   {
-    // 反面对照：**换了区**就必须重拍（种子换掉），否则「按需」会变成「永远不更新」。
+    // 反面对照：**换了区**就必须重画（种子换掉），否则「按需」会变成「永远不更新」。
     // 「换一张」那颗按钮走的是另一条命令（vizregen），那边永远换种子，不受这条影响。
-    name: "换一块地才重拍实拍图（需求 15 的另一半 → v0.11.0 需求 6）",
+    name: "换一块地才重画图（需求 15 的另一半 → v0.12.0 需求 6）",
     q: "?view=upload&logged=1&fresh=1&vizseed=2&act=click:.bph-dpick .bph-btn;wait:400;clickN:.bph-dpick-item=1;wait:700",
-    has: ["shot-00000003", "旧城中心"], not: ["shot-00000002"], budget: 6200,
+    has: ["viz-1-1234.svg?s=3", "旧城中心"], not: ["?s=2"], budget: 6200,
   },
 
   // ---------------- v0.10.0 需求 10：蓝图名默认跟着区域名称 ----------------

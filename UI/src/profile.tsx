@@ -119,18 +119,24 @@ export const ProfileBody = ({ st, t }: { st: UiState; t: Translate }) => {
   return (
     <div className="bph-profile">
       <div className="bph-p-head">
-        {/* 需求 8：头像 = 纯色底 + 署名首字母大写。平台头像不再取，所有玩家的头像由同一个算法画出来 */}
-        <div className="bph-p-ava" style={{ background: avatarColor(nick || acc?.authorId || "") }}>
-          <span>{(nick || acc?.authorId || "?").substr(0, 1).toUpperCase()}</span>
+        {/* 需求 8：头像 = 纯色底 + 署名首字母大写。平台头像不再取，所有玩家的头像由同一个算法画出来。
+            v0.12.0 需求 2：**没登录就没有身份**（作者原话「退出登录后就没有个人数据了」）——
+            头像的色底与首字母都不许再取 nick / authorId 之类的旧值，一律画默认那个问号。
+            以前这里 `nick || acc?.authorId || "?"` 一路兜下去，退出登录之后盘上那份 author.json
+            虽然还在缓存里，头像就照着它把首字母画了出来 —— 那就是玩家看到的「退了还留着」。 */}
+        <div className="bph-p-ava" style={{ background: avatarColor(signed ? (nick || acc?.authorId || "") : "") }}>
+          <span>{signed ? (nick || acc?.authorId || "?").substr(0, 1).toUpperCase() : "?"}</span>
         </div>
         <div className="bph-p-id">
           {signed
             ? <NickRow t={t} nick={nick} editing={editing} draft={draft} setDraft={setDraft} setEditing={setEditing} save={save} />
-            : <div className="bph-p-name">{nick || t("ANONYMOUS")}</div>}
-          {/* 需求 10：用户ID 的标签与值同一排（标签在左、值紧跟），不再各占一行 */}
-          <div className="bph-p-key">{t("PROFILE_KEY")}<span className="bph-p-mono">{acc?.authorId || "—"}</span></div>
+            : <div className="bph-p-name">{t("PROFILE_NOT_SIGNED_IN")}</div>}
+          {/* 需求 10：用户ID 的标签与值同一排（标签在左、值紧跟），不再各占一行。
+              v0.12.0 需求 2：这一行也是**账号数据**（那串 id 就是「我本机的身份」），
+              未登录时整行不出现 —— 留着它就是「退了还留着一串个人数据」。 */}
+          {signed ? <div className="bph-p-key">{t("PROFILE_KEY")}<span className="bph-p-mono">{acc?.authorId || "—"}</span></div> : null}
           {!signed
-            ? <div className="bph-p-server bph-p-dim"><span>{t("PROFILE_NOT_SIGNED_IN")}</span></div>
+            ? <div className="bph-p-server bph-p-dim"><span>{t("PROFILE_NEED_LOGIN")}</span></div>
             : server && server === nick
               ? <div className="bph-p-server bph-p-server-ok"><span>{t("NICK_SERVER_OK", { name: server })}</span></div>
               : server

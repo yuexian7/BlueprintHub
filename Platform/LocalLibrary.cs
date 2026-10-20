@@ -44,6 +44,36 @@ namespace BlueprintHub.Platform
         /// <summary>0.8.0 需求 4：本机套用次数（state/applies.json，蓝图 ID → 次数）。只在本机，不外发。</summary>
         public static string AppliesFile { get { return Path.Combine(StateDir, "applies.json"); } }
 
+        // ---- v0.12.0 需求 2：退出登录要删掉的那三份「身份文件」的路径集中在这里 ----
+        // 为什么要提到 LocalLibrary 来：它们原来是在 UploadService / 别处用字符串拼的（"author.json"
+        // 散在两三个地方），退出登录那条路要删的正是同一批文件 —— 路径写在两个地方迟早会漂。
+        // 这三个属性是**唯一的出处**，读写与删除都用它们。
+
+        /// <summary>本机生效的署名（state/author.json）。退出登录要删。</summary>
+        public static string AuthorFile { get { return Path.Combine(StateDir, "author.json"); } }
+
+        /// <summary>待发布档的昵称（state/nickname-pending.json）。退出登录要删。</summary>
+        public static string NicknamePendingFile { get { return Path.Combine(StateDir, "nickname-pending.json"); } }
+
+        /// <summary>本机点赞记录（state/votes.json，只在没有 Worker 时当本地兜底）。退出登录要删。</summary>
+        public static string VotesFile { get { return Path.Combine(StateDir, "votes.json"); } }
+
+        /// <summary>删一个文件，不存在不算错。退出登录那条路逐份调用（删不掉一份不拦下一份）。</summary>
+        public static bool DeleteQuiet(string file)
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(file) || !File.Exists(file)) return false;
+                File.Delete(file);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                BlueprintHubMod.log.Warn("delete " + Path.GetFileName(file) + ": " + ex.GetType().Name);
+                return false;
+            }
+        }
+
         /// <summary>每张已下载蓝图的一个目录：meta.json + 五个分节 + 封面。</summary>
         public static string ContentOf(string bpId) { return Path.Combine(ContentDir, SafeSegment(bpId)); }
 

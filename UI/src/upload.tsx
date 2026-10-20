@@ -56,39 +56,34 @@ function shotErrSlug(err: string): string {
 const VizCanvas = (p: { uv: UploadViewState }) => {
   const t = useT();
   const v = p.uv.viz || { url: "", state: "none", seed: 0 };
-  // 临时目录里那份 PNG 可能在新请求发出时被收走（DistrictShot.PruneOld），
+  // 临时目录里那份 SVG 可能在新请求发出时被收走（VizRender.PruneOld），
   // 若 <img> 恰好还在加载就 404 —— 不能留一块碎图，退回占位面板并保留「换一幅」重试。
   const [broken, setBroken] = React.useState(false);
   React.useEffect(() => { setBroken(false); }, [v.url, v.seed]);
   const ready = v.state === "ready" && !!v.url && !broken;
-  const manual = v.state === "manual";
+  // v0.12.0 需求 6：手动拍摄那一整套（manual 态 + 「用这一张 / 放弃」两颗按钮）随截图路线退场了。
+  // 矢量图不会「拍不成」—— 只有「还没算好」与「算好了」两种，所以这里不再有第三个分支。
   return (
     <div className="bph-up-canvas">
       {ready
         ? <>
           <img className="bph-up-viz" src={v.url + "?s=" + v.seed} alt=""
             title={t("VIZ_TITLE")} onError={() => setBroken(true)} />
-          {/* 「换一幅」：C# 里换一个方位角（每次 +72°）再截一张。玩家感知不到镜头动过 ——
-              挪相机与还原在同一个帧内完成，屏幕上什么都不曾发生（见 DistrictShot.Shoot 的注释）。 */}
+          {/* 「换一幅」：换一颗种子重画 —— 地形/水/路一个字都不改，只换视角与窗灯
+              （同一块地反复进出不重画，判据在 VizRender.Ensure）。 */}
           <button type="button" className="bph-up-viz-regen" title={t("VIZ_REGEN")}
             onClick={() => cmd("vizregen")}>
             <IconRefresh size={13} />
           </button>
         </>
-        : <div className={"bph-up-viz-wait" + (manual ? " bph-up-viz-manual" : "")}>
-          <span>{manual ? t("VIZ_MANUAL") : v.state === "wait" ? t("VIZ_WAIT") : t("VIZ_NONE")}</span>
-          {manual
-            // 手动态那两颗：作者的兜底路径。镜头此刻已经停在斜拍位置上，玩家自己转到满意为止。
-            ? <div className="bph-up-viz-acts">
-              <button type="button" className="bph-btn bph-btn-main" title={t("SHOT_USE_TIP")}
-                onClick={() => cmd("shotmanual")}>
-                <span>{t("SHOT_USE")}</span></button>
-              <button type="button" className="bph-btn" title={t("SHOT_DISCARD_TIP")}
-                onClick={() => cmd("shotdrop")}>
-                <span>{t("SHOT_DISCARD")}</span></button>
-            </div>
-            : null}
-          {broken || (!manual && v.state === "failed")
+        : <div className="bph-up-viz-wait">
+          {/* 三态各有各的话，别再退回一句「正在生成」：
+              none = 还没选区（C# 那边 ring 为空 ⇒ 根本没有图要画）；
+              failed = 画不出来（刚读档/区退化），给一颗重试；
+              其余 = 正在画。 */}
+          <span>{v.state === "none" || v.state === "" ? t("VIZ_NONE")
+            : v.state === "failed" ? t("VIZ_FAILED") : t("VIZ_WAIT")}</span>
+          {v.state === "failed"
             ? <button type="button" className="bph-up-viz-regen" title={t("VIZ_REGEN")}
               onClick={() => cmd("vizregen")}>
               <IconRefresh size={13} />

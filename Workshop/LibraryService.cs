@@ -56,6 +56,20 @@ namespace BlueprintHub.Workshop
         private static int s_gen;
         private static CancellationTokenSource s_cts;
 
+        /// <summary>
+        /// v0.12.0 需求 1：**本轮会话里删掉的那些 bpId**。
+        ///
+        /// 只把 Remove 改成同步落盘还不够：删除之前可能已经有一条 <see cref="Load"/> 排在线程池上
+        /// （PrepareLibrary 每次进「已下载」都排一条），它读的是**旧文件**，跑完就会把刚删的那一行
+        /// 从内存里复活 —— 而且是永久复活，因为文件那时已经是新的了。
+        /// 所以删除时记一笔墓碑，<see cref="Load"/> 落地前统一过滤掉。
+        ///
+        /// 为什么墓碑只在内存里、不写盘：它描述的是「这一次运行里被删掉的」，重启之后文件就是真值
+        /// （文件里已经没有那一行了），没有必要多一份会过期的持久态。
+        /// 为什么只增不清：一台机器的「已下载」里被删掉的条目数最多是它下载过的数量，一个字符串集合而已。
+        /// </summary>
+        private static readonly HashSet<string> s_removed = new HashSet<string>(StringComparer.Ordinal);
+
         /// <summary>按下载时间从新到旧。</summary>
         public static List<Row> Rows { get { lock (s_gate) return s_rows; } }
 
@@ -105,8 +119,21 @@ namespace BlueprintHub.Workshop
                 }
             }
             catch (Exception ex) { BlueprintHubMod.log.Warn("library load: " + ex.GetType().Name); }
+            // v0.12.0 需求 1：把本轮已经删掉的条目滤掉 —— 这条 Load 可能是**删除之前**就排上队的那一条，
+            // 它读到的文件还是旧的。不滤的话内存里那一行会复活，而且文件已是新的、再也不会被自然清掉。
+            int wiped = 0;
+            lock (s_gate)
+            {
+                if (s_removed.Count > 0)
+                {
+                    int before = rows.Count;
+                    rows.RemoveAll(r => r == null || s_removed.Contains(r.BpId));
+                    wiped = before - rows.Count;
+                }
+            }
             Sort(rows);
             lock (s_gate) s_rows = rows;
+            if (wiped > 0) BlueprintHubMod.log.Info("读盘时滤掉本轮已删除的 " + wiped + " 张（旧快照回放）");
             if (rows.Count > 0) BlueprintHubMod.log.Info("已下载的蓝图：" + rows.Count + " 张");
         }
 
@@ -346,6 +373,9 @@ namespace BlueprintHub.Workshop
                 };
                 lock (s_gate)
                 {
+                    // v0.12.0 需求 1：重新下载同一张 = 玩家反悔了，墓碑必须撤销 ——
+                    // 不撤的话这张蓝图会被 Load 永久滤掉，玩家下了却永远看不到它。
+                    s_removed.Remove(bpId);
                     s_rows.RemoveAll(r => r == null || r.BpId == bpId);
                     s_rows.Insert(0, row);
                     while (s_rows.Count > MAX_ROWS)
@@ -397,9 +427,20 @@ namespace BlueprintHub.Workshop
             if (string.IsNullOrEmpty(bpId) || !BlueprintId.IsValid(bpId)) return "bad-id";
             Row row = Find(bpId);
             if (row == null) return "not-found";
-            lock (s_gate) s_rows.RemoveAll(r => r == null || r.BpId == bpId);
+            lock (s_gate)
+            {
+                s_removed.Add(bpId);                 // 墓碑先记：之后任何一条 Load 都不许把它带回来
+                s_rows.RemoveAll(r => r == null || r.BpId == bpId);
+            }
             TryClean(LocalLibrary.ContentOf(bpId));
-            SaveAsync();
+            // v0.12.0 需求 1 的根因：这里原来是 SaveAsync()（丢给线程池）+ 调用方紧接着
+            // PrepareLibrary(true) → RefreshFromDisk() → 又一个线程池任务 Load()。
+            // **两条任务之间没有任何先后关系**，Load() 先跑到就直接把刚删掉的那一行从
+            // 还没被覆盖的 library.json 里读回来 —— 玩家看到的就是「删了还在」。
+            // 正解：删除这条路径**同步**落盘。账本只有几百字节，删一次是一次点击，写一趟磁盘
+            // 完全无感；而异步省下的那点时间换来的是「删不掉」这种最伤人的 bug。
+            // 之后任何一次 Load()（不管是本类还是别处触发的）读到的都已经是不含这一行的那份文件。
+            Save();
             BlueprintHubMod.log.Info("已下载副本已删除：" + bpId);
             return string.Empty;
         }

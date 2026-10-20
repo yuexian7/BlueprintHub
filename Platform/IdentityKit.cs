@@ -19,6 +19,14 @@ namespace BlueprintHub.Platform
     {
         private static string s_Cached;
 
+        /// <summary>
+        /// v0.12.0 需求 2：让缓存作废，下一次 <see cref="PlayerKey"/> 重新从平台算一遍。
+        /// 退出登录时必须调 —— 本机作者键是 <c>userSpecificPath</c> 的哈希，平台退出之后那条路径会变，
+        /// 不重算的话「我发布的」还按旧 id 匹配，玩家会看到自己的卡片仍挂着「我的」标签，
+        /// 那正是作者说的「退出登录还是留着登录的信息」。
+        /// </summary>
+        public static void InvalidatePlayerKey() { s_Cached = null; }
+
         public static string PlayerKey()
         {
             if (!string.IsNullOrEmpty(s_Cached)) return s_Cached;

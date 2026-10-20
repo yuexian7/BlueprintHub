@@ -2,7 +2,7 @@
   "id": "BlueprintHub",
   "displayName": "Blueprint Hub",
   "author": "yuexian",
-  "version": "0.11.0",
+  "version": "0.12.0",
   "description": "Browse district blueprints in-game, open a detail page to see what is inside, apply one to your own map and share your own districts through the public workshop",
   "isCodeMod": true,
   "dependencies": []

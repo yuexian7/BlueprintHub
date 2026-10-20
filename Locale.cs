@@ -273,6 +273,11 @@ namespace BlueprintHub
             // ---- 个人页（需求 4：已登录时点右上角那颗进这里，不是平台账号页）----
             { "PROFILE_KEY", "用户ID：" },
             { "PROFILE_NOT_SIGNED_IN", "未登录：登录后才能上传蓝图" },
+            // v0.12.0 需求 2（作者追加）：草稿箱从个人页搬到了首页左下角，与「已下载的蓝图」并排。
+            // 三句一套：那颗按钮、空箱标题、空箱引导（与已下载那一屏的 LIB_EMPTY 系列同构）。
+            { "BTN_DRAFTBOX", "草稿箱" },
+            { "DRAFTBOX_EMPTY", "草稿箱还是空的" },
+            { "DRAFTBOX_EMPTY_HINT", "上传蓝图时点「保存至草稿箱」，那份就会留在这里，随时回来接着改。" },
             { "PROFILE_DRAFTS", "草稿箱（{n}）" },
             { "PROFILE_DRAFT_NOTE", "最多留 {max} 张，超了自动删最旧的。" },
             { "PROFILE_DRAFTS_EMPTY", "还没有草稿：选中一块市辖区，在它的面板里点上传。" },
@@ -350,11 +355,14 @@ namespace BlueprintHub
             { "DUPLOAD_NO_DISTRICT", "这张存档里还没有市辖区。" },
             { "DUPLOAD_EDIT_TITLE", "编辑这张蓝图" },
             { "SHOT_PICK", "选择截图" },
-            { "VIZ_TITLE", "这块地的实拍图" },
-            { "VIZ_WAIT", "正在拍照，等一下…" },
+            { "VIZ_TITLE", "这块地的 3D 矢量图" },
+            { "VIZ_WAIT", "正在生成 3D 面貌图…" },
+            { "VIZ_FAILED", "这张图没画出来（这块地可能刚读档还没准备好）。点右边的圆圈重试。" },
             { "VIZ_NONE", "先选一块市辖区" },
             { "VIZ_REGEN", "换一张" },
-            { "COVER_AS_VIZ", "用左边那张当封面" },
+            // v0.12.0 需求 5：作者点名改这一句 —— 图是 3D 矢量渲染出来的，不是截图，
+            // 所以按它的**来源**说（「直接用3D矢量图」），不再说「左边那张」（玩家看不出来那是什么）。
+            { "COVER_AS_VIZ", "直接用3D矢量图" },
             { "SHOT_PICK_COVER", "选择封面" },
             { "SHOT_DEL", "移除这张图" },
             { "SHOT_MOVE_LEFT", "往前移一位" },
@@ -466,11 +474,6 @@ namespace BlueprintHub
             { "POST_LOADING", "评论在读。" },
             { "POST_OFF", "评论还没上线：这一版没接到服务器。" },
             // 斜拍实拍（需求 6）：SVG 那套整个撤了，图就是游戏画面的一张真截图。
-            { "VIZ_MANUAL", "自动拍摄没成功。相机已经停在斜俯视的位置，你转到自己满意的角度，再按「用这一张」。" },
-            { "SHOT_USE", "用这一张" },
-            { "SHOT_USE_TIP", "按相机现在的角度拍一张，用做这张蓝图的图" },
-            { "SHOT_DISCARD", "放弃" },
-            { "SHOT_DISCARD_TIP", "不用这一张，把相机还给你自己" },
             // 预览 / 测试一下（需求 9）
             { "BTN_PREVIEW", "预览 / 测试一下" },
             { "PREVIEW_TIP", "先按当前的内容临时存一份，关掉面板在游戏里真的生成一遍；按右键或 ESC 退出预览。" },
@@ -728,6 +731,10 @@ namespace BlueprintHub
             { "PAGER_LAST", "Last page" },
             { "PROFILE_KEY", "User ID: " },
             { "PROFILE_NOT_SIGNED_IN", "Not signed in: sign in to upload blueprints" },
+            // v0.12.0：草稿箱搬到首页左下角（与「已下载的蓝图」并排）之后的那三句
+            { "BTN_DRAFTBOX", "Drafts" },
+            { "DRAFTBOX_EMPTY", "Your draft box is empty" },
+            { "DRAFTBOX_EMPTY_HINT", "Use save to drafts while uploading and it lands here, ready to edit later." },
             { "PROFILE_DRAFTS", "Drafts ({n})" },
             { "PROFILE_DRAFT_NOTE", "Up to {max} drafts are kept; the oldest go first." },
             { "PROFILE_DRAFTS_EMPTY", "No drafts yet: select a district and use the upload button in its panel." },
@@ -802,11 +809,12 @@ namespace BlueprintHub
             { "DUPLOAD_NO_DISTRICT", "This save has no districts yet." },
             { "DUPLOAD_EDIT_TITLE", "Edit this blueprint" },
             { "SHOT_PICK", "Choose a screenshot" },
-            { "VIZ_TITLE", "Photo of this district" },
-            { "VIZ_WAIT", "Taking the shot…" },
+            { "VIZ_TITLE", "3D view of this district" },
+            { "VIZ_WAIT", "Drawing the 3D view…" },
+            { "VIZ_FAILED", "Could not draw this view (the district may still be loading). Use the circle on the right to retry." },
             { "VIZ_NONE", "Choose a district first" },
-            { "VIZ_REGEN", "Take another" },
-            { "COVER_AS_VIZ", "Use the shot on the left as cover" },
+            { "VIZ_REGEN", "Draw another" },
+            { "COVER_AS_VIZ", "Use the 3D vector render" },
             { "SHOT_PICK_COVER", "Choose a cover" },
             { "SHOT_DEL", "Remove this image" },
             { "SHOT_MOVE_LEFT", "Move one place back" },
@@ -913,11 +921,6 @@ namespace BlueprintHub
             { "POST_LOADING", "Loading comments…" },
             { "POST_OFF", "Comments are not online yet: no server is configured." },
             // 斜拍实拍（需求 6）：SVG 那套整个撤了，图就是游戏画面的一张真截图。
-            { "VIZ_MANUAL", "The automatic shot did not work out. The camera is parked at an oblique overhead angle — turn it wherever you like, then press Use this shot." },
-            { "SHOT_USE", "Use this shot" },
-            { "SHOT_USE_TIP", "Capture the view as it is now and use it for this blueprint" },
-            { "SHOT_DISCARD", "Discard" },
-            { "SHOT_DISCARD_TIP", "Do not use this shot and give the camera back" },
             // 预览 / 测试一下（需求 9）
             { "BTN_PREVIEW", "Preview / test it" },
             { "PREVIEW_TIP", "Saves the current content as a temporary copy, closes the panel and places it for real in your city. Right-click or press Esc to leave the preview." },

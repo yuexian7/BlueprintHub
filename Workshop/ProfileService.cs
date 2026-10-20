@@ -292,5 +292,40 @@ namespace BlueprintHub.Workshop
             lock (s_Gate) { s_Rows = new List<Row>(); s_Bytes = 0L; s_ServerName = string.Empty; s_ServerKnown = false; }
             s_ServerFetchUtc = DateTime.MinValue;
         }
+
+        /// <summary>
+        /// v0.12.0 需求 2：**退出登录**时把「只属于这个账号的」东西全部抹掉，回到未登录的干净状态。
+        ///
+        /// 作者原话：「退出登录还是留着登录的信息，没删除啊，退出登录后就没有个人数据了，
+        /// 只能重新登录并向服务器获取用户名等数据。」
+        ///
+        /// 与 <see cref="CancelAll"/> 的区别（两个都要，不能合一）：
+        ///  · CancelAll = 模组卸载，只是让**在飞的活**作废；
+        ///  · 这一条 = 玩家主动退出登录，要 ① 作废在飞的活 ② 清掉内存里那份账号快照
+        ///    ③ **把盘上那几份身份文件删掉**（署名 author.json / 待生效昵称 nickname-pending.json
+        ///    / 点赞记录 votes.json）—— 只清内存的话下次进个人页又会从盘上把它们读回来，
+        ///    玩家看到的就是「退了还留着」。
+        ///
+        /// 有意**不删**的：<c>state/library.json</c> 与 <c>content/</c>（已下载的蓝图）、<c>drafts/</c>（草稿箱）。
+        /// 那是玩家自己的本机内容，不是账号数据 —— 作者 2026-10-20 定案「留着吧」。
+        /// 身份清掉之后它们会以「未登录」的样子出现（个人页那份「我发布的」空掉，草稿与已下载照旧在首页左下角）。
+        /// </summary>
+        public static void SignOutWipe()
+        {
+            CancelAll();                       // ① 在飞的扫描作废 + 内存快照清空
+            // ③ 盘上的身份文件。逐个删、逐个兜异常：删不掉一份不能拦住删下一份
+            //    （被别的进程占用这种在 Windows 上很常见，玩家至少该看到其余的都清干净了）。
+            try { Platform.LocalLibrary.DeleteQuiet(Platform.LocalLibrary.AuthorFile); }
+            catch (Exception ex) { BlueprintHubMod.log.Warn("signout author: " + ex.GetType().Name); }
+            try { Platform.LocalLibrary.DeleteQuiet(Platform.LocalLibrary.NicknamePendingFile); }
+            catch (Exception ex) { BlueprintHubMod.log.Warn("signout nick: " + ex.GetType().Name); }
+            try { Platform.LocalLibrary.DeleteQuiet(Platform.LocalLibrary.VotesFile); }
+            catch (Exception ex) { BlueprintHubMod.log.Warn("signout votes: " + ex.GetType().Name); }
+            // ② 署名那一格静态缓存（不清的话下一次读取会直接把旧名字还回来，连盘都不看）
+            try { UploadService.InvalidateAuthorName(); } catch (Exception) { }
+            // 本机作者键是**派生**的（userSpecificPath 的哈希），退出登录后必须重算 ——
+            // 不重算的话「我发布的」还按旧 id 匹配，玩家会看到自己的卡片仍挂着「我的」标签。
+            try { Platform.IdentityKit.InvalidatePlayerKey(); } catch (Exception) { }
+        }
     }
 }

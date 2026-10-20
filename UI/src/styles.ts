@@ -280,13 +280,24 @@ export const PANEL_CSS = `
    ② box-sizing:border-box —— 本模组的 CSS 里没有全局 reset（游戏那份只对个别组件写），
    默认是 content-box，width:100% 再加左右各 8rem 内边距会**超出父容器 16rem**，
    表现成「输入框把右边缘顶出去一点」，那就是换了个形状的同一个 bug。 */
-.bph-input{width:100%;box-sizing:border-box;flex:0 1 auto;height:34rem;padding:0 8rem;border-radius:6rem;font-size:12.5rem;color:#F0FBFF;min-width:0;
+/* v0.12.0 需求 4：输入框里的字要**在框里居中**，光标不许贴着框线。
+   根因：给了死高度 34rem 却没给 line-height —— 浏览器会把单行控件里的文字按自己的默认行高
+   从顶部排，于是字（和光标）偏上、下沿空一截，看着就是「歪到框线上」。
+   正解是把行高写成**框的内高**：34rem − 上下各 1rem 描边 = 32rem，
+   这样无论 Cohtml 还是浏览器，那一行文字都正好压在框的垂直中线上。
+   横向同理：padding 从 8rem 提到 12rem，光标离左边框留出一眼的距离，不再像画在线上。 */
+.bph-input{width:100%;box-sizing:border-box;flex:0 1 auto;height:34rem;line-height:32rem;
+  padding:0 12rem;border-radius:6rem;font-size:12.5rem;color:#F0FBFF;min-width:0;
   border:1rem solid rgba(150,178,200,0.28);background-color:rgba(255,255,255,0.05);}
 /* 简介框：原来只写了 height/padding，**底色与文字色都没给** → 浏览器与 Cohtml 都按默认画成一块白，
    在深色面板里就是一张刺眼的白纸（0.8.0 实拍抓到的第二条）。写法与 .bph-input 对齐，
    另外把 resize 关掉：玩家拖出一个 600rem 高的框会把整栏顶歪。 */
-.bph-textarea{width:100%;box-sizing:border-box;height:76rem;padding:6rem 8rem;border-radius:6rem;font-size:12.5rem;color:#F0FBFF;
-  border:1rem solid rgba(150,178,200,0.28);background-color:rgba(255,255,255,0.05);resize:none;line-height:1.5;}
+/* v0.12.0 需求 4：简介框是多行的，行高不能取框高（那会把每一行都拉成 76rem）。
+   这里要的是「首行文字不贴着上边框」：上下 padding 给够 8rem，行高按字号给 1.6 倍。
+   textarea 的垂直居中在语义上不成立（行数会变），所以它对齐的是**内边距**，
+   与 .bph-input 那条「文字压在框的中线上」是两条不同的规矩，各自写明白。 */
+.bph-textarea{width:100%;box-sizing:border-box;height:76rem;padding:8rem 12rem;border-radius:6rem;font-size:12.5rem;color:#F0FBFF;
+  border:1rem solid rgba(150,178,200,0.28);background-color:rgba(255,255,255,0.05);resize:none;line-height:1.6;}
 .bph-chips{display:flex;flex-direction:row;flex-wrap:wrap;flex:1 1 auto;}
 .bph-chip{font-size:11.5rem;padding:3rem 8rem;margin:2rem;border-radius:6rem;cursor:pointer;color:#c9d7e4;
   border:1rem solid rgba(150,178,200,0.24);background-color:rgba(255,255,255,0.04);}
@@ -367,9 +378,32 @@ export const PANEL_CSS = `
   max-height:66rem;overflow-y:auto;}
 .bph-ddim{color:#9fb2c6;font-style:italic;}
 .bph-dsec-h{font-size:11.5rem;color:#9fb2c6;letter-spacing:1.4rem;margin:14rem 0 4rem 0;}
-.bph-drow2{display:flex;flex-direction:row;align-items:flex-start;padding:3rem 0;border-bottom:1rem solid rgba(150,178,200,0.10);}
-.bph-dk{width:150rem;flex:0 0 150rem;font-size:12rem;color:#b6c6d6;}
-.bph-dv{flex:1 1 auto;font-size:12rem;color:#F0FBFF;min-width:0;}
+/* v0.12.0 需求 7：「一行的空间完全够放两个属性」—— 基本信息改成两列一格。
+   容器是 flex 行 + wrap，每格 flex:1 1 0 ⇒ 一行两个、等宽；奇数个的最后那个占满整行。
+   为什么不用 grid：Cohtml 2.2 对 grid 没有凭据（官方 index.css 一次都没用），flex 是它天天在用的。
+   为什么用 border-bottom 而不是右列描边：一行两个属性时，竖线会从两个值的中间穿过去，
+   看着像把一句话切成两半 —— 分隔线要跟着**行**走，不跟着格走。
+
+   格子内宽预算（左列 845 − padding 4 = 841，两格 ⇒ 每格 ≈ 420）：
+     名字 132 + 值 280。名字给 132 才放得下「最近更新」「需要 MOD」这种四字标签；
+     值给 280 才放得下「3200u · 0.53 地图区块」这种最长的一句而**不折行**。
+   上一版名字只给 104、值也没设 white-space ⇒「滨江新区」被折成四行，比一行一个还难看
+   （实拍抓到的：作者要的「一行放两个」被折行抵掉了，等于白改）。 */
+.bph-dfacts{display:flex;flex-direction:row;flex-wrap:wrap;margin-top:2rem;}
+/* 每格**固定半宽**（不是 flex:1 1 0）。为什么：值那一格是 white-space:nowrap，
+   而 flex 的基准宽度是按内容算的 —— 用 flex:1 1 0 时基准是 0，nowrap 的内容又不肯缩，
+   于是「标签吃掉全部、值被挤成 0 宽」（实拍里就是只剩标签、值一个字都看不见）。
+   写死 calc(50% - 4rem) 之后每格宽度与内容无关，标签与值各拿自己那份。
+   width 与 flex-basis 都写：Cohtml 对 flex-basis 的支持没有凭据，width 是它认的那一个。 */
+.bph-dfact{display:flex;flex-direction:row;align-items:flex-start;min-width:0;
+  width:calc(50% - 4rem);flex:0 0 calc(50% - 4rem);
+  padding:3rem 8rem 3rem 0;box-sizing:border-box;
+  border-bottom:1rem solid rgba(150,178,200,0.10);}
+.bph-dfact-wide{width:100%;flex:0 0 100%;}
+.bph-dfact-k{width:132rem;flex:0 0 132rem;font-size:12rem;color:#b6c6d6;min-width:0;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.bph-dfact-v{flex:1 1 auto;font-size:12rem;color:#F0FBFF;min-width:0;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
 .bph-dassets{display:flex;flex-direction:row;flex-wrap:wrap;margin-top:4rem;}
 .bph-dasset{font-size:11rem;color:#c9d7e4;padding:3rem 7rem;margin:3rem;border-radius:6rem;
   background-color:rgba(255,255,255,0.04);border:1rem solid rgba(150,178,200,0.16);}
@@ -488,6 +522,8 @@ export const PANEL_CSS = `
    与评论区同一口径：**页面不滚，内容在自己肚子里滚**。固定 300rem 的高度也就回来了
    （滚动容器里的子项不是 flex 项，别再拿 flex 压它）。 */
 .bph-terr{margin-top:0;flex:0 0 auto;}
+/* v0.12.0 需求 7：属性叠与晕渲图之间留一口气（两者是不同性质的信息，贴在一起会看着像同一块）。 */
+.bph-terr-gap{height:14rem;flex:0 0 14rem;}
 .bph-terr-h{font-size:11.5rem;color:#9fb2c6;letter-spacing:1.4rem;margin-bottom:5rem;flex:0 0 auto;}
 /* 地形图的高度必须能被压：这一屏的预算是死的（整页不许滚），地形是「有则展示」的那一块，
    信息多的时候它让出空间。固定 height:300rem 在信息一长就把左列顶出 158rem ——
@@ -530,9 +566,6 @@ export const PANEL_CSS = `
   color:#b6c6d6;font-size:12rem;}
 /* v0.11.0 需求 6：自动拍失败时的那一态 —— 镜头已经停在斜拍位置上，玩家自己转视角。
    那两颗按钮（用这一张 / 放弃）排在提示语下面，居中，高度与 .bph-btn 同一套。 */
-.bph-up-viz-manual{color:#dbe6f0;}
-.bph-up-viz-acts{display:flex;flex-direction:row;align-items:center;justify-content:center;margin-top:10rem;}
-.bph-up-viz-acts .bph-btn{margin:0 5rem;}
 /* 0.9.0 需求 5：这一排「区名 + 面积」是**同一排文字**，必须同一条中线。
    原来 align-items:flex-start 且值带 margin-top:4rem —— 11rem 的标签贴顶、14rem 的值往下坐，
    实拍就是一高一低。改成整排居中，两边都不加 margin-top，行高统一。 */
@@ -589,6 +622,10 @@ export const PANEL_CSS = `
 .bph-lib-on{background-color:rgba(75,195,241,0.30);}
 .bph-lib-on:hover{background-color:rgba(75,195,241,0.36);}
 .bph-lib-t{font-size:13rem;color:#F0FBFF;margin-left:7rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+/* v0.12.0 需求 2：草稿箱那颗与「已下载」上下并排钉在左栏最下面。
+   上面那颗已经有 12rem 的顶距，这一颗只要 6rem —— 两颗是**同一组**入口（都是本机内容），
+   组内间距要比组外紧，否则看起来像两个不相干的东西。 */
+.bph-lib-drafts{margin-top:6rem;}
 
 /* ---------- 0.8.0 需求 5：封面 / 截图两条收件口 ---------- */
 .bph-shots{display:flex;flex-direction:row;flex-wrap:wrap;align-content:flex-start;margin:2rem 0 0 0;}
@@ -668,7 +705,10 @@ export const PANEL_CSS = `
    还按 left:0 展开一张 340rem 的列表就会捅出 845rem 那一栏、压到右边的表单上。 */
 .bph-dpick{position:relative;margin-top:0;z-index:520;display:flex;flex-direction:column;align-items:flex-start;
   flex:0 0 auto;}
-.bph-dpick-list{position:absolute;right:0;left:auto;top:38rem;width:340rem;max-height:260rem;overflow-y:auto;
+/* v0.12.0 需求 3：这一列在面板**靠下**的位置（表单底部那一排的右端），往下展开会顶到面板外，
+   所以改成**朝上展开** —— 判据从 top 换成 bottom：贴着这颗按钮的上沿往上长，
+   展开多少都由内容决定，按钮本身不动。38rem = 按钮高 34rem + 4rem 缝（与原来朝下时的间距同一个数）。 */
+.bph-dpick-list{position:absolute;right:0;left:auto;bottom:38rem;width:340rem;max-height:260rem;overflow-y:auto;
   border-radius:9rem;background-color:#17222f;
   border-top:1rem solid rgba(150,178,200,0.28);border-right:1rem solid rgba(150,178,200,0.28);
   border-bottom:1rem solid rgba(150,178,200,0.28);border-left:1rem solid rgba(150,178,200,0.28);

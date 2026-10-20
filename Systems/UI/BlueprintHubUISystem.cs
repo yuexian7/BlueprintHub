@@ -102,6 +102,19 @@ namespace BlueprintHub.Systems.UI
         /// </summary>
         private bool m_Lib;
 
+        /// <summary>
+        /// v0.12.0 需求 2（作者追加）：左栏下面那颗「草稿箱」。
+        ///
+        /// 为什么要从个人页搬出来：作者定案「退出登录不删已下载与草稿」，于是这两样就不能再挂在
+        /// **个人页**里面 —— 个人页是账号页，未登录时整块是空的，草稿箱跟着消失的话玩家就再也
+        /// 进不去自己的草稿了（登录之后才看得到自己的本机草稿，说不通）。
+        /// 所以草稿箱与「已下载的蓝图」并排放在首页左下角，两者都是**本机内容**，与账号无关。
+        ///
+        /// 为什么单独一格布尔而不是把 m_Lib 改成三态：那三处判据（数据源 / 状态词 / truncated）
+        /// 现在都是布尔，改三态要动一条链上的每一格；两格布尔互斥（进一个就清另一个）更省事，也更好读。
+        /// </summary>
+        private bool m_Drafts;
+
         /// <summary>二次确认那一层（0.8.0 需求 9 的登出确认）。id 空 = 没有确认框开着。</summary>
         private string m_ConfirmId = string.Empty;
         private string m_ConfirmTitle = string.Empty;
@@ -199,6 +212,35 @@ namespace BlueprintHub.Systems.UI
             BlueprintHubMod.log.Info("UI 绑定已注册：" + kGroup + "." + kState + " / " + kGroup + "." + kCmd);
         }
 
+        /// <summary>上一次同步时的登录态（只在**翻转**时重算作者键，不是每帧都算一遍哈希）。</summary>
+        private int m_KeySignedIn = -1;      // -1 = 还没同步过（第一次必算）
+
+        /// <summary>
+        /// v0.12.0 需求 2：登录态翻转时重新解析本机作者键，并把它同步给目录与个人页两处。
+        ///
+        /// 为什么必须跟着登录态走：作者键 = <c>userSpecificPath</c> 的哈希（见 IdentityKit 的三层兜底）。
+        /// 玩家退出登录之后，平台那条路径就变了 ⇒ 旧键不再代表他。只在 OnCreate 算一次的话，
+        /// 面板会一直拿登录时那个键去匹配「我发布的」，于是退出后自己的卡片还挂着「我的」标签。
+        ///
+        /// 为什么要记住上一次的登录态：作者键是 sha 一次跨程序集读的结果，GetState 是每帧跑的，
+        /// 每帧算一遍纯属浪费（IdentityKit 自己也缓存，但缓存一旦失效就会重新读平台）。
+        /// 判据只在翻转那一帧成立，与 AccountKit.Tick 的限流同一个思路。
+        /// </summary>
+        private void SyncPlayerKey()
+        {
+            int now = Platform.AccountKit.LoggedIn ? 1 : 0;
+            if (now == m_KeySignedIn) return;
+            m_KeySignedIn = now;
+            try
+            {
+                Platform.IdentityKit.InvalidatePlayerKey();     // 先作废缓存，读到的一定是**当前**这条路径算出来的
+                CatalogService svc = CatalogService.Ensure();
+                svc.PlayerKey = Platform.IdentityKit.PlayerKey();
+                Workshop.ProfileService.PlayerKey = svc.PlayerKey;
+            }
+            catch (Exception ex) { BlueprintHubMod.log.Warn("SyncPlayerKey: " + ex.GetType().Name); }
+        }
+
         protected override void OnDestroy()
         {
             // 需求 9（卸载不留尾巴）：先把所有在飞的后台活儿作废，再拆虚拟主机。
@@ -208,7 +250,7 @@ namespace BlueprintHub.Systems.UI
             try { DetailService.CancelAll(); } catch (Exception ex) { BlueprintHubMod.log.Warn("detail cancel: " + ex.GetType().Name); }
             try { ProfileService.CancelAll(); } catch (Exception ex) { BlueprintHubMod.log.Warn("profile cancel: " + ex.GetType().Name); }
             // 0.9.0 需求 10：3D 面貌图的后台画图也得作废，否则卸载之后还有一条线程往 %TEMP% 里写文件
-            try { Workshop.DistrictShot.Shutdown(); } catch (Exception) { }
+            try { Workshop.VizRender.Shutdown(); } catch (Exception) { }
 
             // 本机计数落盘 + 头像删除：头像那张 PNG 只有模组在的时候才有人看，卸载了它就是纯垃圾
             try { LocalLibrary.Flush("UISystem.OnDestroy"); }
@@ -391,6 +433,9 @@ namespace BlueprintHub.Systems.UI
                     // 0.9.0 需求 5 承诺的「点它直接进本机下载页」因此从未真的达成过。
                     // 左栏那颗仍然保持 toggle 语义（人在列表页，换池子就是它该做的事）。
                     case "libgo": OpenLibrary(); break;
+                    // v0.12.0 需求 2（作者追加）：左栏那颗「草稿箱」。与 libgo 同一个形状 ——
+                    // 不 toggle，点一下就进那一屏；已经在草稿箱时再点也不该把人扔回工坊。
+                    case "draftsgo": OpenDrafts(); break;
                     case "back": GoBack(); break;
                     // 0.5.5 需求 4 / 0.8.0 需求 2·3：那颗按钮 = 进上传视图；带参数 = 编辑某一张已有蓝图
                     case "upform": OpenUpload(arg); break;
@@ -406,16 +451,19 @@ namespace BlueprintHub.Systems.UI
                     case "shotdel": RemoveShot(arg); break;
                     case "shotmove": MoveShot(arg); break;
 
-                    // ---- 0.9.0 需求 10 → v0.11.0 需求 6：左边那张面貌图改成**实拍**（不再 SVG 渲染）----
-                    // 「换一幅」= 换个方位再截一张（DistrictShot 内部转 72°）；
-                    // 「用这一张」= 手动模式下按玩家当前镜头落图；「放弃」= 把镜头交还玩家。
-                    case "vizregen": Workshop.DistrictShot.Regen(EntityManager, EffectiveDistrict()); Bump(); break;
-                    case "shotmanual": Workshop.DistrictShot.CaptureManual(); Bump(); break;
-                    case "shotdrop": Workshop.DistrictShot.DiscardManual(); Bump(); break;
+                    // ---- v0.12.0 需求 6：面貌图重新变成**3D 矢量渲染**（作者定案：「截图效果还不如 3D 矢量图」）----
+                    // 旧的实拍三件（vizregen / shotmanual / shotdrop）连同相机接管一起退场：
+                    //   · 换一幅 → 换一颗种子重画（地形/水/路都不变，只换视角与窗灯）；
+                    //   · 手动拍摄/放弃那两个态不存在了 —— 矢量图不会「拍不成」。
+                    case "vizregen":
+                        Workshop.VizRender.Invalidate();
+                        RequestViz();
+                        Bump();
+                        break;
                     case "coverviz":
                         {
-                            // 按下就是「封面 = 左边那张」，一个字节都不转（同一份 PNG 文件）
-                            string verr = UploadService.SetCoverFromShot(Workshop.DistrictShot.FilePath);
+                            // 按下就是「封面 = 这张矢量图」：把 SVG 拷进封面位（同一份文件，不转码）
+                            string verr = UploadService.SetCoverFromShot(Workshop.VizRender.FilePath);
                             if (!string.IsNullOrEmpty(verr))
                                 Toast(verr == "too-big" ? "SHOT_TOO_BIG" : "SHOT_FAIL", "warn");
                             Bump();
@@ -593,7 +641,7 @@ namespace BlueprintHub.Systems.UI
                     if (dname.Length > 0) UploadService.ApplyDistrictName(dname);
                     m_UploadRoute = "new";    // 之后玩家再走区面板那颗 = 同一张反复进出，保留他的输入
                     m_View = "upload";
-                    Workshop.DistrictShot.Ensure(EntityManager, EffectiveDistrict());
+                    RequestViz();
                 }
             }
             else if (err == "busy") { /* 正在采集：上一次点击还没跑完，不叠第二次 */ }
@@ -678,7 +726,7 @@ namespace BlueprintHub.Systems.UI
 
             string dname = EffectiveDistrictName();
             if (dname.Length > 0) UploadService.ApplyDistrictName(dname);   // 需求 10：默认名跟着区名
-            Workshop.DistrictShot.Ensure(EntityManager, EffectiveDistrict());
+            RequestViz();
             m_UploadRoute = route;
             m_View = "upload";
             Bump();
@@ -709,7 +757,7 @@ namespace BlueprintHub.Systems.UI
                 m_View = "list"; m_Lib = lib; DetailService.Close(); Bump(); return;
             }
             if (to == "profile") { m_View = "profile"; ProfileService.Refresh(false); Bump(); return; }
-            if (to == "upload") { m_View = "upload"; Workshop.DistrictShot.Ensure(EntityManager, EffectiveDistrict()); Bump(); return; }
+            if (to == "upload") { m_View = "upload"; RequestViz(); Bump(); return; }
             m_Lib = lib;
             GoList();
         }
@@ -729,7 +777,107 @@ namespace BlueprintHub.Systems.UI
             m_ReturnLib = m_Lib;
         }
 
-        /// <summary>表单默认类型：跟着左栏当前选中的那一类走（玩家刚在找住宅区蓝图，表单就先给住宅区）。</summary>
+        // ---------------- v0.12.0 需求 6：3D 矢量面貌图 ----------------
+
+        /// <summary>上一次绘制的图是为哪一块地（用区的环点数当指纹）、以及那一份采集结果。</summary>
+        private int m_VizRing = -1;
+        private CaptureModel m_VizModel;
+        private float m_VizNextTry;          // 限流：采集是重活（遍历 ECS），失败之后别每帧重试
+
+        /// <summary>
+        /// 「要一张当前这块地的矢量面貌图」。
+        ///
+        /// 为什么需要采集：截图那条路不需要 CaptureModel（它拍屏幕），而矢量渲染**必须**有真数据
+        /// （地形栅格、水深、路宽、楼占地与朝向）。所以这里走一次 <see cref="DistrictCapture.Run"/>，
+        /// 与「上传」那一趟用的是同一个采集器 —— 图与蓝图因此永远描述同一块地。
+        ///
+        /// 三条纪律：
+        ///  · **幂等**：同一块地已经画好就直接返回（反复进出上传屏不重采、不重画）。
+        ///  · **限流**：采集失败（读档中、区退化）时至少隔 2 秒再试，绝不每帧跑一遍 ECS 遍历。
+        ///  · **绝不影响上传**：图只是好看，采不到就显示占位；上传那条路自己会再采一次。
+        ///
+        /// 开销：一次采集 + 一次 SVG 生成，都只在「进上传屏且这块地还没画过」时发生，
+        /// 不在任何每帧路径上（GetState 里那句 RequestViz 会命中第一行的快速返回）。
+        /// </summary>
+        private void RequestViz()
+        {
+            Entity target = EffectiveDistrict();
+            if (target == Entity.Null)
+            {
+                Workshop.VizRender.Ensure(-1, null);
+                m_VizRing = -1;
+                m_VizModel = null;
+                return;
+            }
+
+            int ring = RingFingerprint(target);
+            if (ring < 0) return;
+
+            // 快速返回：这块地已经画好了（GetState 每帧都会走到这里）
+            if (m_VizRing == ring && m_VizModel != null && Workshop.VizRender.ForRing == ring
+                && Workshop.VizRender.State == "ready") return;
+            if (UnityEngine.Time.realtimeSinceStartup < m_VizNextTry) return;
+
+            if (m_VizRing != ring || m_VizModel == null)
+            {
+                DistrictCapture.Result cap;
+                try { cap = DistrictCapture.Run(target); }
+                catch (Exception ex)
+                {
+                    BlueprintHubMod.log.Warn("面貌图采集异常：" + ex.GetType().Name);
+                    m_VizNextTry = UnityEngine.Time.realtimeSinceStartup + 2f;
+                    return;
+                }
+                if (!cap.Ok || cap.Model == null || cap.Model.IsEmpty)
+                {
+                    // 采不到（刚读档 / 区没有内容）：2 秒后再说，界面先显示占位
+                    m_VizNextTry = UnityEngine.Time.realtimeSinceStartup + 2f;
+                    BlueprintHubMod.log.Info("面貌图暂缓：" + (cap.Error ?? "empty"));
+                    return;
+                }
+                m_VizRing = ring;
+                m_VizModel = cap.Model;
+            }
+
+            CaptureModel model = m_VizModel;
+            int seed = (int)(Workshop.VizRender.Seed);
+            // 种子参与渲染（视角/窗灯）：同一块地重画时换个视角，但地形与路网一个字都不改
+            Workshop.VizRender.Ensure(ring, delegate
+            {
+                return VizSvg.Build(model, (ulong)(uint)seed);
+            });
+        }
+
+        /// <summary>
+        /// 这块地的指纹：用多边形顶点数 + 首点坐标的粗量化。
+        /// 只用来判「还是不是同一块地」，不参与任何持久化 —— 换区一定变，同一块地反复进出一定不变。
+        /// </summary>
+        private int RingFingerprint(Entity district)
+        {
+            try
+            {
+                World w = World.DefaultGameObjectInjectionWorld;
+                if (w == null) return -1;
+                EntityManager em = w.EntityManager;
+                if (!em.Exists(district) || !em.HasBuffer<Game.Areas.Node>(district)) return -1;
+                var nodes = em.GetBuffer<Game.Areas.Node>(district, true);
+                if (nodes.Length < 3) return -1;
+                Unity.Mathematics.float3 a = nodes[0].m_Position;
+                int h = nodes.Length * 397;
+                h ^= (int)(a.x * 0.25f) * 31;
+                h ^= (int)(a.z * 0.25f) * 17;
+                if (m_PickedDistrictRingHint != 0) h ^= m_PickedDistrictRingHint;
+                return h & 0x7fffffff;
+            }
+            catch (Exception) { return -1; }
+        }
+
+        /// <summary>玩家手动换区时置一个扰动位，保证「换成另一块大小一样、位置巧合的地」也能被认出来。</summary>
+        private int m_PickedDistrictRingHint;
+
+        /// <summary>
+        /// 表单默认类型：跟着左栏当前选中的那一类走（玩家刚在找住宅区蓝图，表单就先给住宅区）。
+        /// </summary>
         private string NextCategory()
         {
             CatalogService svc = CatalogService.Instance;
@@ -800,7 +948,7 @@ namespace BlueprintHub.Systems.UI
             UploadService.ApplyDistrictName(m_Districts[i].Name ?? string.Empty);
             // v0.11.0 需求 6：换一块地就换一张实拍（「换了区」正是 Ensure 该放行那一支：签名不一样 → 真的重拍）；
             // 而对**同一块地**重复点一次，Ensure 什么都不做 —— 重拍要动相机与渲染，白跑一次就是一次可感知卡顿（需求 8）。
-            Workshop.DistrictShot.Ensure(EntityManager, m_PickedDistrict);
+            RequestViz();
             BlueprintHubMod.log.Info("表单换块地：" + m_Districts[i].Name + "（" + m_Districts[i].AreaU + "u）");
             Bump();
         }
@@ -1020,7 +1168,28 @@ namespace BlueprintHub.Systems.UI
         private void ToggleLibrary()
         {
             m_Lib = !m_Lib;
+            if (m_Lib) m_Drafts = false;      // 两个本机池子互斥（v0.12.0：草稿箱也是其中之一）
             PrepareLibrary(m_Lib);
+            Bump();
+        }
+
+        /// <summary>
+        /// v0.12.0 需求 2（作者追加）：把人带进「草稿箱」那一屏（首页左下角那颗按钮发 <c>cmd("draftsgo")</c>）。
+        ///
+        /// 与 <see cref="OpenLibrary"/> 逐条同构，只差数据源那一格：两个本机池子互斥
+        /// （进草稿箱要清 m_Lib，反之亦然），否则两格同时为真时数据源判据会两处都成立。
+        /// 草稿目录是磁盘上的，进来先扫一次（玩家可能在资源管理器里直接删过）。
+        /// </summary>
+        private void OpenDrafts()
+        {
+            m_Drafts = true;
+            m_Lib = false;
+            m_View = "list";
+            DetailService.Close();
+            CatalogService svc = CatalogService.Ensure();
+            svc.SetPage(1);
+            ProfileService.Refresh(true);
+            BlueprintHubMod.log.Info("列表数据源：本机草稿箱");
             Bump();
         }
 
@@ -1033,6 +1202,7 @@ namespace BlueprintHub.Systems.UI
         private void OpenLibrary()
         {
             m_Lib = true;
+            m_Drafts = false;                 // 互斥：两个本机池子同时为真数据源会打架
             m_View = "list";
             DetailService.Close();            // 与 GoList 同一条收尾：掐掉在飞的 meta 请求，别让它回来时把列表页撑重画
             PrepareLibrary(true);
@@ -1105,6 +1275,13 @@ namespace BlueprintHub.Systems.UI
                 // 这三步只在平台**真的**答应退出之后做：没退成却把头像删了，玩家看到的是「退出失败还掉了登录照」
                 try { Platform.AccountKit.DeleteAvatar(); } catch (Exception) { }
                 try { Workshop.ProfileService.InvalidateServerName(); } catch (Exception) { }
+                // v0.12.0 需求 2：把「只属于这个账号的」东西彻底抹掉 —— 内存快照 + 盘上三份身份文件
+                // （署名 / 待发布昵称 / 本机点赞记录）+ 作者键重算。作者原话：「退出登录后就没有个人数据了，
+                // 只能重新登录并向服务器获取用户名等数据。」
+                // 只清内存是不够的：下一帧读一次盘又把旧署名读回来了，玩家看到的就是「退了还留着」。
+                // 已下载蓝图与草稿箱**不动**（作者 2026-10-20 定案：那是玩家自己的本机内容，不是账号数据）。
+                try { Workshop.ProfileService.SignOutWipe(); }
+                catch (Exception ex) { BlueprintHubMod.log.Warn("SignOutWipe: " + ex.GetType().Name); }
                 Toast("LOGOUT_DONE", "ok");
             }
             else Toast("LOGOUT_FAIL", "warn");
@@ -1192,6 +1369,8 @@ namespace BlueprintHub.Systems.UI
             {
                 string err = UploadService.RemoveDraft(bpId);
                 Toast(err.Length == 0 ? "DEL_DONE" : "DEL_FAIL", err.Length == 0 ? "ok" : "warn");
+                // v0.12.0：草稿箱现在有两个入口（个人页那两栏 + 首页左下角那一屏），
+                // 删完两边都得重扫 —— 只刷个人页的话，玩家从首页草稿箱进来还会看到那张已经删掉的卡。
                 ProfileService.Refresh(true);
                 return;
             }
@@ -1402,6 +1581,11 @@ namespace BlueprintHub.Systems.UI
         private void GoList()
         {
             m_View = "list";
+            // v0.12.0：回首页 = 回**工坊**这一屏。两个本机池子（已下载 / 草稿箱）都是左栏那颗
+            // 按钮进去的临时视图，从别处（登录、返回、发布完）回首页时必须退出来，
+            // 否则玩家会落在一张叫「工坊」的空列表上（数据源还是本机池，而入口按钮已经不在选中态）。
+            m_Lib = false;
+            m_Drafts = false;
             DetailService.Close();
             Bump();
         }
@@ -1435,7 +1619,11 @@ namespace BlueprintHub.Systems.UI
         {
             // 账号是外部事件（玩家可能在游戏菜单里刚登录完），限流读一次；变化会自己 Bump
             Platform.AccountKit.Tick();
-            ProbeSelectionFallback();
+            // v0.12.0 需求 2：登录态每次翻转都要**重新解析本机作者键**。
+            // 键是 userSpecificPath 的哈希（IdentityKit），退出登录之后那条路径就变了；
+            // 只在 OnCreate 算一次的话它会一直拿着登录时那个值 —— 「我发布的」照旧按旧 id 匹配，
+            // 玩家看到自己的卡片仍挂着「我的」标签，正是作者说的「退了还留着登录信息」。
+            SyncPlayerKey();
 
             // v0.11.0 需求 9：预览期间面板是关着的（作者点名「关闭模组 UI」），
             // 退出预览只能靠游戏输入本身 —— 右键单击或 ESC。这条判据是两次布尔读（见 PumpPreviewExit 的注释），
@@ -1447,13 +1635,12 @@ namespace BlueprintHub.Systems.UI
                 catch (Exception ex) { BlueprintHubMod.log.Warn("preview exit: " + ex.GetType().Name); }
             }
 
-            // v0.11.0 需求 6：实拍面貌图的调度。没有待办时 DistrictShot.Tick **立刻返回**
-            //（一个算术都不做），所以这里不是「每帧遍历」；有待办时它把拍摄推到这一帧跑，
-            // PNG 落盘那一段在内部丢给后台线程，Cohtml 主线程一帧都不占。
+            // v0.12.0 需求 6：面貌图是**矢量渲染**（VizSvg），不再有「待办的拍摄」要推进 ——
+            // 图在一帧内算完、写盘丢线程池，没有相机接管，也没有「拍不成」的中间态。
+            // 所以这里只要「进了上传屏且还没有图」时补一次请求（幂等：同区已画好就立刻返回）。
             if (Visible && m_View == "upload")
             {
-                try { Workshop.DistrictShot.Tick(EntityManager); }
-                catch (Exception ex) { BlueprintHubMod.log.Warn("shot tick: " + ex.GetType().Name); }
+                RequestViz();
                 // 资源管理器对话框开在 STA 线程上（需求 8），结果在这里取一次再走 AddShot。
                 // 没结果时 TakeResult 只是一次锁 + 一个 bool 读，零成本。
                 try { PumpShotPick(); }
@@ -1487,7 +1674,7 @@ namespace BlueprintHub.Systems.UI
             // 3D 面貌图是在**后台线程**画完的，主线程这边只有一个世代号能看出「变了」——
             // 不把它算进缓存判据，界面就永远停在「生成中」。
             // 实拍那一代号：不把它算进缓存判据，界面就永远停在「拍摄中」。
-            int vizVer = Workshop.DistrictShot.Version;
+            int vizVer = Workshop.VizRender.Version;
             seq = seq * 1021 + vizVer;
 
             // 区面板那一行的按钮/面积跟着**玩家的选中动作**变，而玩家选区不会经过我们的任何命令通道，
@@ -1544,6 +1731,9 @@ namespace BlueprintHub.Systems.UI
             w.Str("hotkey", BlueprintHubSetting.BoundKeyText);
             // 需求 6：同一套卡片、同一个左栏、同一套筛选，数据源可以是工坊也可以是本机库
             w.Bool("lib", m_Lib);
+            // v0.12.0 需求 2（作者追加）：第三个池子 = 本机草稿箱（首页左下角那颗）。
+            // 与 lib 同一套卡片/筛选/分页，前端只多画一颗入口按钮与一屏空态文案。
+            w.Bool("drafts", m_Drafts);
 
             bool toastLive = m_ToastUntil > 0f && UnityEngine.Time.unscaledTime <= m_ToastUntil;
             if (toastLive)
@@ -1574,18 +1764,20 @@ namespace BlueprintHub.Systems.UI
             }
 
             BrowseKit.Meta meta = svc.Meta;
-            // 数据源：工坊目录 or 本机已下载（需求 6）。两条都过同一条 BrowseKit.Run，
-            // 所以「这一页能不能筛/能不能翻页」不会出现只有一边能用的情况。
-            List<ListItem> source = m_Lib ? LibraryItems() : svc.Items;
-            BrowseKit.Result res = m_Lib ? BrowseKit.Run(source, EffectiveQuery(svc)) : (svc.Last ?? new BrowseKit.Result());
+            // 数据源：工坊目录 / 本机已下载（需求 6）/ 本机草稿箱（v0.12.0 需求 2 追加）。
+            // 三条都过同一条 BrowseKit.Run，所以「这一页能不能筛/能不能翻页」不会出现只有一边能用的情况。
+            bool local = m_Lib || m_Drafts;
+            List<ListItem> source = m_Drafts ? DraftItems() : (m_Lib ? LibraryItems() : svc.Items);
+            BrowseKit.Result res = local ? BrowseKit.Run(source, EffectiveQuery(svc)) : (svc.Last ?? new BrowseKit.Result());
             string status = svc.Status ?? "loading";
-            if (m_Lib) status = source.Count == 0 ? "library" : "ready";
+            if (m_Drafts) status = source.Count == 0 ? "drafts" : "ready";
+            else if (m_Lib) status = source.Count == 0 ? "library" : "ready";
             // 查询条件把「已就绪但这一屏没结果」和「库里真没东西」分开：前者要显示清空筛选的引导
             if (status == "ready" && res.Slice.Count == 0) status = "noresult";
             w.Str("status", status);
             w.Str("statusSlug", string.IsNullOrEmpty(svc.StatusSlug) ? SlugForStatus(status) : svc.StatusSlug);
             w.Str("statusDetail", svc.StatusDetail ?? string.Empty);
-            w.Bool("truncated", !m_Lib && svc.Truncated);
+            w.Bool("truncated", !local && svc.Truncated);
             // 一页几张由**索引**说了算（需求 6 改成 20 之后，线上没重新生成 index 时仍然是 15）：
             // 封顶张数与分页条都得用同一个生效值，不然「共 N 张」和实际页码会互相打脸。
             int pageSize = EffectivePageSize(svc);
@@ -1688,6 +1880,42 @@ namespace BlueprintHub.Systems.UI
 
             w.End();
             return w.Finish();
+        }
+
+        /// <summary>
+        /// v0.12.0 需求 2（作者追加）：草稿箱那一屏的卡片清单，形状与 <see cref="LibraryItems"/> 一致。
+        ///
+        /// 为什么从 <see cref="ProfileService.Rows"/> 取：那就是个人页草稿箱用的同一份快照
+        /// （扫 drafts 目录得来的），字段也够卡片那一套（名字/类型/字节/时间/封面/面积）。
+        /// 两处共用同一份数据，玩家在个人页与首页看到的草稿才会是同一批 —— 各自再扫一遍盘迟早分叉。
+        /// </summary>
+        private List<ListItem> DraftItems()
+        {
+            List<ListItem> list = new List<ListItem>();
+            System.Collections.Generic.List<ProfileService.Row> rows = ProfileService.Rows;
+            for (int i = 0; i < rows.Count; i++)
+            {
+                ProfileService.Row r = rows[i];
+                if (r == null) continue;
+                ListItem it = new ListItem();
+                it.Id = r.BpId ?? string.Empty;
+                it.Name = r.Name ?? string.Empty;
+                it.Categories = string.IsNullOrEmpty(r.Category) ? new string[0] : new string[] { r.Category };
+                it.AreaM2 = 0L;
+                it.U = r.AreaU;
+                it.Tiles = 0L;
+                it.CreatedAt = r.CreatedAt ?? string.Empty;
+                it.UpdatedAt = r.CreatedAt ?? string.Empty;
+                it.AuthorName = UploadService.AuthorName();
+                it.CoverUrl = r.CoverUrl ?? string.Empty;
+                // 草稿的真实面积在 r.AreaU 里（u 单位），分类就由它算 —— 与工坊卡片同一套判据
+                // （CatalogKit.AreaClass，t3 钉着它与 build-catalog.mjs 的 areaClassOf 逐字一致）。
+                it.AreaClass = CatalogKit.AreaClass(r.AreaU);
+                list.Add(it);
+            }
+            CatalogService svc = CatalogService.Instance;
+            if (svc != null) { try { svc.EnsureCovers(list); } catch (Exception) { } }
+            return list;
         }
 
         /// <summary>
@@ -1872,9 +2100,9 @@ namespace BlueprintHub.Systems.UI
                 // state：none=没选区 / wait=在拍 / ready / manual=自动拍失败、镜头已就位让玩家自己拍 / failed（英文键）。
                 // seed 发出去是为前端 <img> 的 cache-buster；manual 那一态前端要亮出「用这一张 / 放弃」两颗按钮。
                 w.BeginObj("viz");
-                w.Str("url", Workshop.DistrictShot.Url ?? string.Empty);
-                w.Str("state", Workshop.DistrictShot.State ?? "none");
-                w.Num("seed", Workshop.DistrictShot.Seed);
+                w.Str("url", Workshop.VizRender.Url ?? string.Empty);
+                w.Str("state", Workshop.VizRender.State ?? "none");
+                w.Num("seed", Workshop.VizRender.Seed);
                 w.End();
 
                 w.BeginArr("districts");

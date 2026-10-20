@@ -34,7 +34,18 @@
 		  但它那条「重开表单不许再拍一遍 / 手动模式不许被抢走」的判据剥成了纯函数 ShotGate.cs，
 		  在这里离线钉死（判据表见 GateChecks.cs 的 [ShotGate] 一组）。
 		-->
-		<Compile Include="..\..\Bpc\ShotGate.cs" />
+		
+		<!--
+		  v0.12.0 需求 6：3D 矢量图渲染回来了（作者定案「截图效果还不如 3D 矢量图」）。
+		  它是纯逻辑（吃 CaptureModel + 种子吐 SVG，一个游戏类型都不碰），所以离线就能把图产出来，
+		  用 [VizSvg] 那一组钉住：真数据要真的进图（水/路宽/楼高/方向）、没数据不许画假、不许出方块字。
+		-->
+		<Compile Include="..\..\Bpc\VizSvg.cs" />
+		<!--
+		  注意：VizSvg 依赖 CatalogKit 的两个常量（CELL_EDGE_M 用于 Block 尺寸换算、
+		  QuantizeCm16/ToRelativeHeight 与采集侧同一套量化）。它们都在 CatalogKit.cs 里，
+		  而这个文件本来就已经被本工程引用了。
+		-->
 		<!--
 		  v0.10.0：三条原本只能在实机/线上才能撞出来的判断，全部压回这一层离线钉死 ——
 		    LoginGate.cs   平台登录态的真值表（R11「退出登录没真的退出」的根因，四格判据）

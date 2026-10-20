@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { C, IconArea, IconBack, IconBox, IconDownload, IconSearch, IconSpinner, IconTrash, IconWarning } from "./icons";
+import { C, IconArea, IconBack, IconBox, IconDownload, IconOutbox, IconSearch, IconSpinner, IconTrash, IconUpload, IconWarning } from "./icons";
 import { areaArgs, areaSlugFor, avatarColor, CAT_COLOR, cmd, coverPlan, ItemCard, Option, UiState } from "./api";
 import { LArgs, Translate, prettyCount } from "./l10n";
 
@@ -36,12 +36,24 @@ export const SideBar = ({ st, t }: { st: UiState; t: Translate }) => {
       {/* 需求 6：这一屏的数据源可以是工坊，也可以是**本机已下载**。切换按钮钉在左栏最下面 ——
           它是「换个池子看」而不是「换个筛选」，所以不混进上面那一列类型里。
           0.9.0 需求 1：作者实机说它「简陋」—— 原来它复用类型清单那一行（一个点 + 一行小字），
-          现在是一颗正经按钮：固定高度、有底色与描边、图标 + 文字居中成一组，选中态另有反馈。 */}
+          现在是一颗正经按钮：固定高度、有底色与描边、图标 + 文字居中成一组，选中态另有反馈。
+
+          v0.12.0 需求 2：下面多了一颗「草稿箱」。作者定案「退出登录不删已下载与草稿」，
+          于是这两样本机内容就不能再藏在**个人页**里 —— 个人页未登录时整块是空的，
+          草稿箱跟着进不去就说不通了。所以它与「已下载」并排钉在首页左下角，两者同构：
+          点一下换数据源、进那一屏，卡片、筛选、分页全部复用同一套。
+          两颗互斥（C# 那边进一个清另一个），这里按 st.lib / st.drafts 各自显示选中态。 */}
       <div className={"bph-lib" + (st.lib ? " bph-lib-on" : "")}
         title={t(st.lib ? "BTN_BACK_TO_WORKSHOP" : "BTN_LIBRARY")}
         onClick={() => cmd("lib")}>
         {st.lib ? <IconBack size={15} color={C.accent} /> : <IconBox size={15} color={C.accent} />}
         <span className="bph-lib-t">{t(st.lib ? "BTN_BACK_TO_WORKSHOP" : "BTN_LIBRARY")}</span>
+      </div>
+      <div className={"bph-lib bph-lib-drafts" + (st.drafts ? " bph-lib-on" : "")}
+        title={t("BTN_DRAFTBOX")}
+        onClick={() => cmd("draftsgo")}>
+        {st.drafts ? <IconBack size={15} color={C.accent} /> : <IconOutbox size={15} color={C.accent} />}
+        <span className="bph-lib-t">{t(st.drafts ? "BTN_BACK_TO_WORKSHOP" : "BTN_DRAFTBOX")}</span>
       </div>
     </div>
   );
@@ -298,6 +310,20 @@ export const StateArea = ({ st, t }: { st: UiState; t: Translate }) => {
         {st.statusDetail ? <div className="bph-state-tech">{st.statusDetail}</div> : null}
         <div className="bph-btn-row">
           <div className="bph-btn bph-btn-warn" onClick={() => cmd("retry")}><span>{t("BTN_RETRY")}</span></div>
+        </div>
+      </div>
+    );
+  }
+  // v0.12.0 需求 2：草稿箱空着说的话又不一样（三个池子三句，别混用）
+  if (st.status === "drafts") {
+    return (
+      <div className="bph-state">
+        <IconOutbox size={40} color={C.dim} />
+        <div className="bph-state-t">{t("DRAFTBOX_EMPTY")}</div>
+        <div className="bph-state-s">{t("DRAFTBOX_EMPTY_HINT")}</div>
+        <div className="bph-btn-row">
+          <div className="bph-btn bph-btn-lib" onClick={() => cmd("upform")}>
+            <IconUpload size={13} /><span>{t("DUPLOAD_TITLE")}</span></div>
         </div>
       </div>
     );

@@ -79,24 +79,205 @@ namespace BlueprintHub.Tests
             Check(LoginGate.ClearSignOutIntent(true, false) == false, "没有退出意图就不存在清不清");
         }
 
-        // ---------------- 实拍面貌图调度：v0.11.0 需求 6 ----------------
+        // ---------------- 面貌图：v0.12.0 需求 6 改成**矢量渲染** ----------------
+        //
+        // v0.11.0 那一组钉的是 ShotGate（「要不要重拍」的四条判据 + 手动模式不许抢镜头）。
+        // 那一整套随截图路线一起退场了：矢量图没有相机接管、没有「拍不成」、也没有手动态，
+        // 「同一块地不重画」这条判据搬进了 Workshop/VizRender.Ensure（ForRing + State 两格）。
+        // 这里改成钉**渲染器本身**（VizSvg 是纯函数，能产图就能断言）。
 
+        /// <summary>
+        /// 面貌图渲染器的离线断言。钉的是作者那几句话：
+        ///  · 真数据要真的进图（水、路宽、楼高/朝向）；
+        ///  · 没数据不许画假（空模型出占位图、没有水就不画水）；
+        ///  · 图里不许有方块字（SVG 里的字体回退链在零售版没有凭据）；
+        ///  · 同一份输入 + 同一个种子必须逐字节一致（不然「同一块地不重画」这条缓存会失效）。
+        /// </summary>
         private static void Viz(Action<bool, string> Check)
         {
             Console.WriteLine();
-            Console.WriteLine("[ShotGate]");
+            Console.WriteLine("[VizSvg]");
 
-            // NeedsShot：只有「ready + 有地址 + 同一块地 + 文件还在」四条同时成立才不重拍
-            Check(ShotGate.NeedsShot("ready", true, true, true) == false, "同一块地的现成图：重开表单不重拍（R15 口径延续）");
-            Check(ShotGate.NeedsShot("wait", true, true, true) == true, "还没拍完当然要发起");
-            Check(ShotGate.NeedsShot("failed", true, true, true) == true, "上一幅失败：允许再来一次");
-            Check(ShotGate.NeedsShot("ready", false, true, true) == true, "没有可挂的地址：重拍");
-            Check(ShotGate.NeedsShot("ready", true, false, true) == true, "换了一块地：必须重拍，不能拿别处的图骗人");
-            Check(ShotGate.NeedsShot("ready", true, true, false) == true, "文件被 PurgeTemp/PruneOld 收走了：重拍");
-            Check(ShotGate.NeedsShot("", true, true, true) == true, "状态为空串（开机初值）：发起第一幅");
-            // 与旧 VizGate 唯一的语义增量：手动模式是玩家刻意停留的地方，自动路径永远不许覆盖它
-            Check(ShotGate.NeedsShot("manual", false, false, false) == false, "玩家正在自己拍：Ensure 不许抢走镜头");
-            Check(ShotGate.NeedsShot("manual", true, true, true) == false, "手动态就算一切齐全也不重拍（那条路归玩家）");
+            // ---- 1. 空模型：出占位图，不许抛、不许有文字 ----
+            string empty = VizSvg.Build(new CaptureModel(), 0UL);
+            Check(empty.StartsWith("<svg"), "空模型也要出一张 SVG（上传屏没选区时显示的就是它）");
+            Check(empty.Contains("#0d151f"), "空图的底色是面板那套深色（不是白底闪一下）");
+            Check(IsAscii(empty), "图里一个非 ASCII 字符都不许有（SVG 文字没有字体凭据 ⇒ 实机全是方块）");
+
+            // ---- 2. 有真数据的一景：水域/路宽/楼高都要真的进图 ----
+            CaptureModel m = VizFixtureModel();
+            string svg = VizSvg.Build(m, 1UL);
+            Check(svg.StartsWith("<svg"), "有内容的模型出图");
+            Check(svg.Contains("<polygon"), "图里得有图元（不是一张空画布）");
+            Check(IsAscii(svg), "有内容的图同样一个非 ASCII 字符都没有");
+
+            // 水：这份夹具的河在中部，水里应有**偏蓝**的填充；没有水的那份模型不该出现同一种蓝。
+            // 判据不能直接比 WATER_DEEP/WATER_SHALLOW 两个常量：真实水深是插值出来的中间色
+            // （3m 深 → shallow 与 deep 之间 25% 那个点），比常量会把「画对了」判成失败。
+            // 所以判「有没有一块明显偏蓝的填充」——红通道显著低于蓝通道。
+            Check(HasBluishFill(svg), "真水深要真的画出水（需求 6：河流）");
+            CaptureModel dry = VizFixtureModel();
+            dry.HasWater = false;
+            dry.WaterDepthCm.Clear();
+            string drySvg = VizSvg.Build(dry, 1UL);
+            Check(!HasBluishFill(drySvg), "没有水数据的模型绝不许画水（不拿猜的当真的）");
+
+            // 路宽：同一张图里，宽 30m 的高架与 8m 的小路宽度必须不同
+            // （判据 = 图的字符数会变：宽度变了路面多边形就变。这条不精确，但能挡住「宽度被写死」那种退化）
+            CaptureModel narrow = VizFixtureModel();
+            for (int i = 0; i < narrow.Assets.Count; i++)
+                narrow.Assets[i].NetWidthM = 4.0;
+            Check(VizSvg.Build(narrow, 1UL) != svg, "路面宽度改了，画出来的图必须跟着变（宽度不是写死的常数）");
+
+            // 楼高：把楼全拔高，图必须变（楼高真的参与渲染）
+            CaptureModel tall = VizFixtureModel();
+            for (int i = 0; i < tall.Objects.Count; i++)
+                if (tall.Objects[i].Kind == "building") tall.Objects[i].HeightM *= 2.5;
+            Check(VizSvg.Build(tall, 1UL) != svg, "楼高改了图必须跟着变（不是只画 footprint）");
+
+            // 朝向：只转一栋楼的四元数，图必须变（需求 6：建筑方向要真）
+            CaptureModel turned = VizFixtureModel();
+            for (int i = 0; i < turned.Objects.Count; i++)
+            {
+                if (turned.Objects[i].Kind != "building") continue;
+                double yaw = 0.7;
+                turned.Objects[i].Qy = (float)Math.Sin(yaw * 0.5);
+                turned.Objects[i].Qw = (float)Math.Cos(yaw * 0.5);
+                break;
+            }
+            Check(VizSvg.Build(turned, 1UL) != svg, "楼转了个角度图必须跟着变（朝向真的用上了）");
+
+            // ---- 3. 确定性：同一份输入 + 同一个种子逐字节一致 ----
+            // 这条是「同一块地不重画」那张缓存的基石：不稳定的话每次重进面板图都在变。
+            Check(VizSvg.Build(m, 1UL) == svg, "同一份数据 + 同一个种子 ⇒ 逐字节相同的图");
+            Check(VizSvg.Build(m, 2UL) != svg, "换种子 ⇒ 图要变（换视角/换窗灯，需求 6 的「换一张」）");
+
+            // ---- 4. 建筑没有真实尺寸时：要画成等尺寸方块，不许漏画 ----
+            // 作者原话「做不到一样就方块，长度高度一样就行」。
+            CaptureModel noSize = VizFixtureModel();
+            for (int i = 0; i < noSize.Objects.Count; i++)
+            {
+                if (noSize.Objects[i].Kind != "building") continue;
+                noSize.Objects[i].SizeXM = 0; noSize.Objects[i].SizeZM = 0; noSize.Objects[i].HeightM = 0;
+            }
+            string noSizeSvg = VizSvg.Build(noSize, 1UL);
+            Check(noSizeSvg.Contains("<polygon"), "没有真实尺寸的楼照样要画（不许漏画成空白）");
+            Check(noSizeSvg != svg, "有尺寸与没尺寸画出来不是同一张（说明尺寸真的在用）");
+        }
+
+        private const string WATER_DEEP = "#123c5c";
+        private const string WATER_SHALLOW = "#2f7fa8";
+
+        /// <summary>
+        /// 图里有没有一块**明显偏蓝**的填充（红通道比蓝通道低 40 以上）。
+        /// 地形是绿/橄榄（红≈绿≥蓝）、楼是灰（三通道接近）、路是深灰 —— 只有水会红远低于蓝。
+        /// 这样判既不依赖具体色值（真实水深是插值出来的中间色），也不会被灰/绿误判。
+        /// </summary>
+        private static bool HasBluishFill(string svg)
+        {
+            foreach (System.Text.RegularExpressions.Match mm in
+                System.Text.RegularExpressions.Regex.Matches(svg, "fill=\"#([0-9a-f]{6})\""))
+            {
+                string hex = mm.Groups[1].Value;
+                int r = Convert.ToInt32(hex.Substring(0, 2), 16);
+                int b = Convert.ToInt32(hex.Substring(4, 2), 16);
+                if (b - r >= 40 && b >= 60) return true;
+            }
+            return false;
+        }
+
+        private static bool IsAscii(string s)
+        {
+            for (int i = 0; i < s.Length; i++) if (s[i] > 127) return false;
+            return true;
+        }
+
+        /// <summary>t3 用的面貌图夹具：一块有起伏、有河、有不同宽度道路、有楼有树的 32×32 格地块。</summary>
+        private static CaptureModel VizFixtureModel()
+        {
+            CaptureModel m = new CaptureModel();
+            const int n = 32;
+            const double step = 8.0;
+            m.TerrainNx = n; m.TerrainNy = n; m.TerrainStepM = step;
+            m.TerrainOriginX = 0; m.TerrainOriginZ = 0;
+            m.MinX = 0; m.MinZ = 0; m.MaxX = n * step; m.MaxZ = n * step;
+            m.CenterX = n * step * 0.5; m.CenterZ = n * step * 0.5;
+            m.RingX = new double[] { 0, n * step, n * step, 0 };
+            m.RingZ = new double[] { 0, 0, n * step, n * step };
+            m.RingY = new double[] { 0, 0, 0, 0 };
+            m.RingClosed = true;
+
+            for (int j = 0; j < n; j++)
+            {
+                for (int i = 0; i < n; i++)
+                {
+                    double x = i * step, z = j * step;
+                    double h = 8.0 * Math.Exp(-((x - 100) * (x - 100) + (z - 120) * (z - 120)) / (2 * 70.0 * 70.0));
+                    m.TerrainDeltasCm.Add(CatalogKit.QuantizeCm16(h));
+                    // 一条竖直的河（x 在 130~170 之间）
+                    double depth = (x > 130 && x < 170) ? 3.0 : 0.0;
+                    if (depth > 0) m.HasWater = true;
+                    m.WaterDepthCm.Add(depth > 0 ? CatalogKit.QuantizeCm16(depth) : (short)0);
+                }
+            }
+
+            int aPath = m.Asset("RoadPrefab", "Small Road", "net", 0, "");
+            m.Assets[aPath].NetWidthM = 8.0;
+            int aBig = m.Asset("RoadPrefab", "Large Road", "net", 0, "");
+            m.Assets[aBig].NetWidthM = 30.0;
+            int aBridge = m.Asset("RoadPrefab", "Large Road Elevated", "net", 0, "");
+            m.Assets[aBridge].NetElevatedWidthM = 30.0;
+            m.Assets[aBridge].NetSupportsBridge = true;
+
+            // 三条横路：小路 / 大路 / 抬升 6m 的桥
+            AddFixtureRoad(m, 10, 60, 240, 60, aPath, 0.0);
+            AddFixtureRoad(m, 10, 140, 240, 140, aBig, 0.0);
+            AddFixtureRoad(m, 10, 200, 240, 200, aBridge, 6.0);
+
+            int aBld = m.Asset("BuildingPrefab", "Residential", "building", 0, "");
+            int aTree = m.Asset("TreePrefab", "Oak", "tree", 0, "");
+            for (int k = 0; k < 10; k++)
+            {
+                CaptureObject o = new CaptureObject();
+                o.X = 30 + k * 20; o.Z = 90; o.Kind = "building";
+                o.Qw = 1f;
+                o.Asset = aBld;
+                o.SizeXM = 14; o.SizeZM = 10; o.HeightM = 12;
+                m.Objects.Add(o);
+            }
+            for (int k = 0; k < 20; k++)
+            {
+                CaptureObject o = new CaptureObject();
+                o.X = 20 + k * 11; o.Z = 30; o.Kind = "tree";
+                o.Qw = 1f;
+                o.Asset = aTree;
+                m.Objects.Add(o);
+            }
+            return m;
+        }
+
+        private static void AddFixtureRoad(CaptureModel m, double x1, double z1, double x2, double z2, int asset, double lift)
+        {
+            int i0 = m.Nodes.Count;
+            CaptureNode a = new CaptureNode();
+            a.X = x1; a.Z = z1; a.GroundY = 0; a.Elevation = lift; a.Qw = 1f;
+            m.Nodes.Add(a);
+            CaptureNode b = new CaptureNode();
+            b.X = x2; b.Z = z2; b.GroundY = 0; b.Elevation = lift; b.Qw = 1f;
+            m.Nodes.Add(b);
+            CaptureEdge e = new CaptureEdge();
+            e.StartNode = i0; e.EndNode = i0 + 1; e.Asset = asset;
+            e.LengthM = Math.Sqrt((x2 - x1) * (x2 - x1) + (z2 - z1) * (z2 - z1));
+            e.Bezier = new double[24];
+            double[] px = { x1, x1 + (x2 - x1) / 3, x1 + 2 * (x2 - x1) / 3, x2 };
+            double[] pz = { z1, z1 + (z2 - z1) / 3, z1 + 2 * (z2 - z1) / 3, z2 };
+            for (int k = 0; k < 4; k++)
+            {
+                e.Bezier[k * 3] = px[k];
+                e.Bezier[k * 3 + 1] = lift;
+                e.Bezier[k * 3 + 2] = pz[k];
+            }
+            m.Edges.Add(e);
         }
 
         // ---------------- 选图收口：R12（白名单 / 去重 / 封顶） ----------------

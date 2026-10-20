@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Globalization;
@@ -34,7 +34,12 @@ namespace BlueprintHub.Tests
         public static int Main(string[] args)
         {
             for (int i = 0; i + 1 < args.Length; i++)
+            {
                 if (args[i] == "--draft") return WriteDraftFixture(args[i + 1]);
+                // v0.12.0 需求 6：把面貌图按一份**造出来的**采集结果画出来落盘，人眼验收用。
+                // 它是纯逻辑（VizSvg 吃 CaptureModel + 种子），所以不用进游戏也能看这张图长什么样。
+                if (args[i] == "--viz") return WriteVizSamples(args[i + 1]);
+            }
 
             JsonBasics();
             MetaFromRealIndex();
@@ -1150,6 +1155,205 @@ namespace BlueprintHub.Tests
         }
 
         // ---------------- 夹具 ----------------
+
+        /// <summary>
+        /// v0.12.0 需求 6：造一份**带真数据**的采集结果，把面貌图画成 SVG 落到指定目录，供人眼验收。
+        ///
+        /// 造的是「作者点名的那几样都在」的一景：
+        ///  · 地形有起伏 + **一条斜穿的河**（真水深，不是按洼地猜的）；
+        ///  · 三条路，宽度分别取真实值 8m / 16m / 30m（判据是 prefab 的 m_DefaultWidth，不是线段长度）；
+        ///  · 一条**架在水上的桥**（节点抬升 6m ⇒ 渲染侧抬到空中并画桥墩）；
+        ///  · 楼有真实占地/楼高/朝向（yaw 各不同），另有两栋**没有真实尺寸**的楼验「等尺寸方块」那条；
+        ///  · 一片树林（植被单独一层）。
+        /// 这不是「好看样张」，是**回归夹具**：以后改渲染，把这四样跑一遍就知道还在不在。
+        /// </summary>
+        private static int WriteVizSamples(string outDir)
+        {
+            try
+            {
+                Directory.CreateDirectory(outDir);
+                CaptureModel m = VizFixture();
+                foreach (ulong seed in new ulong[] { 0UL, 1UL, 2UL, 3UL, 4UL })
+                {
+                    string svg = VizSvg.Build(m, seed);
+                    string f = Path.Combine(outDir, "viz-seed" + seed + ".svg");
+                    File.WriteAllText(f, svg, new UTF8Encoding(false));
+                    Console.WriteLine("  写出 " + f + "（" + svg.Length + " 字符）");
+                }
+                // 空模型那张占位图也要能出（上传视图在没选区时显示的就是它）
+                File.WriteAllText(Path.Combine(outDir, "viz-empty.svg"),
+                    VizSvg.Build(new CaptureModel(), 0UL), new UTF8Encoding(false));
+                Console.WriteLine("已写出 6 张到 " + outDir);
+                return 0;
+            }
+            catch (Exception ex)
+            {
+                Console.Error.WriteLine("--viz 失败：" + ex.GetType().Name + " " + ex.Message);
+                return 1;
+            }
+        }
+
+        /// <summary>造一份带水的采集结果（栅格 64×64，一格 8m ⇒ 512m 见方）。</summary>
+        private static CaptureModel VizFixture()
+        {
+            CaptureModel m = new CaptureModel();
+            const int n = 64;
+            const double step = 8.0;
+            m.TerrainNx = n; m.TerrainNy = n; m.TerrainStepM = step;
+            m.TerrainOriginX = 0; m.TerrainOriginZ = 0;
+            m.MinX = 0; m.MinZ = 0; m.MaxX = n * step; m.MaxZ = n * step;
+            m.CenterX = n * step * 0.5; m.CenterZ = n * step * 0.5;
+            m.CenterGroundY = 0;
+            m.AreaM2 = n * step * n * step;
+
+            // 区界：整块方形
+            m.RingX = new double[] { 0, n * step, n * step, 0 };
+            m.RingZ = new double[] { 0, 0, n * step, n * step };
+            m.RingY = new double[] { 0, 0, 0, 0 };
+            m.RingClosed = true;
+
+            // 地形：一个缓丘 + 一条斜穿的河谷（河谷下沉，河床低）
+            for (int j = 0; j < n; j++)
+            {
+                for (int i = 0; i < n; i++)
+                {
+                    double x = i * step, z = j * step;
+                    double hill = 14.0 * Math.Exp(-((x - 120) * (x - 120) + (z - 170) * (z - 170)) / (2 * 150.0 * 150.0));
+                    double ridge = 6.0 * Math.Exp(-((x - 380) * (x - 380)) / (2 * 90.0 * 90.0));
+                    // 河谷：沿 z = 0.62x + 60 这条线，宽 34m、深 7m
+                    double d = Math.Abs(z - (0.62 * x + 60)) / Math.Sqrt(1 + 0.62 * 0.62);
+                    double valley = -9.0 * Math.Exp(-(d * d) / (2 * 34.0 * 34.0));
+                    double h = hill + ridge + valley + 1.2 * Math.Sin(x / 41.0) * Math.Cos(z / 37.0);
+                    m.TerrainDeltasCm.Add(Bpc.CatalogKit.QuantizeCm16(h));
+                }
+            }
+
+            // 水面：河谷里有水（真水深），其余是干地
+            for (int j = 0; j < n; j++)
+            {
+                for (int i = 0; i < n; i++)
+                {
+                    double x = i * step, z = j * step;
+                    double d = Math.Abs(z - (0.62 * x + 60)) / Math.Sqrt(1 + 0.62 * 0.62);
+                    // 河宽约 30m：中心深 4.5m，边缘渐浅
+                    double depth = d < 22.0 ? 4.5 * (1.0 - d / 22.0) : 0.0;
+                    short cm = depth > 0.05 ? Bpc.CatalogKit.QuantizeCm16(depth) : (short)0;
+                    if (cm > 0) m.HasWater = true;
+                    m.WaterDepthCm.Add(cm);
+                }
+            }
+
+            // 三个路网资产：小路 8m / 主干道 16m / 高架 30m（真实宽度）
+            int aPath = m.Asset("RoadPrefab", "Small Road", "net", 0, "");
+            m.Assets[aPath].NetWidthM = 8.0;
+            int aMain = m.Asset("RoadPrefab", "Medium Road", "net", 0, "");
+            m.Assets[aMain].NetWidthM = 16.0;
+            int aBridge = m.Asset("RoadPrefab", "Large Road Elevated", "net", 0, "");
+            m.Assets[aBridge].NetWidthM = 24.0;
+            m.Assets[aBridge].NetElevatedWidthM = 30.0;
+            m.Assets[aBridge].NetSupportsBridge = true;
+
+            // 路 1：小路，笔直穿过丘陵
+            AddStraight(m, 40, 60, 470, 120, aPath, 0.0);
+            // 路 2：主干道，横穿
+            AddStraight(m, 30, 330, 480, 360, aMain, 0.0);
+            // 路 3：桥 —— 跨河，节点抬升 6m（渲染侧据此抬到空中）
+            AddStraight(m, 120, 200, 300, 300, aBridge, 6.0);
+
+            // 楼：有真实尺寸的几种（不同朝向），外加两栋没尺寸的（验等尺寸方块）
+            int aRes = m.Asset("BuildingPrefab", "Residential Low", "building", 0, "");
+            int aTower = m.Asset("BuildingPrefab", "Office Tower", "building", 0, "");
+            int aShop = m.Asset("BuildingPrefab", "Commercial", "building", 0, "");
+            Random rnd = new Random(20261020);
+            for (int k = 0; k < 46; k++)
+            {
+                double bx = 60 + rnd.NextDouble() * 380;
+                double bz = 70 + rnd.NextDouble() * 380;
+                // 别把楼放在河里（造一份讲得通的图）
+                double dv = Math.Abs(bz - (0.62 * bx + 60)) / Math.Sqrt(1 + 0.62 * 0.62);
+                if (dv < 30) continue;
+                bool tall = rnd.NextDouble() > 0.72;
+                CaptureObject o = new CaptureObject();
+                o.X = bx; o.Z = bz; o.GroundY = 0; o.Elevation = 0;
+                o.Kind = "building";
+                double yaw = rnd.NextDouble() * Math.PI * 2;
+                o.Qy = (float)Math.Sin(yaw * 0.5); o.Qw = (float)Math.Cos(yaw * 0.5);
+                o.Asset = tall ? aTower : (rnd.NextDouble() > 0.5 ? aRes : aShop);
+                o.SizeXM = tall ? 22 + rnd.NextDouble() * 10 : 12 + rnd.NextDouble() * 8;
+                o.SizeZM = tall ? 22 + rnd.NextDouble() * 10 : 10 + rnd.NextDouble() * 6;
+                o.HeightM = tall ? 48 + rnd.NextDouble() * 40 : 8 + rnd.NextDouble() * 8;
+                m.Objects.Add(o);
+            }
+            // 两栋**没有真实尺寸**的楼：验「做不到一样就方块，长宽高一样」那条
+            for (int k = 0; k < 2; k++)
+            {
+                CaptureObject o = new CaptureObject();
+                o.X = 300 + k * 40; o.Z = 120; o.GroundY = 0;
+                o.Kind = "building";
+                o.Qw = 1f;
+                o.Asset = aRes;
+                // SizeXM/SizeZM/HeightM 全 0 = 未知
+                m.Objects.Add(o);
+            }
+
+            // 树：一片林子（植被层）
+            int aTree = m.Asset("TreePrefab", "Oak", "tree", 0, "");
+            for (int k = 0; k < 150; k++)
+            {
+                CaptureObject o = new CaptureObject();
+                o.X = 30 + rnd.NextDouble() * 450;
+                o.Z = 380 + rnd.NextDouble() * 100;
+                o.GroundY = 0;
+                o.Kind = "tree";
+                o.Qw = 1f;
+                o.Asset = aTree;
+                m.Objects.Add(o);
+            }
+
+            // 功能区：几片住宅块（SizeX/SizeZ 是**单元格数**，一格 8m）
+            for (int gx = 0; gx < 5; gx++)
+            {
+                for (int gz = 0; gz < 4; gz++)
+                {
+                    CaptureZoneBlock b = new CaptureZoneBlock();
+                    b.X = 90 + gx * 48; b.Z = 90 + gz * 48;
+                    b.GroundY = 0;
+                    b.DirX = 1f; b.DirY = 0f;
+                    b.SizeX = 3; b.SizeZ = 3;
+                    m.Blocks.Add(b);
+                }
+            }
+            return m;
+        }
+
+        /// <summary>加一条直路：两个节点 + 一条边（Bezier 用直线四控制点，y 随抬升给出 ⇒ 桥梁有真实高度）。</summary>
+        private static void AddStraight(CaptureModel m, double x1, double z1, double x2, double z2, int asset, double lift)
+        {
+            int i0 = m.Nodes.Count;
+            CaptureNode a = new CaptureNode();
+            a.X = x1; a.Z = z1; a.GroundY = 0; a.Elevation = lift;
+            a.Qw = 1f;
+            m.Nodes.Add(a);
+            CaptureNode b = new CaptureNode();
+            b.X = x2; b.Z = z2; b.GroundY = 0; b.Elevation = lift;
+            b.Qw = 1f;
+            m.Nodes.Add(b);
+
+            CaptureEdge e = new CaptureEdge();
+            e.StartNode = i0; e.EndNode = i0 + 1; e.Asset = asset;
+            e.LengthM = Math.Sqrt((x2 - x1) * (x2 - x1) + (z2 - z1) * (z2 - z1));
+            // 直线等价的三次贝塞尔：a, a+1/3, a+2/3, b（y 取同一抬升）
+            e.Bezier = new double[24];
+            double[] px = { x1, x1 + (x2 - x1) / 3, x1 + 2 * (x2 - x1) / 3, x2 };
+            double[] pz = { z1, z1 + (z2 - z1) / 3, z1 + 2 * (z2 - z1) / 3, z2 };
+            for (int k = 0; k < 4; k++)
+            {
+                e.Bezier[k * 3] = px[k];
+                e.Bezier[k * 3 + 1] = lift;
+                e.Bezier[k * 3 + 2] = pz[k];
+            }
+            m.Edges.Add(e);
+        }
 
         private static List<ListItem> Fixture()
         {

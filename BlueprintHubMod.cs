@@ -21,7 +21,7 @@ namespace BlueprintHub
     public class BlueprintHubMod : IMod
     {
         /// <summary>与 &lt;ModVersion&gt;、<c>UI/mod.json</c> 三处一致，由 <c>node tools/check-copy.mjs</c> 的 [6] 钉死（本项目没有 scripts/verify.mjs）。</summary>
-        public const string kVersion = "0.11.0";
+        public const string kVersion = "0.12.0";
 
         public const string MOD_NAME = nameof(BlueprintHub);
 
@@ -144,7 +144,7 @@ namespace BlueprintHub
 
             HookQuit();
 
-            // v0.11.0 需求 1/2/3：写入信道（Cloudflare Worker）的基址由本机一个小文件给。
+            // v0.12.0 需求 1/2/3：写入信道（Cloudflare Worker）的基址由本机一个小文件给。
             // 没有那个文件 = 作者还没部署 = 这一整层哑掉，一个字节都不发出去（界面上也不显示半成品）。
             try { Workshop.WorkshopWrite.LoadConfig(); }
             catch (Exception ex) { log.Warn("write-config: " + ex.GetType().Name); }
@@ -252,7 +252,7 @@ namespace BlueprintHub
         {
             try
             {
-                // v0.11.0 需求 9：预览里的东西**必须**在退出这一刻消失（作者原话「关闭游戏时自动删除」）。
+                // v0.12.0 需求 9：预览里的东西**必须**在退出这一刻消失（作者原话「关闭游戏时自动删除」）。
                 // 这里只置一个旗子 + 让投喂器在拆除期不再往世界里写（BeginUndo 走的是已验证的那条撤销路）。
                 try { Workshop.ApplyService.DiscardPreviewOnQuit(); }
                 catch (Exception ex) { log.Warn("preview discard: " + ex.GetType().Name); }

@@ -493,6 +493,7 @@ namespace BlueprintHub
             { "ASSET_MOD_TIP", "来自模组：{name}" },
             { "CAT_ALL_TIP", "显示全部类型（会清空下面的多选）" },
             { "DRAFT_OPEN_TIP", "点开这张草稿，接着改。" },
+            { "PREVIEW_HINT", "右键返回 —— 预览仅显示资产，不支持显示地形、水流等变化。如需套用请先下载。" },
         };
 
         private static Dictionary<string, string> PanelZhTw() => new Dictionary<string, string>
@@ -691,6 +692,7 @@ namespace BlueprintHub
             { "ASSET_MOD_TIP", "來自模組：{name}" },
             { "CAT_ALL_TIP", "顯示全部類型（會清空下面的多選）" },
             { "DRAFT_OPEN_TIP", "點開這張草稿，接著改。" },
+            { "PREVIEW_HINT", "右鍵返回 —— 預覽僅顯示資產，不支援顯示地形、水流等變化。如需套用請先下載。" },
         };
 
         private static Dictionary<string, string> PanelEn() => new Dictionary<string, string>
@@ -962,6 +964,7 @@ namespace BlueprintHub
             { "ASSET_MOD_TIP", "From a mod: {name}" },
             { "CAT_ALL_TIP", "Show every type (clears the multi-select below)" },
             { "DRAFT_OPEN_TIP", "Open this draft and keep editing it." },
+            { "PREVIEW_HINT", "Right-click to go back - the preview shows assets only; terrain and water changes are not included. Download it first to apply." },
         };
 
         // ---- 其余 9 个官方语言各一份面板表；键集与 PanelEn 完全一致（tools/check-copy.mjs 的 [1] 会钉这一点）----

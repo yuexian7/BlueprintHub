@@ -503,6 +503,16 @@ export const PANEL_CSS = `
 .bph-p-grid .bph-card{width:288rem;margin:0 10rem 12rem 10rem;}
 .bph-p-grid .bph-cover{height:162rem;}
 
+/* ---------- v0.13.0 需求 8：预览时的底部提示条 ---------- */
+/* 贴屏幕底部居中、不吃点击（预览期间右键要落到游戏里才退得出来）。
+   面板关着的时候这一条仍然在：它是**另一个根**（与 .bph-root 并列挂在 Game 槽里）。 */
+.bph-prevhint{position:fixed;left:50%;bottom:26rem;margin-left:-420rem;width:840rem;z-index:60;
+  display:flex;flex-direction:row;align-items:center;justify-content:center;pointer-events:none;
+  padding:7rem 12rem;border-radius:10rem;
+  background-color:rgba(9,15,22,0.82);
+  border:1rem solid rgba(150,178,200,0.28);}
+.bph-prevhint span{font-size:12.5rem;color:#F0FBFF;text-align:center;line-height:1.4;}
+
 /* ---------- 入口方块（GameTopLeft）---------- */
 /* 外层只负责「在自动排列的那一行里占住自己、不伸不缩」：
    容器 .info-menu-layout 是 absolute top/left:10rem 的 display:flex 行，官方与所有模组的方块都在这一行，

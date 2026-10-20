@@ -120,6 +120,29 @@ namespace BlueprintHub.Workshop
         /// </summary>
         public static bool RequestPreview(string bpId, Entity anchor)
         {
+            double ax0, az0, ay0;
+            if (!TryGround(anchor, out ax0, out ay0, out az0))
+            {
+                Set("failed", bpId, "no-anchor");
+                Systems.UI.BlueprintHubUISystem.BumpIfAny();
+                return false;
+            }
+            return RequestPreviewAt(bpId, anchor, ax0, ay0, az0);
+        }
+
+        /// <summary>
+        /// v0.13.0 需求 8：以**显式给定的落点**起一次预览。
+        ///
+        /// 为什么要有这一条：作者要的是「元素跟着鼠标落」而不是「落在区中心」。
+        /// 落点由桥层用 <c>BlueprintHubUISystem.TryMouseGround</c> 算出来（相机射线 × 水平面），
+        /// 这里只负责用这个点当锚。高度仍取**那块地的地面高**（<paramref name="ay"/>）——
+        /// 玩家只是换了个平面位置，不该让整片蓝图悬空或陷进山里。
+        ///
+        /// 与真套用的差别仍然只有那三件（草稿目录而不是下载目录 / 不进存档 / 退出即删），
+        /// 其余全走同一套定义投喂管线 —— 预览与套用的观感因此永远一致。
+        /// </summary>
+        public static bool RequestPreviewAt(string bpId, Entity anchor, double ax, double ay, double az)
+        {
             if (string.IsNullOrEmpty(bpId) || !BlueprintId.IsValid(bpId)) { Set("failed", bpId, "bad-id"); return false; }
             if (anchor == Entity.Null) { Set("failed", bpId, "no-anchor"); Systems.UI.BlueprintHubUISystem.BumpIfAny(); return false; }
             if (!BlueprintHubMod.HasApplyPump) { Set("failed", bpId, "no-pump"); Systems.UI.BlueprintHubUISystem.BumpIfAny(); return false; }
@@ -128,14 +151,6 @@ namespace BlueprintHub.Workshop
             s_preview = 1;
             Set("busy", bpId, string.Empty);
             int gen = Interlocked.Increment(ref s_gen);
-            double ax, az, ay;
-            if (!TryGround(anchor, out ax, out ay, out az))
-            {
-                Interlocked.Exchange(ref s_running, 0);
-                Set("failed", bpId, "no-anchor");
-                Systems.UI.BlueprintHubUISystem.BumpIfAny();
-                return false;
-            }
             string dir = LocalLibrary.DraftOf(bpId);
             try { ThreadPool.QueueUserWorkItem(_ => BuildPlan(gen, dir, bpId, ax, az, ay)); }
             catch (Exception ex)

@@ -668,6 +668,234 @@ namespace BlueprintHub.Workshop
             catch (Exception ex) { BlueprintHubMod.log.Warn("purge " + bpId + ": " + ex.GetType().Name); }
         }
 
+        // ---------------- v0.13.0 需求 10：蓝图包（上传 / 回读）----------------
+
+        /// <summary>单张预览图的上限（与 Worker 侧 MAX_BP_PREV_BYTES 同值）。</summary>
+        public const long MAX_PREVIEW_BYTES = 3L * 1024L * 1024L;
+
+        /// <summary>
+        /// 整包上限（原始字节）。与 Worker 侧 MAX_BP_TOTAL_BYTES 同值 ——
+        /// 两边不一致的表现是「本地以为行、服务端 413」，玩家等了一场空。
+        /// </summary>
+        public const long MAX_PACKAGE_BYTES = 16L * 1024L * 1024L;
+
+        /// <summary>
+        /// 把一份草稿目录（meta.json + blob/*.bin + preview/*）**直接上传到 Worker 的 KV**。
+        ///
+        /// 为什么这条路允许存在（而客户端仍然没有仓库写凭据）：它写的是作者自己部署的那台写服务，
+        /// 鉴据与点赞评论同一条 ——「命令里的 userId 必须等于 bpId 尾段」。仓库那条路一个字都没变，
+        /// 玩家仍然不可能往公共仓库推东西。
+        ///
+        /// 体积帽在三处同时把着：这里（打包前看字节数）、Worker（解码后按原始字节判）、KV 自身（25 MB/值）。
+        /// 这里先判一次是为了**不白传**：一份 24 MB 的包传上去再被 413 打回，玩家的等待纯属浪费。
+        /// </summary>
+        /// <param name="draftDir">草稿目录（UploadService 刚写好的那一份）</param>
+        /// <param name="bpId">蓝图 ID（同时是鉴据的载体：尾段 = userId）</param>
+        /// <returns>空串 = 成功；否则是英文原因键（界面按词条说话）</returns>
+        public static string PublishPackage(string draftDir, string bpId)
+        {
+            if (!Enabled) return "no-worker";
+            if (string.IsNullOrEmpty(draftDir) || string.IsNullOrEmpty(bpId)) return "bad-args";
+            if (!BlueprintId.IsValid(bpId)) return "bad-id";
+            string userId = IdentityKit.PlayerKey();
+            if (string.IsNullOrEmpty(userId) || !BlueprintId.IsAuthorKey(userId)) return "no-user";
+
+            try
+            {
+                string meta = LocalLibrary.ReadText(Path.Combine(draftDir, "meta.json"));
+                if (string.IsNullOrEmpty(meta)) return "no-meta";
+                if (meta.Length > 64 * 1024) return "meta-too-big";
+
+                StringBuilder sb = new StringBuilder(meta.Length * 2 + 4096);
+                sb.Append("{\"v\":").Append(kProto)
+                  .Append(",\"bpId\":").Append(Json.Quote(bpId))
+                  .Append(",\"userId\":").Append(Json.Quote(userId))
+                  .Append(",\"meta\":").Append(Json.Quote(meta));
+
+                sb.Append(",\"blobs\":[");
+                bool firstBlob = true;
+                long total = 0L;
+                try
+                {
+                    string blobDir = Path.Combine(draftDir, "blob");
+                    if (Directory.Exists(blobDir))
+                    {
+                        foreach (string file in Directory.GetFiles(blobDir, "*.bin"))
+                        {
+                            string sha = Path.GetFileNameWithoutExtension(file);
+                            if (!IsHex16(sha)) continue;
+                            byte[] bytes = File.ReadAllBytes(file);
+                            total += bytes.LongLength;
+                            if (total > MAX_PACKAGE_BYTES) return "too-big";
+                            if (!firstBlob) sb.Append(',');
+                            firstBlob = false;
+                            sb.Append("{\"sha16\":").Append(Json.Quote(sha))
+                              .Append(",\"b64\":").Append(Json.Quote(Convert.ToBase64String(bytes))).Append('}');
+                        }
+                    }
+                }
+                catch (Exception ex) { BlueprintHubMod.log.Warn("publish blobs: " + ex.GetType().Name); return "io"; }
+                sb.Append(']');
+
+                sb.Append(",\"previews\":[");
+                bool firstPrev = true;
+                try
+                {
+                    string prevDir = Path.Combine(draftDir, "preview");
+                    if (Directory.Exists(prevDir))
+                    {
+                        foreach (string file in Directory.GetFiles(prevDir))
+                        {
+                            string name = Path.GetFileName(file);
+                            if (name.Length == 0 || name.IndexOf("..", StringComparison.Ordinal) >= 0) continue;
+                            byte[] bytes = File.ReadAllBytes(file);
+                            if (bytes.LongLength > MAX_PREVIEW_BYTES) continue;
+                            if (!firstPrev) sb.Append(',');
+                            firstPrev = false;
+                            sb.Append("{\"name\":").Append(Json.Quote(name))
+                              .Append(",\"b64\":").Append(Json.Quote(Convert.ToBase64String(bytes))).Append('}');
+                        }
+                    }
+                }
+                catch (Exception ex) { BlueprintHubMod.log.Warn("publish previews: " + ex.GetType().Name); return "io"; }
+                sb.Append("]}");
+
+                string body = sb.ToString();
+                string resp;
+                using (var cts = new CancellationTokenSource())
+                {
+                    cts.CancelAfter(TimeSpan.FromSeconds(90));
+                    using (HttpRequestMessage req = new HttpRequestMessage(HttpMethod.Post, BaseUrl + "/bp-publish"))
+                    {
+                        req.Content = new StringContent(body, Encoding.UTF8, "application/json");
+                        using (HttpResponseMessage r = s_http.SendAsync(req, cts.Token)
+                            .ConfigureAwait(false).GetAwaiter().GetResult())
+                        {
+                            resp = r.Content.ReadAsStringAsync().ConfigureAwait(false).GetAwaiter().GetResult();
+                            if (!r.IsSuccessStatusCode)
+                            {
+                                JsonValue bad;
+                                string err;
+                                string slug = (Json.TryParse(resp, out bad, out err) && bad.IsObject) ? bad.Str("slug") : string.Empty;
+                                BlueprintHubMod.log.Warn("上传蓝图包失败：" + (int)r.StatusCode + " " + slug);
+                                return slug.Length > 0 ? slug : "http-" + (int)r.StatusCode;
+                            }
+                        }
+                    }
+                }
+
+                JsonValue v;
+                string perr;
+                if (!Json.TryParse(resp, out v, out perr) || !v.IsObject) return "bad-response";
+                if (!v.Bool("ok", false)) return v.Str("slug", "rejected");
+                BlueprintHubMod.log.Info("蓝图包已上传到 Worker：" + bpId + "（" + total + " 字节 / "
+                    + v.Int("blobs", 0) + " 节）");
+                return string.Empty;
+            }
+            catch (OperationCanceledException) { return "timeout"; }
+            catch (Exception ex)
+            {
+                BlueprintHubMod.log.Warn("PublishPackage: " + ex.GetType().Name + " " + ex.Message);
+                return "io";
+            }
+        }
+
+        /// <summary>
+        /// 把 Worker 的回包解开成字节（只认两种：<c>{"meta":"…"}</c> 与 <c>{"b64":"…"}</c>）。
+        /// 由读侧那条兜底（<see cref="Platform.WorkshopClient"/> 的 WorkerFallbackAsync）调。
+        /// </summary>
+        public static byte[] DecodeWorkerPayload(string json)
+        {
+            if (string.IsNullOrEmpty(json)) return null;
+            try
+            {
+                JsonValue v;
+                string err;
+                if (!Json.TryParse(json, out v, out err) || !v.IsObject) return null;
+                string meta = v.Str("meta");
+                if (!string.IsNullOrEmpty(meta)) return Encoding.UTF8.GetBytes(meta);
+                string b64 = v.Str("b64");
+                if (!string.IsNullOrEmpty(b64)) return Convert.FromBase64String(b64);
+            }
+            catch (Exception ex) { BlueprintHubMod.log.Warn("worker payload: " + ex.GetType().Name); }
+            return null;
+        }
+
+        /// <summary>
+        /// 拉「我上传到 Worker 的那些蓝图」的清单（v0.13.0 需求 10 的读侧）。
+        ///
+        /// 返回的是 <see cref="ListItem"/>，字段名与工坊目录那一条**逐字相同** —— 于是首页、筛选、
+        /// 排序、点进详情、下载、套用全部零改动地复用同一条链。区别只在于 <c>CoverRepoPath</c> 是空的
+        /// （Worker 那边预览图按 bpId 存，仓库路径对不上），于是卡片画占位图案而不是碎图。
+        ///
+        /// 失败一律返回空列表、不抛：这条是**加菜**，仓库那一份才是主菜；断了也不能让首页空掉。
+        /// </summary>
+        public static List<ListItem> ListMine()
+        {
+            List<ListItem> items = new List<ListItem>();
+            if (!Enabled) return items;
+            string userId = IdentityKit.PlayerKey();
+            if (string.IsNullOrEmpty(userId) || !BlueprintId.IsAuthorKey(userId)) return items;
+            try
+            {
+                using (var cts = new CancellationTokenSource())
+                {
+                    cts.CancelAfter(TimeSpan.FromSeconds(12));
+                    using (HttpResponseMessage r = s_http.GetAsync(BaseUrl + "/bp-list?author=" + userId, cts.Token)
+                        .ConfigureAwait(false).GetAwaiter().GetResult())
+                    {
+                        if (!r.IsSuccessStatusCode) return items;
+                        string text = r.Content.ReadAsStringAsync().ConfigureAwait(false).GetAwaiter().GetResult();
+                        JsonValue v;
+                        string err;
+                        if (!Json.TryParse(text, out v, out err) || !v.IsObject) return items;
+                        foreach (JsonValue one in v.Arr("items").A())
+                        {
+                            if (one == null || !one.IsObject) continue;
+                            ListItem it = new ListItem();
+                            it.Id = one.Str("id");
+                            if (!BlueprintId.IsValid(it.Id)) continue;
+                            it.Name = one.Str("name");
+                            it.AuthorId = one.Str("author");
+                            it.AuthorName = one.Str("authorName");
+                            JsonValue cats = one.Arr("categories");
+                            List<string> list = new List<string>();
+                            foreach (JsonValue c in cats.A()) { string s2 = c.S(string.Empty); if (s2.Length > 0) list.Add(s2); }
+                            it.Categories = list.ToArray();
+                            it.AreaClass = one.Str("areaClass", "small");
+                            it.AreaM2 = one.Long("areaM2");
+                            long u = one.Long("u");
+                            it.U = u > 0L ? u : CatalogKit.U(it.AreaM2);
+                            it.Tiles = BrowseKit.Tiles(it.AreaM2, CatalogKit.TILE_AREA_M2);
+                            it.Downloads = one.Long("downloads");
+                            it.CreatedAt = one.Str("createdAt");
+                            it.UpdatedAt = one.Str("updatedAt");
+                            it.Description = one.Str("desc");
+                            it.CoverRepoPath = string.Empty;   // 见方法注释：Worker 那边预览图不是仓库路径
+                            items.Add(it);
+                        }
+                    }
+                }
+            }
+            catch (OperationCanceledException) { }
+            catch (Exception ex)
+            {
+                BlueprintHubMod.log.Warn("worker list: " + ex.GetType().Name);
+            }
+            return items;
+        }
+
+        private static bool IsHex16(string s)
+        {
+            if (string.IsNullOrEmpty(s) || s.Length != 16) return false;
+            for (int i = 0; i < s.Length; i++)
+            {
+                char c = s[i];
+                if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return false;
+            }
+            return true;
+        }
+
         private static void Notice(string slug, string kind)
         {
             lock (s_gate)

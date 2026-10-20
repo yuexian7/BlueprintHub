@@ -338,6 +338,8 @@ export interface UiState {
   hotkey: string;
   /** v0.11.0 需求 2/3：写入信道（作者部署的 Worker）通了没有。false = 点赞与评论两块整段不显示 */
   writeOn: boolean;
+  /** v0.13.0 需求 8：正在预览（面板关着，底部那条提示要靠它出现）。 */
+  previewing?: boolean;
   status: "loading" | "ready" | "empty" | "error" | "noresult" | string;
   statusSlug: string;
   statusDetail: string;         // 一行技术信息（镜像名 / 文件 / 异常类型），不是句子
@@ -391,6 +393,7 @@ export const EMPTY_STATE: UiState = {
   titleSlug: "PANEL_TITLE",
   hotkey: "",
   writeOn: false,
+  previewing: false,
   status: "loading",
   statusSlug: "STATUS_LOADING",
   statusDetail: "",

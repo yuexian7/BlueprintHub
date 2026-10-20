@@ -279,7 +279,71 @@ namespace BlueprintHub.Platform
                 }
             }
             if (lastMiss == 404) BlueprintHubMod.log.Info("三条镜像都 404：" + rel);
+            // v0.13.0 需求 10：三条镜像都没有 ⇒ 问一次 Worker（作者自己上传的那些只存在 KV 里）。
+            // 放在**最后**而不是最前：公共仓库仍是一等来源，Worker 只是「仓库里还没有」时的兜底，
+            // 这样没部署 Worker 的玩家一次多余请求都不会发（writeOn=false 时这里立刻返回 null）。
+            byte[] fromWorker = await WorkerFallbackAsync(rel, token).ConfigureAwait(false);
+            if (fromWorker != null) return fromWorker;
             return null;
+        }
+
+        /// <summary>
+        /// 仓库路径 → Worker 读取路径的**唯一映射**。只认两种形状，别的一律不转发：
+        ///   · <c>blob/&lt;sha16&gt;.bin</c>            → <c>/bp-blob?sha=&lt;sha16&gt;</c>（内容寻址，跨蓝图共用）
+        ///   · <c>blueprints/&lt;a&gt;/&lt;bpId&gt;/meta.json</c> → <c>/bp-meta?bpId=&lt;bpId&gt;</c>
+        /// 预览图（cover/截图）不转发：它们在 Worker 那一侧是按 bpId 存的，而这里的入参是仓库相对路径，
+        /// 对不上就不猜 —— 没封面时前端画占位图案，比给一张 404 的碎图好。
+        ///
+        /// 为什么映射放在客户端而不是让 Worker 提供一模一样的路径：Worker 是「写服务」，不是镜像；
+        /// 让它假装成仓库路径，会把「哪份数据在哪儿」这条边界糊掉。
+        /// </summary>
+        private static async Task<byte[]> WorkerFallbackAsync(string rel, CancellationToken token)
+        {
+            try
+            {
+                if (!Workshop.WorkshopWrite.Enabled) return null;
+                string url = null;
+                if (rel.StartsWith("blob/", StringComparison.Ordinal) && rel.EndsWith(".bin", StringComparison.Ordinal))
+                {
+                    string sha = rel.Substring(5, rel.Length - 9);
+                    if (IsHex16(sha)) url = Workshop.WorkshopWrite.BaseUrl + "/bp-blob?sha=" + sha;
+                }
+                else if (rel.StartsWith("blueprints/", StringComparison.Ordinal) && rel.EndsWith("/meta.json", StringComparison.Ordinal))
+                {
+                    string[] parts = rel.Split('/');
+                    if (parts.Length == 4 && Bpc.BlueprintId.IsValid(parts[2]))
+                        url = Workshop.WorkshopWrite.BaseUrl + "/bp-meta?bpId=" + parts[2];
+                }
+                if (url == null) return null;
+
+                using (var cts = CancellationTokenSource.CreateLinkedTokenSource(token))
+                {
+                    cts.CancelAfter(TimeSpan.FromSeconds(12));
+                    using (HttpResponseMessage resp = await s_http.GetAsync(url, cts.Token).ConfigureAwait(false))
+                    {
+                        if (!resp.IsSuccessStatusCode) return null;
+                        string text = await resp.Content.ReadAsStringAsync().ConfigureAwait(false);
+                        return Workshop.WorkshopWrite.DecodeWorkerPayload(text);
+                    }
+                }
+            }
+            catch (OperationCanceledException) { return null; }
+            catch (Exception ex)
+            {
+                BlueprintHubMod.log.Warn("worker fallback " + rel + ": " + ex.GetType().Name);
+                return null;
+            }
+        }
+
+        private static bool IsHex16(string s)
+        {
+            if (string.IsNullOrEmpty(s) || s.Length != 16) return false;
+            for (int i = 0; i < s.Length; i++)
+            {
+                char c = s[i];
+                if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return false;
+            }
+            return true;
         }
 
         /// <summary>

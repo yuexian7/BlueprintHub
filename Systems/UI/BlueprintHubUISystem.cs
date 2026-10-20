@@ -1469,6 +1469,43 @@ namespace BlueprintHub.Systems.UI
         /// 真到玩家直接退游戏怎么办：<see cref="BlueprintHubMod"/> 的退出钩子会调
         /// <see cref="ApplyService.DiscardPreviewOnQuit"/>，需求里那句「关闭游戏时自动删除」由那儿兜住。
         /// </summary>
+        /// <summary>
+        /// v0.13.0 需求 8：**鼠标所指的地面点**（世界米）。玩家点「预览」时元素就落在你正指着的地方，
+        /// 而不是区中心 —— 这是「按预览状态跟随鼠标」在**不重投喂定义**的前提下能安全做到的那一半。
+        ///
+        /// 怎么算：相机射线与「过 <paramref name="planeY"/> 的水平面」求交。用的是游戏自己的
+        /// <see cref="Game.Tools.ToolRaycastSystem.CameraRayPlaneIntersect"/>（public static，官方工具也在用它），
+        /// 所以鼠标位置的口径与游戏本身完全一致，不需要我们自己读 InputSystem 的屏幕坐标。
+        ///
+        /// 为什么用水平面而不是真地形射线：作者原话「这些预览元素不需要对齐任何东西，这样能大大减少计算」。
+        /// 平面求交是几次乘加；地形射线要走 SpatialSearch 的 job 链 —— 在「点一下按钮」这一下没必要付那个代价。
+        /// 拿不到相机/鼠标（刚读档、没有窗口焦点）就返回 false，调用方退回区中心。
+        /// </summary>
+        public bool TryMouseGround(double planeY, out double x, out double z)
+        {
+            x = z = 0d;
+            try
+            {
+                World w = World.DefaultGameObjectInjectionWorld;
+                if (w == null) return false;
+                var cam = w.GetOrCreateSystemManaged<Game.Rendering.CameraUpdateSystem>();
+                Game.Rendering.Viewer viewer;
+                if (cam == null || !cam.TryGetViewer(out viewer) || viewer == null) return false;
+                UnityEngine.Camera c = viewer.camera;
+                if (c == null) return false;
+                Unity.Mathematics.float3 p = Game.Tools.ToolRaycastSystem.CameraRayPlaneIntersect(
+                    c, new Unity.Mathematics.float3(0f, (float)planeY, 0f));
+                if (float.IsNaN(p.x) || float.IsNaN(p.z) || float.IsInfinity(p.x) || float.IsInfinity(p.z)) return false;
+                x = p.x; z = p.z;
+                return true;
+            }
+            catch (Exception ex)
+            {
+                BlueprintHubMod.log.Info("鼠标地面点不可用：" + ex.GetType().Name);
+                return false;
+            }
+        }
+
         private void RequestPreview(CatalogService svc, string arg)
         {
             // arg = 编辑对象（"draft:<id>" / "<id>"）时空串都行：预览吃的永远是**当前表单**
@@ -1501,7 +1538,20 @@ namespace BlueprintHub.Systems.UI
 
             m_PreviewReturnView = m_View;
             m_PreviewBpId = bpId;
-            if (!ApplyService.RequestPreview(bpId, target))
+            // v0.13.0 需求 8：**落点跟着鼠标**。作者原话「预览点击后不是让你直接把所有元素在原位置直接放上去，
+            // 是让你按蓝图中的所有元素的位置按预览状态跟随鼠标移动的位置进行移动」。
+            // 拿到鼠标所指的地面点就用它（只换平面位置，高度仍取这块地的地面高）；
+            // 拿不到（没窗口焦点、刚读档）就退回区中心 —— 宁可按老地方落，也不许把东西放到天上。
+            double gx, gy, gz;
+            bool haveGround = GroundOf(target, out gx, out gy, out gz);
+            double mx = 0d, mz = 0d;
+            bool onMouse = haveGround && TryMouseGround(gy, out mx, out mz);
+            bool started = onMouse
+                ? ApplyService.RequestPreviewAt(bpId, target, mx, gy, mz)
+                : ApplyService.RequestPreview(bpId, target);
+            BlueprintHubMod.log.Info("预览落点：" + (onMouse ? "鼠标所指（" + mx.ToString("0", CultureInfo.InvariantCulture)
+                + ", " + mz.ToString("0", CultureInfo.InvariantCulture) + "）" : "区中心（鼠标点不可用）"));
+            if (!started)
             {
                 m_PreviewBpId = string.Empty;
                 CleanupPreviewDraft();
@@ -1781,6 +1831,9 @@ namespace BlueprintHub.Systems.UI
             // 前端据此决定点赞/评论那两块显示真数据还是整段不出现 —— 半成品不给玩家看。
             w.Bool("writeOn", WorkshopWrite.Enabled);
             w.Str("modVersion", BlueprintHubMod.kVersion);
+            // v0.13.0 需求 8：预览期间面板是关着的，但**底部那条提示**要一直挂着（作者原话「预览时在游戏界面下方显示…」）。
+            // 所以这一格发到顶层，前端另起一个根去画那条横幅（不依赖面板可见）。
+            w.Bool("previewing", !string.IsNullOrEmpty(m_PreviewBpId));
             w.Str("titleSlug", "PANEL_TITLE");
             w.Str("hotkey", BlueprintHubSetting.BoundKeyText);
             // 需求 6：同一套卡片、同一个左栏、同一套筛选，数据源可以是工坊也可以是本机库

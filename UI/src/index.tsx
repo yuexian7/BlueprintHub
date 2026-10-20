@@ -161,6 +161,28 @@ const Toast = ({ st }: { st: UiState }) => {
   return <div key={st.toast.id} className={cls}>{t(st.toast.slug)}</div>;
 };
 
+/**
+ * v0.13.0 需求 8：**预览时的底部提示条**（作者原话：「预览时在游戏界面下方显示
+ * 『右键返回——预览仅显示资产，不支持显示地形、水流等变化。如需套用请先下载。』」）。
+ *
+ * 为什么单独一个根挂在 `Game` 槽里、而不是画在面板里：预览期间**面板是关着的**
+ * （`SetVisible(false)` 让玩家看真实游戏画面），面板那棵树 `display:none`，里面画什么都看不见。
+ * 所以这一条必须与面板并列、自己判断该不该出现（`st.previewing` 由 C# 顶层发）。
+ *
+ * 位置用 `position:fixed` 贴屏幕底部居中：作者说的是「游戏界面下方」，不是面板下方。
+ * 面板那条 `.bph-root` 是 `pointer-events:none`（只在面板本体上开启），这一条同样不吃点击 ——
+ * 预览期间玩家的右键要落到游戏里（那是退出预览的方式），被我们截住就退不出去了。
+ */
+const PreviewHint = ({ st }: { st: UiState }) => {
+  const t = useT();
+  if (!st.previewing) return null;
+  return (
+    <div className="bph-prevhint">
+      <span>{t("PREVIEW_HINT")}</span>
+    </div>
+  );
+};
+
 const Panel = () => {
   const st = useUiState();
   const t = useT();
@@ -174,10 +196,16 @@ const Panel = () => {
   const a = alpha.toFixed(3);
   const view = st.view || "list";
   return (
-    <div className="bph-root" style={{ display: st.visible ? "block" : "none" }}>
+    // 根**一直显示**，藏的是里面那块面板 —— 因为预览期间面板要关掉、而底部那条提示要留着。
+    // 面板关着时它仍然 `display:none`（Cohtml 对 display:none 的子树不布局不绘制，性能红线不动），
+    // 只是这一层壳从「整个根都不画」变成「只不画面板」。
+    <div className="bph-root" style={{ display: st.visible || st.previewing ? "block" : "none" }}>
       <div
         className="bph-panel"
-        style={{ background: "linear-gradient(180deg, rgba(23,34,47," + a + ") 0%, rgba(18,26,38," + a + ") 100%)" }}
+        style={{
+          display: st.visible ? "flex" : "none",
+          background: "linear-gradient(180deg, rgba(23,34,47," + a + ") 0%, rgba(18,26,38," + a + ") 100%)",
+        }}
       >
         <Header st={st} />
         {/* 视图由 C# 说了算（前端不留第二份状态）：详情 / 个人页 / 上传 / 列表 */}
@@ -194,6 +222,8 @@ const Panel = () => {
         <ConfirmLayer st={st} />
         <Toast st={st} />
       </div>
+      {/* v0.13.0 需求 8：预览时屏幕底部那条提示（面板关着也看得见） */}
+      <PreviewHint st={st} />
     </div>
   );
 };
@@ -290,6 +320,9 @@ const register: ModRegistrar = (moduleRegistry) => {
     moduleRegistry.append("Game", () => <Panel />);
     mounted++;
   } catch (e) { console.warn("[BlueprintHub] append Game failed", e); }
+  // v0.13.0 需求 8：底部那条提示**不能**用第二个 append —— 一个槽位只放得下一个组件
+  // （`tools/dev-preview.mjs` 的 append 就是 `comps[slot] = comp`，第二次调用会把面板整棵换掉；
+  //  实机侧同样没有「一个槽挂两个根」的凭据）。它改成画在**同一个根**里、面板元素之外。
   const districtHook = attachDistrictSection(moduleRegistry);
   // 需求 1：主路是把按钮并进「拆除」那一排。两条腿各自回执，C# 才知道该送哪一份数据
   //（包上了 → 我们那条独立 section 立刻不画，界面上永远只有一颗按钮，不会上下重复）。

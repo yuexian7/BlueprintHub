@@ -240,6 +240,14 @@ const CASES = [
     not: ["BTN_PREVIEW", "PREVIEW_TIP", "PREVIEW_BUSY"],
   },
   {
+    // v0.13.0 需求 8：**预览时屏幕底部那条提示**必须出现，而且面板关着也还在（它是另一个根）。
+    // 作者点名的原话就是这句话，所以逐字钉住；同时钉「不吃点击」那一层（pointer-events:none 写在样式里）。
+    name: "预览时底部挂着那句提示（v0.13.0 需求 8）",
+    q: "?view=upload&logged=1&demo=24&act=click:.bph-btn-preview;wait:700",
+    has: ["bph-prevhint", "右键返回", "预览仅显示资产", "如需套用请先下载"],
+    not: ["previewing|0"], budget: 5200,
+  },
+  {
     // 按下去：面板关掉，左上角入口方块回来。判据与 0.9.0 需求 4 那条关面板的用例同一套
     // （关面板**不卸载那棵树**，只把 .bph-root 置 display:none —— 所以不能判「bph-btn-preview 不见了」，
     //  它在 DOM 里还在；判的是 display:none 与入口方块这两件真实发生的事）。

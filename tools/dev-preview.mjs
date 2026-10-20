@@ -494,6 +494,8 @@ async function buildState() {
     // v0.11.0 需求 2/3：写入通道开没开（= C# 那句 WorkshopWrite.Enabled）。
     // 关着的时候界面整块不出现点赞与评论 —— 作者定案「部署前不给玩家看半成品」。
     writeOn: session.writeOn,
+    // v0.13.0 需求 8：预览时面板是关着的，但底部那条提示要一直在（C# 顶层同一格）
+    previewing: !!session.previewDraft,
     // 需求 4/7：三屏的路由与那两屏的数据（列表屏不带 detail/profile，和 C# 的「只在站那一屏才发」同口径）
     view: session.view,
     detail: session.view === "detail" ? detailPayload(src) : undefined,

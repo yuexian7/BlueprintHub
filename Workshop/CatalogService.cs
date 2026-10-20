@@ -201,6 +201,29 @@ namespace BlueprintHub.Workshop
             }
             if (token != Volatile.Read(ref _reloadToken)) return;
             _truncated = pages > BrowseKit.MAX_ALL_PAGES;
+
+            // v0.13.0 需求 10：把「我上传到 Worker 的那些」并进同一份目录。
+            // 为什么要并进来而不是另开一屏：作者要的是「能测上传和下载」—— 传完在首页看得见、
+            // 点进去能下载、下载完能套用，这条链只能走**同一套卡片与详情页**。
+            // 去重按 bpId：同一张既在仓库又在 Worker（作者搬运过）时，以仓库那一份为准（它带封面与统计）。
+            if (Workshop.WorkshopWrite.Enabled)
+            {
+                try
+                {
+                    List<ListItem> mine = Workshop.WorkshopWrite.ListMine();
+                    for (int i = 0; i < mine.Count; i++)
+                    {
+                        ListItem one = mine[i];
+                        if (one == null || string.IsNullOrEmpty(one.Id)) continue;
+                        bool dup = false;
+                        for (int k = 0; k < acc.Count; k++)
+                            if (acc[k] != null && acc[k].Id == one.Id) { dup = true; break; }
+                        if (!dup) acc.Insert(0, one);        // 自己刚传的排最前
+                    }
+                }
+                catch (Exception ex) { BlueprintHubMod.log.Warn("worker list merge: " + ex.GetType().Name); }
+            }
+
             Set(acc.Count == 0 ? STATUS_EMPTY : STATUS_READY, "EMPTY_TITLE", acc);
         }
 

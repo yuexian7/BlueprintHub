@@ -864,7 +864,27 @@ namespace BlueprintHub.Workshop
             // 「上传工坊」与「保存至草稿箱」的唯一区别就在这里：多一份待投递标记。
             // 客户端没有任何能写公共仓库的凭据（定死的纪律），所以「上传」= 排进投递队列，
             // 由作者那条搬运路（scripts/ingest-draft.mjs）收走；界面上那句话必须与这个事实一致。
-            if (publish) MarkPending(dir, bpId);
+            if (publish)
+            {
+                // v0.13.0 需求 10：发布有**两条路**，按有没有部署 Worker 分流：
+                //  · 部署了（writeOn）：直接把包传到 Worker 的 KV —— 这就是作者要的「服务器那边打通、能测上传」。
+                //    传成功就不必再排投递队列（那份标记是给「作者本机 ingest」用的旁路）；
+                //  · 没部署：照旧落 pending-publish.json，等作者本机的 ingest-draft 搬进公共仓库。
+                bool uploaded = false;
+                if (Workshop.WorkshopWrite.Enabled)
+                {
+                    string upErr = Workshop.WorkshopWrite.PublishPackage(dir, bpId);
+                    uploaded = upErr.Length == 0;
+                    if (uploaded) TryClearPending(dir);
+                    else
+                    {
+                        // 传失败**不静默**：留悬标记（下次投递还能救），并把原因记进 Detail 供界面说话
+                        Detail = "upload:" + upErr;
+                        BlueprintHubMod.log.Warn("蓝图包上传失败（已回退到投递队列）：" + upErr);
+                    }
+                }
+                if (!uploaded) MarkPending(dir, bpId);
+            }
             else TryClearPending(dir);
 
             BpId = bpId;

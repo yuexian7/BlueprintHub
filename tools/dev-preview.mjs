@@ -317,6 +317,7 @@ const session = {
   // 关掉时评论与点赞整块不出现（作者定案「部署前不给玩家看半成品」），
   // 所以台子必须能拍出这一关的**两面**，否则「关掉时藏干净」这条永远没人验。
   categories: [],
+  dlFail: "",
   writeOn: false, likedFlag: false, serverLikeRaw: "", appliedTo: "",
   // 这台假机器点过赞的蓝图；serverLikes 是「服务端那份答案」（Map<bpId, 人数>，**没有这一项 = 未知**）。
   // 关键口径与 WorkshopWrite.ApplyResult 一致：没有答案时界面退回目录里的 likes 字段；
@@ -947,8 +948,14 @@ async function onCmd(raw) {
   // 0.8.0 需求 4：界面上不存在「点一下 +1」这种东西了（客户端写不了公共数据面）。
   // 卡片与详情页那颗 = **下载**（搬进本机库），与 C# 的 `case "dl"` 同一条。
   else if (kind === "dl") {
-    session.downloaded.add(arg);                     // 已经在库里也不报错：C# 那边给的是同一句 DL_DONE
-    session.toast = { id: ++toastId, slug: "DL_DONE", kind: "ok" };
+    // v0.13.0: the download result must say something. `?dlfail=partial|no-meta` mirrors the two
+    // failure keys `LibraryService` publishes (before this fix nothing read them at all).
+    if (session.dlFail) {
+      session.toast = { id: ++toastId, slug: session.dlFail === "partial" ? "DL_PARTIAL" : "DL_FAIL", kind: "warn" };
+    } else {
+      session.downloaded.add(arg);                   // 已经在库里也不报错：C# 那边给的是同一句 DL_DONE
+      session.toast = { id: ++toastId, slug: "DL_DONE", kind: "ok" };
+    }
   }
   // 需求 6：左栏最下面那颗 = 换数据源（工坊 ↔ 本机已下载），不是换一个筛选
   else if (kind === "lib") { session.lib = !session.lib; session.page = 1; }
@@ -2063,6 +2070,7 @@ const server = http.createServer((req, res) => {
     // 后两条只对着**详情那一张**生效，而那一张的 id 是 detailPayload 里才解析出来的
     // （?did= 没给时它退回目录里第一张），所以这里只存「有没有 / 是几」，落到 id 在那边做。
     session.writeOn = g("write", "") === "1";
+    session.dlFail = ["partial", "no-meta"].includes(g("dlfail", "")) ? g("dlfail", "") : "";
     session.likedFlag = g("liked", "") === "1";
     session.serverLikeRaw = g("serverlikes", "");
     session.postCount = Math.max(0, Math.min(12, Number(g("posts", "0")) || 0));

@@ -1745,6 +1745,17 @@ namespace BlueprintHub.Systems.UI
             catch (Exception) { UploadService.ReadyDistrict = Entity.Null; }
         }
 
+        /// <summary>
+        /// 下载失败键 → 界面那句话。判据只在 `LibraryService` 那一处（它发的键就是这几个），
+        /// 这里只做翻译 —— 不合并成一句「下载失败」，因为「包不全」和「连不上」玩家能做的事不一样。
+        /// 键写成**字面量**：文案门禁是静态扫的，拼出来的键它看不见（那样 DL_PARTIAL 会被判成没人引用）。
+        /// </summary>
+        private static string DlDetailSlug(string detail)
+        {
+            if (!string.IsNullOrEmpty(detail) && detail.StartsWith("partial", StringComparison.Ordinal)) return "DL_PARTIAL";
+            return "DL_FAIL";
+        }
+
         private string GetState()
         {
             // 账号是外部事件（玩家可能在游戏菜单里刚登录完），限流读一次；变化会自己 Bump
@@ -1789,6 +1800,21 @@ namespace BlueprintHub.Systems.UI
             int seq = (svc == null ? 0 : svc.Seq) * 4 + (Visible ? 2 : 0);
             int opacity = (int)Math.Round(BlueprintHubSetting.s_PanelOpacity * 100f);
             seq += opacity;
+            // v0.13.0：**下载的结果要说话**。
+            //
+            // 这一条此前是断的：`LibraryService` 认真地记了 Phase/Detail（idle/busy/done/failed），
+            // 而**没有任何一处读它** —— 玩家点「下载」之后，网络失败或包不全时按钮毫无反应，
+            // 界面停在「下载」上，看起来像点了没生效。状态有人写、没人读，与「缓存判据漏一格」同一类。
+            //
+            // 判据用「有没有新结果」（TakeResult 取走即清）：一次下载只播一次，重进详情页不会重复弹。
+            string dlDetail;
+            string dlPhase = Workshop.LibraryService.TakeResult(out dlDetail);
+            if (!string.IsNullOrEmpty(dlPhase))
+            {
+                if (dlPhase == "done") Toast("DL_DONE", "ok");
+                else if (dlPhase == "failed") Toast(DlDetailSlug(dlDetail), "warn");
+            }
+
             // v0.11.0 需求 2/3：写入侧（点赞、评论、删除回执）是**后台线程**发出去的，
             // 主线程这边只有 WorkshopWrite 那两个计数器能看出「变了」。不把它算进缓存判据，
             // 玩家点完赞数字不动、评论发出去不出现 —— 与当初面貌图/实拍那一代号同一个病。

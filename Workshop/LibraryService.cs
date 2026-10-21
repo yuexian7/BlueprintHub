@@ -251,6 +251,28 @@ namespace BlueprintHub.Workshop
         /// </summary>
         public static DownloadState Last = new DownloadState();
 
+        /// <summary>
+        /// v0.13.0：**取走一次下载结果**（取走即清）。返回空串 = 没有新结果。
+        ///
+        /// 为什么要有这一条：`Last` 写完就一直在那儿，界面若直接读它，重进详情页会把上一次的结果
+        /// 再播一遍。取走的语义是「这条消息已经有人看过了」，与 `AnimatedSettings` 那类回执同一条口径。
+        /// 谁调：桥层 getter（每帧一次，但没新结果时只是一次锁 + 一个字段比较）。
+        /// </summary>
+        public static string TakeResult(out string detail)
+        {
+            detail = string.Empty;
+            lock (s_gate)
+            {
+                if (!s_resultPending) return string.Empty;
+                s_resultPending = false;
+                detail = Last == null ? string.Empty : (Last.Detail ?? string.Empty);
+                return Last == null ? string.Empty : (Last.Phase ?? string.Empty);
+            }
+        }
+
+        /// <summary>有待播的结果（<see cref="Set"/> 在 done/failed 时置真，取走后归假）。</summary>
+        private static bool s_resultPending;
+
         public sealed class DownloadState
         {
             public string BpId = string.Empty;
@@ -416,7 +438,12 @@ namespace BlueprintHub.Workshop
                 Detail = detail ?? string.Empty,
                 Busy = phase == "busy",
             };
-            lock (s_gate) Last = s;
+            lock (s_gate)
+            {
+                Last = s;
+                // 只有终态值得播一次；busy 是过程，别每推进一步就弹一句
+                if (phase == "done" || phase == "failed") s_resultPending = true;
+            }
             Systems.UI.BlueprintHubUISystem.BumpIfAny();
         }
 

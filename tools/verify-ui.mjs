@@ -371,6 +371,19 @@ const CASES = [
     has: ["bph-btn-del"],
   },
   // ---------------- 0.8.0 需求 11：下载 / 套用 / 撤销 ----------------
+  {
+    // v0.13.0: a download that comes back incomplete now says so. Before this fix LibraryService
+    // recorded busy/done/failed and **nothing ever read it** - clicking Download on a bad connection
+    // changed nothing on screen at all.
+    name: "Incomplete download says so (v0.13.0)",
+    q: "?view=detail&demo=24&did=demo-12-transit&dlfail=partial&act=click:.bph-btn-main;wait:700",
+    has: ["没下完"], budget: 5200,
+  },
+  {
+    name: "Good download still says done (v0.13.0)",
+    q: "?view=detail&demo=24&did=demo-12-transit&act=click:.bph-btn-main;wait:700",
+    has: ["已下载"], not: ["没下完"], budget: 5200,
+  },
   { name: "点卡片进详情（需求 7）", q: "?demo=24&act=clickN:.bph-card=0;wait:600", has: ["bph-detail", "构成", "放进你的城市"], budget: 4200 },
   {
     // v0.11.0 需求 4：「分节（内容寻址）」那一整块撤了 —— 五个内部节名加一串哈希对玩家没有决策价值，

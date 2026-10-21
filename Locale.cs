@@ -499,6 +499,7 @@ namespace BlueprintHub
             { "DRAFT_OPEN_TIP", "点开这张草稿，接着改。" },
             { "PREVIEW_HINT", "右键返回 —— 预览仅显示资产，不支持显示地形、水流等变化。如需套用请先下载。" },
             { "ASSETS_SHOWN", "显示前 {m} 项，共 {n} 项。" },
+            { "DL_PARTIAL", "这份包没下完（有几节没取到）。再下载一次通常就好了。" },
         };
 
         private static Dictionary<string, string> PanelZhTw() => new Dictionary<string, string>
@@ -758,6 +759,7 @@ namespace BlueprintHub
             { "BTN_UPLOAD_AGAIN", "再傳一張" },
             { "UP_AGAIN_TIP", "清空這張表單，接著上傳下一張" },
             { "ASSETS_SHOWN", "顯示前 {m} 項，共 {n} 項。" },
+            { "DL_PARTIAL", "這份包沒下完（有幾節沒取到）。再下載一次通常就好了。" },
         };
 
         private static Dictionary<string, string> PanelEn() => new Dictionary<string, string>
@@ -1031,6 +1033,7 @@ namespace BlueprintHub
             { "DRAFT_OPEN_TIP", "Open this draft and keep editing it." },
             { "PREVIEW_HINT", "Right-click to go back - the preview shows assets only; terrain and water changes are not included. Download it first to apply." },
             { "ASSETS_SHOWN", "Showing the first {m} of {n}." },
+            { "DL_PARTIAL", "This package came down incomplete (some sections are missing). Downloading it again usually fixes it." },
         };
 
         // ---- 其余 9 个官方语言各一份面板表；键集与 PanelEn 完全一致（tools/check-copy.mjs 的 [1] 会钉这一点）----
@@ -1292,6 +1295,7 @@ namespace BlueprintHub
             { "DRAFT_OPEN_TIP", "Diesen Entwurf öffnen und weiterbearbeiten." },
             { "PREVIEW_HINT", "Rechtsklick zurück - die Vorschau zeigt nur Objekte; Änderungen an Gelände und Wasser sind nicht enthalten. Zum Anwenden erst herunterladen." },
             { "ASSETS_SHOWN", "Die ersten {m} von {n} werden angezeigt." },
+            { "DL_PARTIAL", "Dieses Paket kam unvollständig an (einige Abschnitte fehlen). Ein erneuter Download hilft meistens." },
         };
 
         private static Dictionary<string, string> PanelEs() => new Dictionary<string, string>
@@ -1551,6 +1555,7 @@ namespace BlueprintHub
             { "DRAFT_OPEN_TIP", "Abrir este borrador y seguir editándolo." },
             { "PREVIEW_HINT", "Clic derecho para volver: la vista previa solo muestra objetos; los cambios de terreno y agua no están incluidos. Descárgalo para aplicarlo." },
             { "ASSETS_SHOWN", "Se muestran los primeros {m} de {n}." },
+            { "DL_PARTIAL", "El paquete llegó incompleto (faltan algunas secciones). Volver a descargarlo suele arreglarlo." },
         };
 
         private static Dictionary<string, string> PanelFr() => new Dictionary<string, string>
@@ -1810,6 +1815,7 @@ namespace BlueprintHub
             { "DRAFT_OPEN_TIP", "Ouvrir ce brouillon et continuer à le modifier." },
             { "PREVIEW_HINT", "Clic droit pour revenir : l’aperçu ne montre que les objets ; les changements de terrain et d’eau ne sont pas inclus. Télécharge-le pour l’appliquer." },
             { "ASSETS_SHOWN", "Les {m} premiers sur {n} sont affichés." },
+            { "DL_PARTIAL", "Le paquet est arrivé incomplet (il manque des sections). Le retélécharger suffit en général." },
         };
 
         private static Dictionary<string, string> PanelIt() => new Dictionary<string, string>
@@ -2069,6 +2075,7 @@ namespace BlueprintHub
             { "DRAFT_OPEN_TIP", "Apri questa bozza e continua a modificarla." },
             { "PREVIEW_HINT", "Clic destro per tornare: l’anteprima mostra solo gli oggetti; i cambiamenti a terreno e acqua non sono inclusi. Scaricalo per applicarlo." },
             { "ASSETS_SHOWN", "Sono mostrati i primi {m} di {n}." },
+            { "DL_PARTIAL", "Il pacchetto è arrivato incompleto (mancano alcune sezioni). Di solito basta scaricarlo di nuovo." },
         };
 
         private static Dictionary<string, string> PanelJa() => new Dictionary<string, string>
@@ -2328,6 +2335,7 @@ namespace BlueprintHub
             { "DRAFT_OPEN_TIP", "この下書きを開いて、続きを編集します。" },
             { "PREVIEW_HINT", "右クリックで戻る — プレビューはオブジェクトのみで、地形や水の変化は含まれません。適用するには先にダウンロードしてください。" },
             { "ASSETS_SHOWN", "{n} 件のうち最初の {m} 件を表示しています。" },
+            { "DL_PARTIAL", "このパッケージは途中までしか届いていません（一部のセクションが欠けています）。もう一度ダウンロードすればたいてい直ります。" },
         };
 
         private static Dictionary<string, string> PanelKo() => new Dictionary<string, string>
@@ -2587,6 +2595,7 @@ namespace BlueprintHub
             { "DRAFT_OPEN_TIP", "이 초안을 열어 계속 편집합니다." },
             { "PREVIEW_HINT", "오른쪽 클릭으로 돌아가기 — 미리보기는 오브젝트만 표시하며 지형과 물의 변화는 포함되지 않습니다. 적용하려면 먼저 내려받으세요." },
             { "ASSETS_SHOWN", "{n}개 중 처음 {m}개를 표시합니다." },
+            { "DL_PARTIAL", "이 패키지가 일부만 받아졌습니다(일부 섹션이 빠졌습니다). 다시 내려받으면 보통 해결됩니다." },
         };
 
         private static Dictionary<string, string> PanelPl() => new Dictionary<string, string>
@@ -2846,6 +2855,7 @@ namespace BlueprintHub
             { "DRAFT_OPEN_TIP", "Otwórz ten szkic i edytuj dalej." },
             { "PREVIEW_HINT", "Prawy przycisk wraca — podgląd pokazuje tylko obiekty; zmiany terenu i wody nie są uwzględnione. Aby zastosować, najpierw pobierz." },
             { "ASSETS_SHOWN", "Pokazano pierwsze {m} z {n}." },
+            { "DL_PARTIAL", "Pakiet dotarł niekompletny (brakuje niektórych sekcji). Ponowne pobranie zwykle pomaga." },
         };
 
         private static Dictionary<string, string> PanelPtBr() => new Dictionary<string, string>
@@ -3105,6 +3115,7 @@ namespace BlueprintHub
             { "DRAFT_OPEN_TIP", "Abrir esta minuta e continuar editando." },
             { "PREVIEW_HINT", "Botão direito para voltar — a prévia mostra apenas objetos; mudanças de terreno e água não estão incluídas. Baixe para aplicar." },
             { "ASSETS_SHOWN", "Mostrando os primeiros {m} de {n}." },
+            { "DL_PARTIAL", "O pacote chegou incompleto (faltam algumas seções). Baixar de novo costuma resolver." },
         };
 
         private static Dictionary<string, string> PanelRu() => new Dictionary<string, string>
@@ -3364,6 +3375,7 @@ namespace BlueprintHub
             { "DRAFT_OPEN_TIP", "Открыть этот черновик и продолжить правку." },
             { "PREVIEW_HINT", "Правый клик — назад: предпросмотр показывает только объекты; изменения рельефа и воды не включены. Чтобы применить, сначала скачайте." },
             { "ASSETS_SHOWN", "Показаны первые {m} из {n}." },
+            { "DL_PARTIAL", "Пакет пришёл неполным (не хватает нескольких секций). Обычно помогает скачать заново." },
         };
 
         /// <summary>C# 侧取一条面板文案（日志、异常降级用；正常渲染走前端 cs2/l10n）。</summary>

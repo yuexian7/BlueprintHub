@@ -144,6 +144,14 @@ namespace BlueprintHub.Workshop
         public static bool JustPublished = false;
 
         /// <summary>
+        /// v0.13.0 需求 10：这一次发布**真的进了写入服务**（Worker 的 KV）。桥层据此强制重拉一次目录 ——
+        /// 否则玩家传完回首页看不到自己刚传的那张（`Refresh(false)` 有 20 秒限流，会直接返回）。
+        /// 与 <see cref="JustPublished"/> 分开两格：那一格管「界面上那颗『再传一张』按钮」，
+        /// 这一格管「首页要不要重新拉目录」，判据不同（一个与部署无关，一个只在真传上去时才为真）。
+        /// </summary>
+        public static bool JustUploaded = false;
+
+        /// <summary>
         /// 「蓝图名称默认跟着区域名称」（v0.10.0 需求 10）。
         ///
         /// 为什么要这一格：需求原话是「默认 = 区域名称，换区时跟着变；玩家改过就不再跟」。
@@ -864,17 +872,23 @@ namespace BlueprintHub.Workshop
             // 「上传工坊」与「保存至草稿箱」的唯一区别就在这里：多一份待投递标记。
             // 客户端没有任何能写公共仓库的凭据（定死的纪律），所以「上传」= 排进投递队列，
             // 由作者那条搬运路（scripts/ingest-draft.mjs）收走；界面上那句话必须与这个事实一致。
+            bool lastPublishUploaded = false;
             if (publish)
             {
                 // v0.13.0 需求 10：发布有**两条路**，按有没有部署 Worker 分流：
                 //  · 部署了（writeOn）：直接把包传到 Worker 的 KV —— 这就是作者要的「服务器那边打通、能测上传」。
                 //    传成功就不必再排投递队列（那份标记是给「作者本机 ingest」用的旁路）；
                 //  · 没部署：照旧落 pending-publish.json，等作者本机的 ingest-draft 搬进公共仓库。
+                // v0.13.0 需求 10 的**读回那一半**：传成功之后首页要能立刻看到它。
+                // 判据（JustUploaded）留给桥层用 —— 那一刻目录里还没有这张，必须主动重拉一次
+                // （`CatalogService.Refresh(false)` 有 20 秒限流，刚打开过面板的话它会**直接返回**，
+                //  于是玩家传完回首页看到的还是旧列表，以为没传上去）。
                 bool uploaded = false;
                 if (Workshop.WorkshopWrite.Enabled)
                 {
                     string upErr = Workshop.WorkshopWrite.PublishPackage(dir, bpId);
                     uploaded = upErr.Length == 0;
+                    lastPublishUploaded = uploaded;
                     if (uploaded) TryClearPending(dir);
                     else
                     {
@@ -892,6 +906,9 @@ namespace BlueprintHub.Workshop
             DraftName = name;
             TotalBytes = bytes;
             State = Phase.Done;
+            // 只对「真的传到写入服务」的那一次置真：没部署/传失败时首页本来就不会多出这一张，
+            // 那时去强制重拉一次目录只是白花 20 页的流量。
+            JustUploaded = publish && lastPublishUploaded && Workshop.WorkshopWrite.Enabled;
             PruneDrafts();
             BlueprintHubMod.log.Info("蓝图已生成 " + bpId + "（" + bytes + " 字节，缺采 " + MissingCount + " 项，" +
                 (publish ? "已排投递" : "仅草稿") + "）→ " + dir);

@@ -384,6 +384,17 @@ async function buildState() {
   const libOn = !!session.lib;
   const draftsOn = !!session.drafts;
   let pool = libOn ? src.items.filter((x) => session.downloaded.has(x.id)) : [...src.items];
+  // 刚通过写入服务上传的那些（真机是目录里多出来的行）。
+  // **顺序要紧**：真机上「最近更新」会把刚传的排最前，而演示目录有 24 张、一页只放 20，
+  // 直接 prepend 之后再排序会被后面的行挤到第二页去（第一版就是这样，断言拿不到它）。
+  // 所以把 updatedAt 打到**现在**，并让排序真的跑一遍 —— 这样任何排序档下它的位置都与真机同构。
+  if (!libOn && !draftsOn && session.myUploads && session.myUploads.length) {
+    const have = new Set(pool.map((x) => x.id));
+    const fresh = session.myUploads.filter((x) => !have.has(x.id));
+    if (fresh.length) {
+      pool = fresh.map((x) => ({ ...x, updatedAt: new Date().toISOString(), createdAt: new Date().toISOString() })).concat(pool);
+    }
+  }
   if (draftsOn) {
     // 草稿箱：卡片形状与工坊条目一致，所以从 savedDrafts 那一份拼出 ListItem。
     // 没有面积（草稿只记 u），面积档按最小档给（卡片只拿它挑文案），
@@ -1307,6 +1318,21 @@ function submitForm(raw) {
     missing: session.upMissing ? 3 : 0, cover: shotUrl("cover", 0), areaU: d.areaU,
     queued: mode === "publish" ? "1" : "0",
   });
+  // v0.13.0 需求 10：真的传到写入服务时（writeOn），首页目录要能立刻看到它 ——
+  // 台子把上传成功的那一张直接并进演示目录（真实现是 C# 强制重拉一次目录）。
+  if (mode === "publish" && session.writeOn) {
+    const d2 = pickedDistrict();
+    // v0.13.0 需求 10：真机上 C# 还会把排序切成「最近更新」（见桥层那段注释）——
+    // 不切的话新传的这张 hotWeekly=0，在默认的「最热门」里会被挤到最后一页。
+    session.sort = "uploadTime";
+    session.myUploads = (session.myUploads || []).concat([{
+      id: bpId, name: name || d2.name, author: session.authorId, authorName: session.nick,
+      categories: String(cat || "").split(",").filter(Boolean), areaClass: areaClassOf(d2.areaU * U_M2),
+      areaM2: d2.areaU * U_M2, downloads: 0, hotTotal: 0, hotWeekly: 0,
+      createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
+      desc: desc || "", assetCount: 0, cover: "", source: "worker",
+    }]);
+  }
   session.upload = { ...IDLE_UPLOAD, phase: "done", bpId, name, bytes: 6 * 1048576 + 154321, missing: session.upMissing ? 3 : 0 };
   session.cover = ""; session.shots = []; session.shotErr = "";
   session.formTouched = false;      // 与 C# 同一句：Reset() 之后下一张表单重新跟着区名（需求 10）
@@ -1901,6 +1927,10 @@ const server = http.createServer((req, res) => {
   if (url.pathname === "/" || url.pathname === "/index.html") {
     // 0.9.0：?fresh=1 把上一轮 /cmd 改出来的表单状态清掉 —— verify-ui 的用例必须在独立状态上跑，
     // 不然「点一行收成封面」会把 cover 留着，「收成截图」的断言就在脏状态上数错了。
+    // v0.13.0 需求 10：`myUploads` 是**这一次会话里传上去的那些**，必须跟着每次页面加载重铺 ——
+    // 否则一条用例里上传的那张会漏进下一条（实测把「?demo=28 → 共 28 张」数成 29，三条分页断言一起红）。
+    // 判据：只有 `?keepuploads=1` 才跨请求保留（给「传完再回首页」那种连续动作留一条路）。
+    if (url.searchParams.get("keepuploads") !== "1") session.myUploads = [];
     if (url.searchParams.get("fresh") === "1") {
       session.cover = ""; session.shots = []; session.shotErr = "";
       session.form = { editing: false, bpId: "", name: "", cat: "", desc: "", created: "" };

@@ -257,6 +257,14 @@ const CASES = [
     has: ["bph-toggle", "display: none"], not: ["正在生成预览"], budget: 5200,
   },
   {
+    // v0.13.0 需求 10 的**读回那一半**：真的传到写入服务之后，回首页要能立刻看到自己刚传的那张。
+    // 替身判据：台子把上传成功的那张并进演示目录（真机是 C# 强制重拉一次目录，绕开 Refresh(false) 的 20 秒限流
+    // —— 那条限流会让「刚传完回首页」看到旧列表，比报错更让人怀疑自己）。
+    name: "传到写入服务之后首页立刻看得到它（v0.13.0 需求 10）",
+    q: "?view=upload&logged=1&demo=24&write=1&keepuploads=1&act=text:.bph-input=WorkersTest;wait:300;clickN:.bph-up-foot .bph-btn-main=0;wait:900;click:.bph-hbtn-back;wait:900",
+    has: ["WorkersTest"], budget: 7200,
+  },
+  {
     // v0.11.0 需求 8 改了这一条：传成功**不再回首页**，而是留在这一屏换一张全新表单，
     // 最右边多出一颗「再传一张」。作者的原文就是「上传成功后按钮往右挪，给后面的上传留位置」，
     // 把人赶走的话那颗按钮根本没有出现的场合（想再传得从区面板重新点进来，一趟多三下）。

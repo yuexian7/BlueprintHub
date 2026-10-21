@@ -624,6 +624,26 @@ namespace BlueprintHub.Systems.UI
             {
                 Toast(publish ? "SUBMIT_OK" : "SAVE_DRAFT_OK", "ok");
                 ProfileService.Refresh(true);        // 刚生成的那张必须立刻出现在个人页的草稿箱里（需求 4）
+                // v0.13.0 需求 10：**真的传到写入服务**了 ⇒ 强制重拉一次目录。
+                // `Refresh(false)` 的 20 秒限流在这里是致命的：玩家刚开过面板、传完回首页，
+                // 限流直接返回旧列表 —— 看到的是「传上去了但首页没有」，比报错更让人怀疑自己。
+                if (UploadService.JustUploaded)
+                {
+                    try
+                    {
+                        CatalogService cs2 = CatalogService.Ensure();
+                        // **只重拉还不够**：新传的那张 hotWeekly = 0（还没人套用过），在默认的
+                        // 「最热门」排序里会被挤到最后一页 —— 玩家传完回首页照样看不到它。
+                        // 所以顺手把排序切成「最近更新」：那张的 updatedAt 就是刚才这一刻，必然排第一。
+                        // 这是**如实**的（没有伪造任何热度数字），而且正是玩家此刻想看的东西。
+                        // 代价：会覆盖玩家自己选的排序。可接受 —— 他刚做的就是「上传」，下一步就是把那张找出来。
+                        cs2.SetSort("uploadTime");
+                        cs2.Refresh(true);
+                        BlueprintHubMod.log.Info("上传完成：目录已重拉，排序切到「最近更新」以便看到刚传的那张");
+                    }
+                    catch (Exception ex) { BlueprintHubMod.log.Warn("上传后重拉目录: " + ex.GetType().Name); }
+                    UploadService.JustUploaded = false;   // 只消费一次
+                }
                 if (!publish)
                 {
                     // v0.13.0 需求 4：草稿箱从个人页搬到首页左下角了 —— 存完草稿就把人**带到草稿箱那一屏**，

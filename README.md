@@ -10,7 +10,7 @@
 
 | 层 | 文件 | 写什么 | 什么时候变 |
 |---|---|---|---|
-| **现行层** | `README.md`（本文件，目标 ≤350 行；超了先压叙事段再压事实表） | 现在是怎么跑的、机器事实、门禁、版本状态与本轮修订、待办 | 每版收尾必更 |
+| **现行层** | `README.md`（本文件，目标 ≤370 行；超了先压叙事段再压事实表） | 现在是怎么跑的、机器事实、门禁、版本状态与本轮修订、待办 | 每版收尾必更 |
 | **冻结层** | `docs/history/版本史.md` | 每版「做了什么、作者原话、当时错在哪、为什么推翻」的叙事 | 只追加，从不改写 |
 | **计划层** | 根目录 `开发计划-vX.Y.Z.md` | 只在**当前迭代**存在 | 发布当天 `git mv` 进 `docs/history/` 并冻结 |
 | **考古层** | `docs/history/设计文档.md` 等 | 早期设计与机制分析 | 不动 |
@@ -84,6 +84,17 @@ node tools/verify-ui.mjs      # 交互后状态：156 条 DOM 断言（先起 de
 ```
 
 数据面（改契约时要跑）：`cd blueprinthub-workshop && npm ci && npm run check`。
+
+**想连「写入服务」那条路一起验（不需要 Cloudflare）**
+
+```bash
+node tools/local-worker.mjs --port=8701          # 用的是**真的** worker/src/index.js，KV 落 %TEMP%
+# 然后在 ModsData/BlueprintHub/write-config.json 写 {"worker":"http://127.0.0.1:8701"}，重开游戏即可试上传/下载
+node tools/check-worker-http.mjs                 # 也可以只跑断言（自己起服务、自己收）
+```
+
+客户端那条「只接受 https」的硬规矩有一个**唯一豁免**：本机回环 http（明文不出网卡）。
+`check-worker-contract` 的第 ⑤ 组钉住它只认 `127.0.0.1` / `localhost` 两个字面前缀、且不许写成 `Contains`。
 
 **没有写入服务也能端到端验「上传 → 目录 → 下载」（作者本机那条搬运路，2026-10-21 实测过）**
 
@@ -178,6 +189,7 @@ node scripts/preflight-publish.mjs --expect-private --allow-released  # 8 项；
 | CSS | `node tools/check-css.mjs` | Cohtml 吃不下的一切写法（shorthand 里的 `var()`、逗号兜底、data URI、未支持属性、token 白名单） |
 | 类名对账 | `node tools/check-classes.mjs` | `styles.ts` 里定义的每个 `.bph-*` 都被某个 `.tsx` 用到、每个用到的类都在 CSS 里有定义 |
 | 交互后状态 | `node tools/dev-preview.mjs &` 然后 `node tools/verify-ui.mjs` | **156** 条 DOM 断言：区面板那一排四种态、下拉互斥与点外面收起、四档面积、**资源管理器多选（含 7 张封顶与失败兜底）**、套用五态、个人页、昵称链、**切语言时玩家数据原样不动**、关面板再开不丢表单、**同一块地重开不重拍 / 换区才重拍**、**名称跟随区且改过就不再跟**、**一排正好 4 张（几何实测 `geom:`）**、**详情页整页不滚（`fit:` 量 scrollHeight−clientHeight）**、三池删除与二次确认、点赞四态、评论区（渲染 / 回复 / 自删 / 软删骨架 / 在读 vs 空）、**传成功留在这一屏 + 「再传一张」出现与收回** |
+| **真 HTTP 端到端** | `node tools/check-worker-http.mjs` | **12 条**：把**真的** worker 源码套在 Node 的 http 服务器上（`tools/local-worker.mjs`，KV 用磁盘目录），用**真的 HTTP 请求**跑一遍发布/读回/越权/404/400/下架。与上一条的分工：上一条验「拼的 JSON 服务端收不收」，这一条额外验**传输层**（路由、状态码、头、UTF-8、base64）。**不需要 Cloudflare 账号** |
 | **端到端契约** | `node tools/check-worker-e2e.mjs` | **12 条**：用真的采集模型 → BPC1 编码 → meta → `Bpc/PackageBody.Build` 造一份**真的** `/bp-publish` 请求体，喂进**真的** Worker fetch handler：收下(`BP_OK`) → meta 与每个分节**逐字节**读得回 → 清单行形状对 → 越权被拒 → 空分节 400 → 下架之后包真的没了。**不需要 Cloudflare 账号**：这一条把「C# 拼的 JSON」与「JS 的校验」之间那条 HTTP 缝补上了 |
 | **协议契约** | `node tools/check-worker-contract.mjs` | 客户端与服务端**各写一份**的字段名/端点/体积帽/回包 slug 对账（**25 项**）：端点两边都有、蓝图包请求体的必填与内层键一致、`MAX_PACKAGE_BYTES`=16MB 与 `MAX_PREVIEW_BYTES`=3MB 两边同值、客户端按 slug 分支处理的每一条服务端真的会发。两边改一边**谁都不报错**，只有传上去读不回来 —— 所以压回静态门禁 |
 | 发布前体检 | `node scripts/preflight-publish.mjs --expect-private` | **8 项**：ModId 没丢（丢了=重复上架，不可逆）、版本号 > 最新快照、ChangeLog 只含当前版本且 ≤5000 字、封面/截图文件存在且 ≤2.1MB、XML 可解析、AccessLevel。**已接进 `publish.mjs` 的联网之前**：不过就不发 |

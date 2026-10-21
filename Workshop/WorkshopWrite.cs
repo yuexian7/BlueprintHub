@@ -116,11 +116,19 @@ namespace BlueprintHub.Workshop
                 JsonValue v; string err;
                 if (!Json.TryParse(text, out v, out err) || !v.IsObject) { BaseUrl = string.Empty; return; }
                 string url = v.Str("worker");
-                if (string.IsNullOrEmpty(url) || !url.StartsWith("https://", StringComparison.Ordinal))
+                // v0.13.0 需求 10：**只接受 https**（玩家的平台 id 派生值不能走明文），
+                // 唯一豁免是**本机回环** http —— 那是用 `tools/local-worker.mjs` 在本机做端到端验收的路径，
+                // 明文只走 127.0.0.1/localhost，不出网卡。
+                // 判据用两个**字面前缀 StartsWith**（不是 Contains）：`http://127.0.0.1.attacker.com` 必须被拒。
+                bool loopback = url != null &&
+                    (url.StartsWith("http://127.0.0.1", StringComparison.Ordinal) ||
+                     url.StartsWith("http://localhost", StringComparison.Ordinal));
+                if (string.IsNullOrEmpty(url) ||
+                    (!url.StartsWith("https://", StringComparison.Ordinal) && !loopback))
                 {
                     BaseUrl = string.Empty;
                     if (!string.IsNullOrEmpty(url))
-                        BlueprintHubMod.log.Warn("write-config 的 worker 不是 https，忽略：只允许加密信道");
+                        BlueprintHubMod.log.Warn("write-config 的 worker 不是 https（也不是本机回环），忽略：只允许加密信道");
                     return;
                 }
                 BaseUrl = url.TrimEnd('/');

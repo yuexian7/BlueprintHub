@@ -135,4 +135,21 @@ if (fails.length) {
   console.log("\n✗ 契约不一致（" + fails.length + " 条）—— 两边改一边就会这样，改齐再发布。");
   process.exit(1);
 }
+// ---------------- ⑤ 回环 http 豁免只能匹配回环 ----------------
+// 客户端有一条硬规矩：write-config 里的 worker 地址只接受 https（玩家的平台 id 派生值不能走明文）。
+// v0.13.0 为「本机验收」放行了 http，但**只许回环** —— 这两条钉住那个豁免没有被放宽。
+{
+  const seg = CS.slice(Math.max(0, CS.indexOf("bool loopback")), CS.indexOf("bool loopback") + 700);
+  if (!seg) bad("⑤ 找不到回环 http 的豁免判据（被删了或改了形状 —— 都得人看一眼）");
+  else {
+    const hasv4 = seg.indexOf('"http://127.0.0.1"') >= 0;
+    const hasLocal = seg.indexOf('"http://localhost"') >= 0;
+    if (hasv4 && hasLocal) ok("⑤ 回环豁免只认 127.0.0.1 与 localhost 两个字面前缀");
+    else bad("⑤ 回环豁免的前缀不对（127.0.0.1=" + hasv4 + " localhost=" + hasLocal + "）");
+    // 反例：豁免必须是 StartsWith 而不是 Contains —— Contains 会放过 http://127.0.0.1.attacker.com
+    if (seg.indexOf("Contains(") >= 0) bad("⑤ 回环豁免里出现了 Contains（会被 xxx127.0.0.1 这类域名骗过）");
+    else ok("⑤ 回环豁免里没有 Contains");
+  }
+}
+
 console.log("\n✓ 契约一致（" + oks.length + " 项）。");

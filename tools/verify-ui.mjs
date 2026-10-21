@@ -41,6 +41,20 @@ const CASES = [
     counts: [["bph-cat-dot", 8], ["bph-lib-t", 2]],
     not: ["bph-cat bph-lib"],
   },
+  {
+    // v0.13.0 requirement 1: the left column is multi-select; two selected types = union.
+    // The harness now mirrors C# `Query.Categories` (set, union) instead of a single string.
+    name: "Type filter is multi-select, union (v0.13.0 req 1)",
+    q: "?demo=24&cat=park,transit",
+    has: ["bph-cat-on"], counts: [["bph-cat-on", 2]],
+  },
+  {
+    // Clicking "all" clears the whole set (it is single-select by nature).
+    name: "All clears the multi-select (v0.13.0 req 1)",
+    q: "?demo=24&cat=park,transit&act=clickN:.bph-cat-all=0;wait:500",
+    // After clearing, exactly ONE row is highlighted: "all" itself (empty set == all).
+    counts: [["bph-cat-on", 1]],
+  },
   { name: "选中类型才出定义（需求 9）", q: "?cat=transit", has: ["bph-side-desc", "以客运设施、货运设施、大型立交或复杂路网组成的区域"], counts: [["bph-side-desc", 1]] },
   { name: "「全部」不配定义（需求 8）", q: "", not: ["bph-side-desc"] },
   { name: "换算提示（需求 6）", q: "", has: ["1u = 8m × 8m", "1 地图区块 ≈ 6070.4u"] },

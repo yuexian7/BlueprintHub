@@ -315,6 +315,7 @@ const session = {
   // writeOn 复现的是 C# 那条 `WorkshopWrite.Enabled`（有没有配 write-config.json）——
   // 关掉时评论与点赞整块不出现（作者定案「部署前不给玩家看半成品」），
   // 所以台子必须能拍出这一关的**两面**，否则「关掉时藏干净」这条永远没人验。
+  categories: [],
   writeOn: false, likedFlag: false, serverLikeRaw: "", appliedTo: "",
   // 这台假机器点过赞的蓝图；serverLikes 是「服务端那份答案」（Map<bpId, 人数>，**没有这一项 = 未知**）。
   // 关键口径与 WorkshopWrite.ApplyResult 一致：没有答案时界面退回目录里的 likes 字段；
@@ -413,7 +414,12 @@ async function buildState() {
     }));
   }
   const libTotal = pool.length;
-  if (session.category) pool = pool.filter((x) => (x.categories || []).includes(session.category));
+  if (session.categories.length) {
+    pool = pool.filter((x) => {
+      const cs = x.categories || [];
+      return session.categories.some((c) => cs.includes(c));
+    });
+  }
   if (session.area !== "all") pool = pool.filter((x) => x.areaClass === session.area);
   const q = session.search.trim().toLowerCase();
   if (q && !libOn) {
@@ -484,16 +490,16 @@ async function buildState() {
       {
         id: "all", slug: "CAT_all", descSlug: "", label: "all",
         count: src.items.length,
-        selected: !session.category || session.category === "all",
+        selected: session.categories.length === 0,
       },
       ...CAT_IDS.map((id) => ({
         id, slug: "CAT_" + id, descSlug: "DESC_" + id, label: id,
         count: src.items.filter((x) => (x.categories || []).includes(id)).length,
-        selected: session.category === id,
+        selected: session.categories.includes(id),
       })),
     ],
-    catSlug: "CAT_" + (session.category || "all"),
-    catDescSlug: !session.category || session.category === "all" ? "" : "DESC_" + session.category,
+    catSlug: "CAT_" + (session.categories.length === 1 ? session.categories[0] : "all"),
+    catDescSlug: session.categories.length === 1 ? "DESC_" + session.categories[0] : "",
     menu: {
       search: session.search, area: session.area, areaSlug: "AREA_" + session.area,
       areas: AREA_IDS.map((x) => ({ id: x, slug: "AREA_" + x, label: x })),
@@ -921,7 +927,15 @@ async function onCmd(raw) {
   const i = String(raw).indexOf("|");
   const kind = i < 0 ? raw : raw.slice(0, i);
   const arg = i < 0 ? "" : raw.slice(i + 1);
-  if (kind === "cat") { session.category = session.category === arg ? "" : arg; session.page = 1; }
+  if (kind === "cat") {
+    if (!arg || arg === "all") session.categories = [];
+    else if (CAT_IDS.includes(arg)) {
+      session.categories = session.categories.includes(arg)
+        ? session.categories.filter((c) => c !== arg)
+        : session.categories.concat([arg]);
+    }
+    session.page = 1;
+  }
   else if (kind === "search") { session.search = arg; session.page = 1; }
   else if (kind === "area") { session.area = arg; session.page = 1; }
   else if (kind === "sort") { session.sort = arg; session.page = 1; }
@@ -1253,7 +1267,7 @@ function openUpload(raw) {
   }
   session.form = {
     editing: !!bpId, bpId: bpId || "", name: session.district.name,
-    cat: session.category || CAT_IDS[0], desc: "", created: "",
+    cat: (session.categories[0] || CAT_IDS[0]), desc: "", created: "",
     pending: bpId || "",        // 工坊上那一张：字段由 uploadViewPayload 从目录里那条抄回来（= C# PrepareEdit）
   };
   // 需求 10：新建那张表单的名字跟着区名走，touched 归零（= C# OpenNew → Reset 里那句 FormNameTouched = false）；
@@ -1356,7 +1370,7 @@ function submitForm(raw) {
   //    于是那颗「再传一张」在预览台里永远拍不到 —— 断言写不出来，问题也就看不见）。
   // 新 bpId 也得在这发（= C# OpenNew 里那句 BlueprintId.New）：真机靠它给这一张的截图/副本文件落名字，
   // 台子不发的话下一张的 bpId 就是空串，跟真机对不上。
-  session.form = { editing: false, bpId: fakeBpId(), name: session.district.name, cat: session.category || CAT_IDS[0], desc: "", created: "" };
+  session.form = { editing: false, bpId: fakeBpId(), name: session.district.name, cat: (session.categories[0] || CAT_IDS[0]), desc: "", created: "" };
   session.justPublished = true;
   session.view = "upload";
   vizEnsure();
@@ -1941,7 +1955,7 @@ const server = http.createServer((req, res) => {
       // 都是**跨请求活着**的会话状态，不清的话上一条用例的结果会漏进下一条（0.9.0 的 picks 就是这么脏过一次）。
       session.formTouched = false; session.dialog = 0; session.dialogFail = false;
     }
-    session.category = ["", ...CAT_IDS].includes(g("cat", "")) ? g("cat", "") : "";   // "all" 归零 = 全部（与 C# 同义）
+    session.categories = String(g("cat", "")).split(",").map((x) => x.trim()).filter((x) => CAT_IDS.includes(x));
     session.area = AREA_IDS.includes(g("area", "all")) ? g("area", "all") : "all";
     session.sort = SORT_IDS.includes(g("sort", "weekly")) ? g("sort", "weekly") : "weekly";
     session.page = Number(g("page", "1")) || 1;

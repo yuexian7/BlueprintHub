@@ -318,6 +318,33 @@ console.log("\n[3b] 词条里的类别/排序 id 必须与 CatalogKit 的 id 表
   else bad("词条与 id 表漂移: " + drift.join(", "));
 }
 
+console.log("\n[3c] 需求 9：两页同一个字段必须用同一个词");
+{
+  // 作者原话（需求 9）：「蓝图界面展示的信息和上传界面的对一下，保持一致。」
+  // 「一致」不只是**值**一致，**标签**也得一致 —— 否则玩家看到上传时叫「区域名称」、详情页叫「原市辖区」，
+  // 会以为那是两个不同的东西（0.13.0 之后一直是这样，直到 0.13.8 才发现）。
+  // 将来再出现这种成对的键，往 PAIRS 里加一行就行。
+  // 每一对 = 「上传页用的键」「详情页用的键」，同语义就必须同词。
+  const PAIRS = [
+    ["DUPLOAD_DISTRICT", "DETAIL_DISTRICT"],
+    ["AREA_TITLE", "DETAIL_SIZE"],
+  ];
+  const TABLES = [["zh-HANS", "PanelZh"], ["zh-HANT", "PanelZhTw"], ["en-US", "PanelEn"],
+    ["de-DE", "PanelDe"], ["es-ES", "PanelEs"], ["fr-FR", "PanelFr"], ["it-IT", "PanelIt"],
+    ["ja-JP", "PanelJa"], ["ko-KR", "PanelKo"], ["pl-PL", "PanelPl"], ["pt-BR", "PanelPtBr"], ["ru-RU", "PanelRu"]];
+  const drift = [];
+  for (const [lang, fn] of TABLES) {
+    let d;
+    try { d = tableOf(fn); } catch (e) { continue; }
+    for (const [a, b] of PAIRS) {
+      if (!(a in d) || !(b in d)) { drift.push(lang + "：" + a + "/" + b + " 缺键"); continue; }
+      if (d[a] !== d[b]) drift.push(lang + "：「" + d[a] + "」≠「" + d[b] + "」");
+    }
+  }
+  if (!drift.length) ok("两页同名语义逐语言同文（" + PAIRS.map((x) => x.join("=")).join(" · ") + "）");
+  else bad("两页同一个字段用了不同的词: " + drift.join("; "));
+}
+
 console.log("\n[4] 前端不许硬编码玩家可见文案");
 // 假名 + 中日韩统一表文 + 扩展 A + 兼容表文（\u 转义写死，避免源码里出现裸字符被编辑器改坏）
 const CJK = /[぀-ヿ㐀-䶿一-鿿豈-﫿]/

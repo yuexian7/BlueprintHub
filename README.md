@@ -10,7 +10,7 @@
 
 | 层 | 文件 | 写什么 | 什么时候变 |
 |---|---|---|---|
-| **现行层** | `README.md`（本文件，硬上限 300 行） | 现在是怎么跑的、机器事实、门禁、版本状态与本轮修订、待办 | 每版收尾必更 |
+| **现行层** | `README.md`（本文件，目标 ≤340 行；超了先压叙事段再压事实表） | 现在是怎么跑的、机器事实、门禁、版本状态与本轮修订、待办 | 每版收尾必更 |
 | **冻结层** | `docs/history/版本史.md` | 每版「做了什么、作者原话、当时错在哪、为什么推翻」的叙事 | 只追加，从不改写 |
 | **计划层** | 根目录 `开发计划-vX.Y.Z.md` | 只在**当前迭代**存在 | 发布当天 `git mv` 进 `docs/history/` 并冻结 |
 | **考古层** | `docs/history/设计文档.md` 等 | 早期设计与机制分析 | 不动 |
@@ -21,22 +21,23 @@
 2. **机器事实表里被推翻的条目当场删**，并在版本史写明为什么推翻 —— 会误导下一个会话的旧断言，和 bug 同级。
 3. **自足标准**：新会话只读本文件 + 源码就能继续开发，不需要读 `docs/history/`。
 
-## 目录
+## 目录（一句话一格的版本；细节看文件头注释）
 ```
-Bpc/         纯逻辑：JSON、分类/面积档/排序/相关度/镜像轮转/失败分类/质心/相对高程/ID/词条键 + 采集模型与 BPC1 编码/元数据/封面/面貌图渲染器 + 三条压回离线层的判据（LoginGate 登录态真值表、VizGate 面貌图调度、ShotPickKit 选图收口）—— 一个游戏类型都不碰，可离线测
-Workshop/    浏览态（拉 index → 拉分页 → 本地筛选排序分页 → 封面预热 → 本机套用账 ApplyLedger）+ 采集（DistrictCapture）+ 出草稿（UploadService）+ 套用计划（ApplyService）+ 本机已下载清单（LibraryService）+ 区界轮廓（DistrictGeometry）+ 3D 面貌图的生成与调度（DistrictViz）
-Platform/    数据面客户端（复用 HttpClient、12s 超时、三镜像并发探路、哈希复核）、本地目录口径、本机身份、账号态（只读官方登录，不存任何凭据）
-             + 原生「打开文件」对话框（NativeOpenDialog：Windows 资源管理器多选，游戏自带的 System.Windows.Forms.dll）
-Systems/UI/  Cohtml 桥：一条 GetState（C# 是唯一真值源）+ 一条 Cmd（前端只回报动作）；市辖区面板条目 + 把按钮并进游戏那一排 ActionsSection 的包装
-Systems/Apply/ 投喂器：逐帧把计划表交给游戏自己的 Generate*/ApplyTool 管线，含撤销与卸载路径（这一段只能在实机验）
-UI/          React + webpack 面板源码（入口方块 = 原版 FloatingButton + 随包 images/*.svg 图案；样式唯一来源 UI/src/styles.ts）；全部玩家可见文案在 `Locale.cs`：选项页 + 面板 191 条 × 12 个官方语言（zh-HANS / zh-HANT / en-US 全量，其余 9 种同表同量）
-tools/       check-copy · check-css · check-classes · **check-glyphs（字体 cmap 逐字符）** · emit-css · dev-preview · verify-ui · shot · seed-dev-catalog · **refresh-viz-fixture（把真渲染器的面貌图刷成预览台夹具）**
-scripts/     ingest-draft.mjs 草稿投递 · pull-live.mjs 线上核对 · publish.mjs 推模组
-tests/t3/    离线回归壳：与 Bpc/ 共用同一份源码，不写桩不复制；`-- --draft <目录>` 用真编码链造一张草稿 · `-- --viz <目录>` 把面貌图按夹具画出来落盘（人眼验收渲染器用）
-blueprinthub-workshop/   公共数据面仓库（已迁入本目录）：schema、catalog 生成器、容量与限速实据
-docs/history/        冻结层：版本史 · 设计文档 · RoadBuilder机制分析 · 开发计划-v0.1.0 · 开发计划-v0.10.0
-releases/    每次发布的**发布物快照**（不可变）：dll + mjs + mod.json + images/ + 当次的 PublishConfiguration.xml
-research/    反编译与取证产物（不进 git、不编进产物）
+Bpc/          纯逻辑，一个游戏类型都不碰 ⇒ t3 直接编进去测：JSON / 分类与面积 / 排序搜索分页 / BPC1 编解码 /
+              采集模型与元数据 / 2D 封面与 3D 面貌图渲染 / 蓝图信息与预取判据 / 上传请求体 / 登录态真值表
+Workshop/     浏览与采集的宿主：目录三镜像、详情、采集、出草稿、套用计划、本机库、3D 图调度、写入服务、评论账本
+Platform/     数据面客户端（复用 HttpClient / 12s 超时 / 三镜像探路 / 哈希复核）+ 本机目录口径 + 身份 + 账号态（只读）
+              + 原生「打开文件」对话框（Vista IFileOpenDialog，跑在自建 STA 线程上）
+Systems/UI/   Cohtml 桥：一条 GetState（C# 是唯一真值源）+ 一条 Cmd + 把按钮并进游戏那一排的包装
+Systems/Apply/ 投喂器：逐帧把计划交给游戏自己的 Generate*/ApplyTool 管线（这段只能实机验）
+UI/           React + webpack；样式唯一来源 UI/src/styles.ts；全部玩家文案在 Locale.cs
+tools/        门禁与预览台：check-copy/css/classes/glyphs/worker-contract/worker-e2e · emit-css · dev-preview · verify-ui · shot
+scripts/      ingest-draft（作者搬运）· publish（发布）· preflight-publish（发布前体检）· deploy-worker（REST 部署）
+tests/t3/     离线回归壳：与 Bpc/ 共用同一份源码，不写桩；--draft 造草稿，--viz 出渲染样张，--pkg-body 造请求体
+blueprinthub-workshop/  公共数据面仓库（独立 git）：schema · catalog builder · worker/（写服务源码 + 284 条自测）
+docs/history/ 冻结层：版本史 · 设计文档 · 各版开发计划
+releases/     每次发布的发布物快照（不可变）
+research/     反编译与取证产物（不进 git、不编进产物）
 ```
 ## 安装 / 设置 / 构建 / 发布
 
@@ -139,13 +140,11 @@ node scripts/preflight-publish.mjs --expect-private --allow-released  # 8 项；
 | **界面字体回退链由游戏 index.css 定死**（zh-HANS 那条）：`Overpass,"Noto Sans","Noto Sans KR",…JP,SC,TC,Thai,Hebrew,Arabic,Bengali,Devanagari`，逐字符回退 ⇒ 一个字符只要链上**任一份** ttf 有 cmap 就能画。实测：`→ · ≈ ㎡ ℃ ① …` 都有 cmap，**`▾ ▴ ✔ ✕ ✖` 一份都没有 = 方块** | `Content/Game/UI/index.css` 的 `--fontFamily` + `tools/check-glyphs.mjs` 解析 17 份 ttf 的 cmap 表 |
 | **SVG 里的文字是另一套**：面貌图与封面都作为 `<img>` 的 SVG 被栅格化，`font-family="sans-serif"` 这种泛称在零售版落到哪份字体**没有凭据** ⇒ 现在两张图里**一个玩家字符都不画**（t3 逐字符断言整张 SVG 是 ASCII） | `Bpc/CoverSvg.cs` 的 Build 注释 + t3「封面 SVG 逐字符 ASCII」 |
 | 面板 1520rem 宽是**算出来再实测过**的：主区 = 面板 − 左栏 197 − main 内边距 28 − 面板描边 2 = 1293，`.bph-scroll` 的**经典滚动条要啃掉 15rem**（纸面算法最容易漏的一项），加回 `.bph-grid` 的负 margin 10 → grid 1288 ≥ 4×319 | `UI/src/styles.ts` 注释 + `verify-ui` 的 `geom:.bph-grid` 断言（实测 perRow=4 / width=1288） |
-| 建筑的**真实长宽高** = `Game.Prefabs.ObjectGeometryData.m_Size`（x/z 占地、y 楼高），且它在 **prefab 实体**上（放置出来的对象实体没有）；v0.10.0 起采集侧顺着 `PrefabRef` 读出来填进 `CaptureObject.SizeXM/SizeZM/HeightM`，**只给渲染用，不进 BPC1 编码** | `research/api-Prefab.txt:7980` + `Workshop/DistrictCapture.cs` 的 PrefabRef 分支 |
 | 游戏 Managed 目录里**有** `System.Windows.Forms.dll` ⇒ 原生「打开文件」对话框可用（`OpenFileDialog`，`Multiselect` + 过滤器 + `RestoreDirectory`）。**零售版里弹不弹得出来 = 未验证**，失败兜底是一句 toast，表单其余部分不受影响 | `F:\...\Cities2_Data\Managed\System.Windows.Forms.dll` 列目录实测；实机凭据待批次 D |
-| 面貌图的遮挡用**分层带**：贴地物（水/功能区/路带/区界）不与楼比视深 —— 一条路横跨半张图却只有一个排序键，混排的结果就是「压在楼上的悬空灰木板」 | `Bpc/VizSvg.cs` 的 `kBand*` 注释 + 样张 `viz-*.svg` |
-| `RegisterInOptionsUI` 只在世界为 null 时失败，且对模组是 `void`（静默）；`PlatformManager.instance.userSpecificPath` 平台未就绪时为 null | `decompiled/Game/Settings/Setting.cs:179`、`research/api-PlatformManager.txt:200` |
 | `Colossal.UI.Binding` 里也有 `JsonWriter`（与自写的那个撞名）；游戏 Managed 里**没有** `Colossal.Json.dll`，只有 `Newtonsoft.Json.dll` | 编译期 CS0104 实录 + 列目录 |
 | 官方术语：District=市辖区、Zone=功能区、Prop=设施、Industrial=工业、Map Tile=区块、Sort by=排序方式、UI Transparency=UI透明度 | 官方语言包导出（`ToolModeMemory/research/locale/`） |
 | 往市辖区面板塞条目 = 继承 `Game.UI.InGame.InfoSectionBase` + `SelectedInfoUISystem.AddBottomSection`，**不需要 Harmony**；`Write()` 用 `GetType().FullName` 当键 ⇒ 前端必须用同一个全名注册；`visible` 基类默认 false 且 `PerformUpdate` 的 `Visible()` 第一个条件就是它 ⇒ **只能在 `OnUpdate` 里置真**（写在 OnProcess 是自锁） | `research/dumps/Game_UI_InGame_InfoSectionBase.cs:123-140`、`Game.UI.InGame.LevelSection`（ilspycmd:135）、0.7.0 实机 |
+| v0.13.0 新增两条：`ToolRaycastSystem.CameraRayPlaneIntersect` 是 public static（预览落点用它，与官方工具同口径）；`ObjectToolSystem.UpdateDefinitions` **第一句就是 DestroyDefinitions**（游戏自己也是每帧销毁+重建定义来实现跟随） | `research/dumps-apply/fullasm/Game.Tools/ToolRaycastSystem.cs:80`、`ObjectToolSystem.cs` |
 | `1u = 8m × 8m = 64 ㎡`；`1 地图区块 = 623.3043478m` 见方 = `≈6070.44u`（不是整数，界面一律写「≈」） | `ZoneUtils.CELL_SIZE/CELL_AREA`、`Game.Areas.MapTileSystem.LEGACY_CELL_SIZE` |
 | 地形高度图是 `4096²` 采样铺满 `14336m` ⇒ 一个采样点 ≈ `3.5m`，**不等于 1u**；读法 `TerrainSystem.GetHeightData(true)` + `TerrainUtils.SampleHeight` | `research/dumps/` |
 | 采集没有 manager：区界 = `DynamicBuffer<Game.Areas.Node>`，四类四叉树 = `Game.{Net,Objects,Zones,Areas}.SearchSystem.Get*SearchTree()`，迭代器必须同时实现 `INativeQuadTreeIterator` 与 `IUnsafeQuadTreeIterator` | `research/dumps/`、ZoneSnapper `WorldSampler.cs` |
@@ -186,42 +185,10 @@ node scripts/preflight-publish.mjs --expect-private --allow-released  # 8 项；
 
 **0.13.7 已发到线上（Private，ModId 162361）**，本地 Mods 目录同一版本。线上序列：0.13.0（8 条主体）→ 0.13.1（预览落点跟手 + 底部提示条 + 蓝图包端点）→ 0.13.2（凹形区界渲染修复 + 三组离线断言）→ 0.13.3（「放进你的城市」真贴右栏底部）→ 0.13.4（数据包大小挪到面积右边）。
 
-**0.13.7 把预取补完**：0.13.6 只预取了 meta、**没预取地形预览**，于是第一张点进去仍要为地形等一次网络 ——
-预取只兑现了一半。现在预取时把地形也取回来（同一套 512 KB 上限与哈希复核）；万一地形那一步失败，
-点进去时只补这一步（判据是 `Doc.TerrainTried`，不是「b64 空」——没动地形的蓝图 b64 本来就是空）。
-
-**0.13.6 补的那条（R3 的最后一环）**：**翻到哪一页就先把它那几页的 meta 取回来**，于是「点进一张蓝图」连那一次请求都不用等。
-一次一张、串行、队列封顶 40、面板关着不预取、每个 bpId 成功过就不重复拉；点进去时**兑现一次**（取走即删）。
-判据全在 `Bpc/PrefetchKit`（纯逻辑），t3 新增 **13 条**断言 —— 三处极易写成新卡顿源的地方各有对应断言：
-不去重 / 不封顶 / 只记「拉过」不记内容。
-
-**0.13.5 修的那条（R10 的最后一环）**：真的传上去之后，**回首页看不到自己刚传的那张**。
-两个原因叠在一起：目录重拉有 20 秒限流（刚开过面板就直接返回旧列表），而新传的那张热度是 0、
-在默认的「最热门」排序里被挤到最后一页。现在传完强制重拉一次 + 把排序切到「最近更新」
-（那张的 updatedAt 就是刚才这一刻，必然第一）。verify-ui 加了断言 `传到写入服务之后首页立刻看得到它`。
-
-**0.13.4 改的那条**：需求 5 的原话是「面积右边再加个蓝图的数据包大小」，0.13.0 把它放进了「蓝图信息」表的最后一行 ——
-位置不对（那张表讲的是「这块地里有什么」）。现在两页都把它画在**面积右边**：上传页那一排是
-`区域名称 | 面积 | 数据包`，详情页的「构成」是 `原市辖区 面积 数据包 外接尺寸 …`。
-t3 加了一条「数据包**不在** infoRows 里」的断言，防止下次又被放回表里。
-
-**0.13.3 修的那条**：需求 9 的「放进你的城市放到底部」上一版只改了 DOM 顺序 —— 没部署写入服务时评论区整块不出现，
-它上面没有东西撑高度，于是仍紧贴着简介。现在 `.bph-dapply` 用 `margin-top:auto` 吃掉剩余空间，
-在任何状态下都贴在右栏最下面（实拍 `25-detail` 已确认）。
-
-**0.13.2 修的那条（值得单记）**：**凹形市辖区（L 形区界）的 3D 图会缺一块地形**。
-根因是边界裁剪拿「整条区界」跑半平面裁剪 —— 那些半平面是**无限大**的，遇到凹口时远处的边会把本来在区内的那块也切掉。
-现在只对那些**真正穿过这一格**的边界边裁剪，并用格心做一次在区判定兜底；t3 新增 15 条逐形状断言（含 L 形区三段：竖条上段必须原样保留、凹口里必须一颗不留）。
-这条是被「加断言」这个动作自己抓出来的 —— 第一版实现配着测试写，跑出来才发现凹多边形整块不见。
-
-**0.13.1 补的三件**
-- **预览落点跟着鼠标**（需求 8 的可测那一半）：点「预览」时用 `ToolRaycastSystem.CameraRayPlaneIntersect`（相机射线 × 过区地面的水平面）
-  算出鼠标所指的地面点当锚，元素就落在你正指着的地方；高度仍取那块地的地面高。拿不到鼠标就退回区中心。
-- **预览底部提示条**（需求 8 的另一半）：面板关着的时候也一直在（同一个根里、面板元素之外 --
-  **一个 UI 槽位只放得下一个组件**，第二次 `append` 会把面板整棵换掉，预览台就是这么实现的）。
-- **蓝图包上传/下载**（需求 10 的代码那一半）：Worker 新增 `/bp-publish` `/bp-list` `/bp-meta` `/bp-blob`；
-  客户端 `WorkshopWrite.PublishPackage/ListMine` + `WorkshopClient` 的 Worker 兜底；首页把「我上传的」并进同一份目录，
-  于是传完立刻看得见、点得进、下得了。**还没部署**（等 Cloudflare token）。
+**这一版线上序列（每条的根因与证据都在 `docs/history/版本史.md`）**：
+0.13.0 主体 8 条 → 0.13.1 预览落点跟手 + 底部提示条 + 蓝图包端点 → 0.13.2 凹形区界渲染修复
+→ 0.13.3「放进你的城市」真贴右栏底部 → 0.13.4 数据包大小挪到面积右边 → 0.13.5 上传后首页能看到刚传的那张
+→ 0.13.6 翻页即预取 meta → 0.13.7 预取补完（地形预览也一起取回）。
 
 **本轮定死的几条口径（下一个人别改回去）**
 
@@ -271,6 +238,10 @@ t3 加了一条「数据包**不在** infoRows 里」的断言，防止下次又
 2. **打包**（`Bpc/BpcCodec.cs` + `MetaWriter.cs` + `CoverSvg.cs` / `VizSvg.cs`）：五节各自编码成 `BPC1` 定长记录块，按 sha256 前 16 位内容寻址；`meta.json` 只写 schema 要求的字段。
 3. **落草稿**（`Workshop/UploadService.cs`）：写到 `ModsData/BlueprintHub/drafts/<bpId>/`，**到此为止** —— 模组不持有任何能写公共仓库的凭据（这是有意的：客户端里塞可写 token = 谁的仓库都能推）。
 4. **投递**（`scripts/ingest-draft.mjs`）：作者本机把草稿搬进工坊仓库（验 bpId/authorId 形状、逐节复算哈希、拒绝草稿目录里的陌生文件、同 ID 不同内容硬失败），顺带把待发布的署名发成 `profiles/<authorId>.json`，再跑工坊的 `tools/build-catalog.mjs` 重建索引，最后由人 `git push`。
+
+**第 4 步有两条路**（v0.13.0 需求 10）：`write-config.json` 里配了写入服务就走
+`POST /bp-publish` 直接进 KV（`Bpc/PackageBody` 拼请求体，客户端一上线就从 `/bp-list` 读回自己那些，
+并进首页同一份目录）；没配就照旧走作者本机的 `ingest-draft.mjs`。**客户端始终没有仓库写凭据。**
 
 封面与截图：第一选择是玩家从**Windows 资源管理器**挑的照片（多选、≤7 张、白名单 png/jpg/jpeg）；没挑就用 3D 面貌图那张 SVG（同一个文件、一个字节都不转）；两者都没有才退回模组自绘的 `cover.svg`。
 
@@ -327,12 +298,15 @@ t3 加了一条「数据包**不在** infoRows 里」的断言，防止下次又
 4. **回执要证明的是「数据送到了并被渲染」**：`DistrictUploadSectionView` 首次渲染往 `Player.log` 打一行 `[BlueprintHub] 区面板条目已渲染 …`。三种情况一眼分开：没有这行 = C# 没送出去；有这行但看不见 = 样式/布局；有这行且看得见 = 修好了。前端没挂上时 C# 干脆不送（`Cmd("hookok|0")` 关 `visible`），否则游戏的 `selectedInfoSectionComponents[type]` 取到 `undefined`，React 是一条控制台报错。
 
 ## 文案为什么绕一大圈，以及字形
-桥层 JSON 里**没有任何成品句子**，只有词条 slug 与数字；句子在游戏本地化词典里（`Locale.BuildPanelMap` 注册 12 个语言），前端用 `cs2/l10n` 的 `useLocalization().translate(key, fallback)` 取词。三个理由：① 键形如 `Options.BLUEPRINT_HUB.<SLUG>[…Panel.<SLUG>]`，BridgeTheLanguageGap 会把命中模组 setting.id 的词条归入「模组选项及说明」→ 玩家侧十种语言由它机翻；② 前端硬编码中文 = 翻不动，`check-copy` 把这条钉成门禁；③ `useLocalization()` 返回的是 `{translate, unitSettings}` 而**不是**扁平词典。
-
-**字形是另一条独立的红线**：游戏 UI 用 Cohtml 的逐字符字体回退链（11 份 Noto/Overpass），一个字符只要链上任一份 ttf 有 cmap 就能画。`tools/check-glyphs.mjs` 就是把这条判据变成门禁（写新文案前先 `--probe=` 查一下，别等实机看到方块）。同时**任何以 `<img>` 加载的 SVG 里都不许出现玩家文本** —— 那里没有 `--fontFamily` 这条链。
+**所有玩家可见文字都在 `Locale.cs`**（面板 12 种官方语言各一份表 + 选项页）；桥层只发 slug 与数字，
+前端用 `cs2/l10n` 渲染 —— 只有走这条路，BridgeTheLanguageGap 才翻得动面板。缺的键由英文兜底（可发布），
+多出来的键是打字错误（拦）。字形单独一道门禁：文案里每一个非 ASCII 字符都要在游戏 UI 那 17 份 ttf 的 cmap 里，
+查不到就是实机方块 —— 0.5.5 那次整屏方块就是这么来的。
 
 ## 兼容性
-零 Harmony：不与任何模组抢补丁、不引入共享 `0Harmony.dll` 的版本抢占问题。区面板那颗按钮同样是零侵入（`InfoSectionBase` + `AddBottomSection` + 包一层 `ActionsSection`），所以游戏大版本改了内部实现，最坏结果是那颗按钮不出现，而主面板会显示兜底入口。
+只读原版数据、不改原版逻辑、零 Harmony（唯一改钩子的地方是区面板那条 `InfoSectionBase` 条目与
+`ActionsSection` 的包装，都包着 try）；组件只加了一个自家的 `IComponentData`，且卸载时收干净。
+游戏大版本一换，最先碎的是那两处 UI 挂载（已有回执 `hookok` / `actok` 与兜底入口）。
 
 ## 性能红线（不许把游戏拖慢）
 照 AccessAnarchy 那次「模拟速度变慢」的三条根因立的规矩：**不进模拟步的活儿一律不占 ECS 依赖链**（全仓库 `OnUpdate` 只出现在区面板条目那一处）；

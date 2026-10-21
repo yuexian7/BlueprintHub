@@ -1,5 +1,5 @@
 import React from "react";
-import { avatarColor, CAT_COLOR, cmd, coverPlan, CoverPlan, type DetailState, type ItemCard, type PostRow, type UiState } from "./api";
+import { ASSET_CHIP_MAX, avatarColor, CAT_COLOR, cmd, coverPlan, CoverPlan, type DetailState, type ItemCard, type PostRow, type UiState } from "./api";
 import { C, IconArea, IconBack, IconBox, IconClose, IconComment, IconDownload, IconHeart, IconReply, IconSpinner, IconTrash, IconWarning } from "./icons";
 import { LArgs, Translate, prettyCount } from "./l10n";
 
@@ -368,6 +368,9 @@ export const DetailBody = ({ st, t }: { st: UiState; t: Translate }) => {
   const infoRows = d.infoRows || [];
   const counts = d.counts;
   const assets = d.assets || [];
+  // 资产清单的上限**两页共用一个数**（上传页也用这个）；200 是 C# 侧 BlueprintInfo.MAX_ASSETS，
+  // 也就是「一份 meta 里最多会带这么多行」—— 再往上多画只会拖慢 Cohtml，而多出来的名字玩家也不看。
+  const assetTotal = d.assetTotal || assets.length;
   const modded = assets.filter((a) => a.modId || a.modName);
   const nick = it.author || t("ANONYMOUS");
   const args: LArgs = { u: it.u || "0", tiles: it.tiles || "0" };
@@ -475,14 +478,27 @@ export const DetailBody = ({ st, t }: { st: UiState; t: Translate }) => {
               五个内部节名加一串哈希对玩家没有决策价值，而那一屏的位置要留给评论。 */}
           {assets.length
             ? <>
-              <div className="bph-dsec-h">{t("DETAIL_ASSETS", { n: String(assets.length) })}</div>
+              <div className="bph-dsec-h">{t("DETAIL_ASSETS", { n: String(assetTotal) })}</div>
               <div className="bph-dassets">
-                {assets.slice(0, 60).map((a, i) => (
+                {/* v0.13.0 需求 5：「下面再列出**所有**资产清单」；需求 9：两页一致。
+                    上一版这里只画前 60 项、剩下用一个「+N」糊过去 —— 而上传页画的是 200 项，两页对不上，
+                    而且 60 是个没有任何出处的数字。现在两页用**同一个上限**（ASSET_CHIP_MAX），
+                    真超了就按同一句话交代「显示前 M / 共 N」，不再拿一个裸 +N 让人猜。 */}
+                {assets.slice(0, ASSET_CHIP_MAX).map((a, i) => (
                   <span key={i} className={"bph-dasset" + (a.modId || a.modName ? " bph-dasset-mod" : "")}
                     title={a.modName || a.kind}>{a.name}</span>
                 ))}
-                {assets.length > 60 ? <span className="bph-dasset bph-dim">+{assets.length - 60}</span> : null}
+                {assetTotal > assets.length || assets.length > ASSET_CHIP_MAX
+                  ? <span className="bph-dasset bph-dim">
+                    +{assetTotal - Math.min(assets.length, ASSET_CHIP_MAX)}
+                  </span>
+                  : null}
               </div>
+              {assetTotal > Math.min(assets.length, ASSET_CHIP_MAX)
+                ? <div className="bph-dasset-note">
+                  {t("ASSETS_SHOWN", { m: String(Math.min(assets.length, ASSET_CHIP_MAX)), n: String(assetTotal) })}
+                </div>
+                : null}
             </>
             : null}
         </div>

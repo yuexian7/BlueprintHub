@@ -1,5 +1,5 @@
 import React from "react";
-import { cmd, useUiState, type InfoAsset, type InfoRow, type Shot, type UiState, type UploadViewState } from "./api";
+import { ASSET_CHIP_MAX, cmd, useUiState, type InfoAsset, type InfoRow, type Shot, type UiState, type UploadViewState } from "./api";
 import { useT } from "./l10n";
 import { C, IconClose, IconEye, IconLogo, IconRefresh, IconUpload, IconWarning } from "./icons";
 
@@ -321,22 +321,32 @@ export const UploadBody = () => {
                 {(uv.infoRows || []).map((r) => <InfoLine key={r.k} row={r} t={t as any} />)}
               </div>
               : <div className="bph-spec-l"><span>{t("INFO_WAIT")}</span></div>}
-            {(uv.infoAssets || []).length > 0
-              ? <>
+            {(() => {
+              // v0.13.0 需求 5/9：清单最多画 ASSET_CHIP_MAX 个（两页同一个数），超了用**同一句**交代
+              // 「显示前 M / 共 N」—— 上一版这里只有一个裸「+」，连多出来几个都没说。
+              const all: InfoAsset[] = uv.infoAssets || [];
+              const total = uv.infoAssetTotal || all.length;
+              if (all.length === 0) return null;
+              const shown = Math.min(all.length, ASSET_CHIP_MAX);
+              const rest = total - shown;
+              return <>
                 <div className="bph-spec-l bph-assets-h">
-                  <span>{t("DETAIL_ASSETS", { n: String(uv.infoAssetTotal || (uv.infoAssets || []).length) })}</span>
+                  <span>{t("DETAIL_ASSETS", { n: String(total) })}</span>
                 </div>
                 <div className="bph-assets">
-                  {(uv.infoAssets || []).map((a: InfoAsset, i: number) => (
+                  {all.slice(0, shown).map((a: InfoAsset, i: number) => (
                     <span key={i} className={"bph-asset" + (a.fromMod ? " bph-asset-mod" : "")}
                       title={a.fromMod ? t("ASSET_MOD_TIP", { name: a.mod || a.kind }) : a.kind}>
                       {a.name}
                     </span>
                   ))}
-                  {uv.infoAssetsMore ? <span className="bph-asset bph-dim">+</span> : null}
+                  {rest > 0 ? <span className="bph-asset bph-dim">+{rest}</span> : null}
                 </div>
-              </>
-              : null}
+                {rest > 0
+                  ? <div className="bph-dasset-note">{t("ASSETS_SHOWN", { m: String(shown), n: String(total) })}</div>
+                  : null}
+              </>;
+            })()}
           </div>
         </div>
 

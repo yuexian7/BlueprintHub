@@ -415,6 +415,9 @@ export const PANEL_CSS = `
 .bph-dasset{font-size:11rem;color:#c9d7e4;padding:3rem 7rem;margin:3rem;border-radius:6rem;
   background-color:rgba(255,255,255,0.04);border:1rem solid rgba(150,178,200,0.16);}
 .bph-dasset-mod{border-color:rgba(255,164,45,0.55);color:#ffd9a3;}
+/* v0.13.0 需求 5/9：资产清单被截断时的那句说明（两页同一句同一样式）。
+   颜色取次要文字色：它解释的是上面那排标签，不该比标签本身更抢眼。 */
+.bph-dasset-note{font-size:10.5rem;color:#9fb2c6;margin-top:2rem;line-height:1.4;}
 .bph-dim{color:#9fb2c6;}
 
 /* ---------- v0.11.0 需求 3：玩家评论面板 ---------- */

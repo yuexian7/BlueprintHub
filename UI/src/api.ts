@@ -104,6 +104,8 @@ export interface DetailState {
   pkgUnit?: string;
   sections?: { name: string; bytes: number; sha16: string }[];
   assets?: { name: string; kind: string; modId: string; modName: string }[];
+  /** 这张蓝图一共有多少种资产（`assets` 可能被 C# 截到上限，这个是总数）。 */
+  assetTotal?: number;
   requiredMods?: string[];
   totalBytes?: number;
   /** 0.5.5 需求 5：地形晕渲预览。游戏没有可编程的地形预览，这张图由蓝图自己的高程节解出来 */
@@ -225,6 +227,17 @@ export const INFO_KEYS = [
   "INFO_BUILDINGS", "INFO_PROPS", "INFO_TREES", "INFO_ROADS",
   "INFO_SEGMENTS", "INFO_ZONES", "INFO_PACKAGE",
 ] as const;
+
+/**
+ * v0.13.0 需求 5/9：资产清单最多画多少个「小标签」——**上传页与详情页共用这一个数**。
+ *
+ * 为什么不是「全部画完」：一张大区的资产上限是 2000（`CaptureModel.MAX_ASSETS`），
+ * 而 meta 里最多带 200 行（`BlueprintInfo.MAX_ASSETS`），每行一个带边框的 span。
+ * 在 Cohtml 里画 200 个 span 是能接受的，画 2000 个就明显拖慢这一屏 —— 而**名字本身**玩家只会扫一眼。
+ * 所以 200 是「meta 能给的上限」与「界面画得动的上限」重合的那个数；
+ * 真超过时用同一句话交代「显示前 M / 共 N」，两页说的是同一句（`ASSETS_SHOWN`）。
+ */
+export const ASSET_CHIP_MAX = 200;
 
 /** 单位档（ROADS / PACKAGE 那两行用）：词条在词典里，界面按它取词。 */
 export const UNIT_KEYS = ["UNIT_KM", "UNIT_M", "UNIT_KB", "UNIT_MB", "UNIT_B"] as const;

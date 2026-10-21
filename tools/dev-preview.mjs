@@ -771,7 +771,10 @@ function detailPayload(src) {
     districtName: "滨江新区 " + (1 + seed(9)),
     widthM: 640 + seed(320), depthM: 512 + seed(260),
     counts: { segments: 812 + seed(400), nodes: 233 + seed(90), buildings: 96 + seed(60), props: 140 + seed(70), trees: 511 + seed(300), zones: 74 + seed(40) },
-    sections, assets, infoRows,
+    sections, assets,
+    // v0.13.0 需求 5/9：资产总数（C# 发 assetTotal；界面按它决定要不要说「显示前 M / 共 N」）
+    assetTotal: assets.length,
+    infoRows,
     pkgValue: (sections.reduce((a, x) => a + x.bytes, 0) / 1048576).toFixed(2), pkgUnit: "mb",
     totalBytes: sections.reduce((a, x) => a + x.bytes, 0),
     // 需求 2/6/11：这一屏要知道三件事 —— 是不是我发的（才给「编辑」）、本机库有没有它（下载 vs 套用）、套用到哪了

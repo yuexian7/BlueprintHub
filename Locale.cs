@@ -494,6 +494,7 @@ namespace BlueprintHub
             { "CAT_ALL_TIP", "显示全部类型（会清空下面的多选）" },
             { "DRAFT_OPEN_TIP", "点开这张草稿，接着改。" },
             { "PREVIEW_HINT", "右键返回 —— 预览仅显示资产，不支持显示地形、水流等变化。如需套用请先下载。" },
+            { "ASSETS_SHOWN", "显示前 {m} 项，共 {n} 项。" },
         };
 
         private static Dictionary<string, string> PanelZhTw() => new Dictionary<string, string>
@@ -752,6 +753,7 @@ namespace BlueprintHub
             { "PREVIEW_EXIT", "已離開預覽，臨時物件都清掉了。" },
             { "BTN_UPLOAD_AGAIN", "再傳一張" },
             { "UP_AGAIN_TIP", "清空這張表單，接著上傳下一張" },
+            { "ASSETS_SHOWN", "顯示前 {m} 項，共 {n} 項。" },
         };
 
         private static Dictionary<string, string> PanelEn() => new Dictionary<string, string>
@@ -1024,6 +1026,7 @@ namespace BlueprintHub
             { "CAT_ALL_TIP", "Show every type (clears the multi-select below)" },
             { "DRAFT_OPEN_TIP", "Open this draft and keep editing it." },
             { "PREVIEW_HINT", "Right-click to go back - the preview shows assets only; terrain and water changes are not included. Download it first to apply." },
+            { "ASSETS_SHOWN", "Showing the first {m} of {n}." },
         };
 
         // ---- 其余 9 个官方语言各一份面板表；键集与 PanelEn 完全一致（tools/check-copy.mjs 的 [1] 会钉这一点）----
@@ -1284,6 +1287,7 @@ namespace BlueprintHub
             { "CAT_ALL_TIP", "Alle Typen zeigen (leert die Mehrfachauswahl darunter)" },
             { "DRAFT_OPEN_TIP", "Diesen Entwurf öffnen und weiterbearbeiten." },
             { "PREVIEW_HINT", "Rechtsklick zurück - die Vorschau zeigt nur Objekte; Änderungen an Gelände und Wasser sind nicht enthalten. Zum Anwenden erst herunterladen." },
+            { "ASSETS_SHOWN", "Die ersten {m} von {n} werden angezeigt." },
         };
 
         private static Dictionary<string, string> PanelEs() => new Dictionary<string, string>
@@ -1542,6 +1546,7 @@ namespace BlueprintHub
             { "CAT_ALL_TIP", "Mostrar todos los tipos (vacía la selección múltiple de abajo)" },
             { "DRAFT_OPEN_TIP", "Abrir este borrador y seguir editándolo." },
             { "PREVIEW_HINT", "Clic derecho para volver: la vista previa solo muestra objetos; los cambios de terreno y agua no están incluidos. Descárgalo para aplicarlo." },
+            { "ASSETS_SHOWN", "Se muestran los primeros {m} de {n}." },
         };
 
         private static Dictionary<string, string> PanelFr() => new Dictionary<string, string>
@@ -1800,6 +1805,7 @@ namespace BlueprintHub
             { "CAT_ALL_TIP", "Afficher tous les types (vide la sélection multiple en dessous)" },
             { "DRAFT_OPEN_TIP", "Ouvrir ce brouillon et continuer à le modifier." },
             { "PREVIEW_HINT", "Clic droit pour revenir : l’aperçu ne montre que les objets ; les changements de terrain et d’eau ne sont pas inclus. Télécharge-le pour l’appliquer." },
+            { "ASSETS_SHOWN", "Les {m} premiers sur {n} sont affichés." },
         };
 
         private static Dictionary<string, string> PanelIt() => new Dictionary<string, string>
@@ -2058,6 +2064,7 @@ namespace BlueprintHub
             { "CAT_ALL_TIP", "Mostra tutti i tipi (svuota la selezione multipla sotto)" },
             { "DRAFT_OPEN_TIP", "Apri questa bozza e continua a modificarla." },
             { "PREVIEW_HINT", "Clic destro per tornare: l’anteprima mostra solo gli oggetti; i cambiamenti a terreno e acqua non sono inclusi. Scaricalo per applicarlo." },
+            { "ASSETS_SHOWN", "Sono mostrati i primi {m} di {n}." },
         };
 
         private static Dictionary<string, string> PanelJa() => new Dictionary<string, string>
@@ -2316,6 +2323,7 @@ namespace BlueprintHub
             { "CAT_ALL_TIP", "すべてのタイプを表示（下の複数選択を解除します）" },
             { "DRAFT_OPEN_TIP", "この下書きを開いて、続きを編集します。" },
             { "PREVIEW_HINT", "右クリックで戻る — プレビューはオブジェクトのみで、地形や水の変化は含まれません。適用するには先にダウンロードしてください。" },
+            { "ASSETS_SHOWN", "{n} 件のうち最初の {m} 件を表示しています。" },
         };
 
         private static Dictionary<string, string> PanelKo() => new Dictionary<string, string>
@@ -2574,6 +2582,7 @@ namespace BlueprintHub
             { "CAT_ALL_TIP", "모든 유형 표시(아래 다중 선택을 비웁니다)" },
             { "DRAFT_OPEN_TIP", "이 초안을 열어 계속 편집합니다." },
             { "PREVIEW_HINT", "오른쪽 클릭으로 돌아가기 — 미리보기는 오브젝트만 표시하며 지형과 물의 변화는 포함되지 않습니다. 적용하려면 먼저 내려받으세요." },
+            { "ASSETS_SHOWN", "{n}개 중 처음 {m}개를 표시합니다." },
         };
 
         private static Dictionary<string, string> PanelPl() => new Dictionary<string, string>
@@ -2832,6 +2841,7 @@ namespace BlueprintHub
             { "CAT_ALL_TIP", "Pokaż wszystkie typy (czyści wielokrotny wybór poniżej)" },
             { "DRAFT_OPEN_TIP", "Otwórz ten szkic i edytuj dalej." },
             { "PREVIEW_HINT", "Prawy przycisk wraca — podgląd pokazuje tylko obiekty; zmiany terenu i wody nie są uwzględnione. Aby zastosować, najpierw pobierz." },
+            { "ASSETS_SHOWN", "Pokazano pierwsze {m} z {n}." },
         };
 
         private static Dictionary<string, string> PanelPtBr() => new Dictionary<string, string>
@@ -3090,6 +3100,7 @@ namespace BlueprintHub
             { "CAT_ALL_TIP", "Mostrar todos os tipos (limpa a seleção múltipla abaixo)" },
             { "DRAFT_OPEN_TIP", "Abrir esta minuta e continuar editando." },
             { "PREVIEW_HINT", "Botão direito para voltar — a prévia mostra apenas objetos; mudanças de terreno e água não estão incluídas. Baixe para aplicar." },
+            { "ASSETS_SHOWN", "Mostrando os primeiros {m} de {n}." },
         };
 
         private static Dictionary<string, string> PanelRu() => new Dictionary<string, string>
@@ -3348,6 +3359,7 @@ namespace BlueprintHub
             { "CAT_ALL_TIP", "Показать все типы (сбрасывает множественный выбор ниже)" },
             { "DRAFT_OPEN_TIP", "Открыть этот черновик и продолжить правку." },
             { "PREVIEW_HINT", "Правый клик — назад: предпросмотр показывает только объекты; изменения рельефа и воды не включены. Чтобы применить, сначала скачайте." },
+            { "ASSETS_SHOWN", "Показаны первые {m} из {n}." },
         };
 
         /// <summary>C# 侧取一条面板文案（日志、异常降级用；正常渲染走前端 cs2/l10n）。</summary>

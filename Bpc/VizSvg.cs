@@ -113,14 +113,22 @@ namespace BlueprintHub.Bpc
         private const string TERRAIN_LO = "#3f6b3a";     // 低处（谷底）
         private const string TERRAIN_HI = "#8e9a63";     // 高处（山脊）
         private const string TERRAIN_ROCK = "#7a7566";   // 陡坡露岩
-        private const string WATER_DEEP = "#123c5c";
-        private const string WATER_SHALLOW = "#2f7fa8";
+        // v0.13.0 需求 7：水色跨度拉开 —— 上一版浅/深只差一点，整片水看起来像一块蓝板。
+        // 现在浅滩接近青绿、深水明显发暗，配合下面的"浅色岸边"，一眼能看出哪里是岸。
+        public const string WATER_DEEP = "#0d2c47";
+        public const string WATER_SHALLOW = "#4a9dbf";
         private const string ROAD_COLOR = "#4a5158";
         private const string ROAD_MAJOR_COLOR = "#3e444b";
         private const string ROAD_BRIDGE_COLOR = "#5a6068";
-        private const string BUILDING_WALL = "#b6b9bd";
-        private const string BUILDING_ROOF = "#9a9ea3";
-        private const string BUILDING_ROOF_ALT = "#a8a09a";
+        /// <summary>墙面基色（v0.13.0 需求 7：与屋顶、与背光面的对比度由下面的常量决定，t3 直接引用它们）。</summary>
+        public const string BUILDING_WALL = "#b6b9bd";
+        // v0.13.0 需求 7：屋顶比墙**亮**一档（俯角 48° 下玩家主要看见屋顶；上一版屋顶比墙暗，
+        // 于是整栋楼糊成一个中灰块）。两档交替只为让相邻的楼能分开，不表示建筑类型。
+        public const string BUILDING_ROOF = "#d6d9dc";
+        public const string BUILDING_ROOF_ALT = "#c9c3b9";
+        /// <summary>向阳墙面的明暗系数（背光是 <see cref="kWallShadeMin"/>）。跨度要够大才不像折纸。</summary>
+        public const double kWallShadeMax = 1.04;
+        public const double kWallShadeMin = 0.62;
         private const string TREE_CANOPY = "#2f5f33";
         private const string TREE_CANOPY_ALT = "#3d6f3c";
         private const string TREE_TRUNK = "#4a3a2a";
@@ -868,6 +876,37 @@ namespace BlueprintHub.Bpc
         // ---------------- 水 ----------------
 
         /// <summary>
+        /// 某个格子的**平滑水深**（3×3 加权核，中心权 4、边 2、角 1；越界处夹到边缘）。
+        ///
+        /// 为什么必须平滑：颜色是按深度算的，而「每格自己的平均深度」会让相邻格落在不同色阶上，
+        /// 于是格边界显形成一张网 —— 那正是作者说的「水面像马赛克」。河底本身是连续的，
+        /// 平滑之后相邻格的输入差不到 1cm，色差不到 1 个色阶，边界就看不见了。
+        /// 权重用经典的 1-2-1 可分离核（横向 1,2,1 × 纵向 1,2,1 ⇒ 中心 4 / 边 2 / 角 1）。
+        /// </summary>
+        private static double SmoothedDepth(Lattice l, int i, int j)
+        {
+            if (l == null || l.Depth == null) return 0d;
+            int stride = l.Nx + 1;
+            double sum = 0d, wsum = 0d;
+            for (int dz = -1; dz <= 1; dz++)
+            {
+                int jj = j + dz;
+                if (jj < 0) jj = 0; else if (jj > l.Ny) jj = l.Ny;
+                int wz = dz == 0 ? 2 : 1;
+                for (int dx = -1; dx <= 1; dx++)
+                {
+                    int ii = i + dx;
+                    if (ii < 0) ii = 0; else if (ii > l.Nx) ii = l.Nx;
+                    int wx = dx == 0 ? 2 : 1;
+                    double w = (double)(wx * wz);
+                    sum += l.Depth[jj * stride + ii] * w;
+                    wsum += w;
+                }
+            }
+            return wsum > 0d ? sum / wsum : 0d;
+        }
+
+        /// <summary>
         /// 水面：读 <c>WaterDepthCm</c> 的**真实水深**，把有水的地方合成一片平滑的水面。
         ///
         /// 与 0.10.0 的根本区别：那一版没有真实水深，只能把「地形洼地」当水 —— 结果水面盖在楼上，
@@ -922,8 +961,16 @@ namespace BlueprintHub.Bpc
                 for (int w0 = 0; w0 < 4; w0++) if (cd[w0] > TH) wet++;
                 if (wet == 0) continue;
 
-                double dAvg = (cd[0] + cd[1] + cd[2] + cd[3]) * 0.25;
-                double t = Math.Max(0, Math.Min(1, dAvg / 12.0));
+                // v0.13.0 需求 7：**用平滑后的深度定色**，这是水面不再像马赛克的关键。
+                //
+                // 上一版拿「这一格自己的平均深度」上色 ⇒ 相邻格的平均值不同 ⇒ 色阶不同 ⇒ 格边界连成一张网。
+                // 河底是连续的，格与格的颜色本来就不该跳。这里用**九点加权平均**（半径 1 格的平滑核），
+                // 与地形那边 SmoothedNormal 是同一个思路：让相邻格拿到几乎相同的输入，色差自然掉到 1 个色阶以内。
+                double dAvg = SmoothedDepth(l, i, j);
+                // 深度 → 颜色：6m 到最深（上一版 12m，于是大多数河都只落在前 1/3，看着一片同色）
+                double t = Math.Max(0, Math.Min(1, dAvg / 6.0));
+                // 用 sqrt 让浅水过渡更细（岸边那一圈颜色变化更明显 → 岸线更柔）
+                t = Math.Sqrt(t);
                 string col = MixColor(WATER_SHALLOW, WATER_DEEP, t);
 
                 double mwx = l.OriginX + (i + 0.5) * l.StepM, mwz = l.OriginZ + (j + 0.5) * l.StepM;
@@ -1105,6 +1152,28 @@ namespace BlueprintHub.Bpc
                     string col = bridge ? ROAD_BRIDGE_COLOR : (widthM >= 20.0 ? ROAD_MAJOR_COLOR : ROAD_COLOR);
                     // 路面填充 + 一条淡淡的边线（边线让人看得出路沿）
                     sink.Poly(ORD_ROAD, dd, qx, qy, 4, col, 1.0, "#2b3036", 0.55, 0.9);
+
+                    // v0.13.0 需求 7：**车道中线**。
+                    // 上一版的路是一块纯色板 —— 放大看分不出那是"路"还是"压在草地上的深色方块"。
+                    // 一条从路段中点连到下一站中点的细线，就足以让眼睛认出"这是一条路"。
+                    // 只给够宽的路画（< 9m 的小巷没有中线，与真实道路一致），也不给桥下那圈画。
+                    if (!bridge && widthM >= 9.0)
+                    {
+                        double n0x, n0y, n1x, n1y, nd;
+                        p.Project(px[q], py[q] + 0.05, pz[q], out n0x, out n0y, out nd);
+                        p.Project(px[q + 1], py[q + 1] + 0.05, pz[q + 1], out n1x, out n1y, out nd);
+                        // 宽路双黄线更明显：主干道画两条，其余一条
+                        double off = widthM >= 20.0 ? 0.55 : 0.0;
+                        if (off > 0.0)
+                        {
+                            sink.Line(ORD_ROAD + 2, dd - 0.01, n0x - off, n0y, n1x - off, n1y, "#e8dfae", 0.9, 0.55);
+                            sink.Line(ORD_ROAD + 2, dd - 0.01, n0x + off, n0y, n1x + off, n1y, "#e8dfae", 0.9, 0.55);
+                        }
+                        else
+                        {
+                            sink.Line(ORD_ROAD + 2, dd - 0.01, n0x, n0y, n1x, n1y, "#d8d2b4", 0.8, 0.45);
+                        }
+                    }
 
                     // 桥梁：画出桥面下的支撑（两根柱子），让人一眼看出这是架起来的
                     if (bridge)
@@ -1335,6 +1404,7 @@ namespace BlueprintHub.Bpc
                 p.Project(cxw[k], roofY, czw[k], out s0, out s1, out d);
                 rxs[k] = s0; rys[k] = s1; if (d > rdepth) rdepth = d;
             }
+            // v0.13.0 需求 7：屋顶是这个俯角下的**主体**，它与墙必须一眼分得开（上一版两者只差一档灰）。
             string roofCol = ((idx % 5) == 0) ? BUILDING_ROOF_ALT : BUILDING_ROOF;
             sink.Poly(ORD_BUILDING + 3, rdepth, rxs, rys, 4, ShadeColor(roofCol, 1.02 + 0.12 * lt.Ly), 1.0,
                 "#4a4d51", 0.5, 0.55);
@@ -1352,8 +1422,12 @@ namespace BlueprintHub.Bpc
                 nxv /= nl; nzv /= nl;
                 if (nxv * toCamX + nzv * toCamZ <= 0.02) continue;   // 背朝相机：跳过
 
+                // v0.13.0 需求 7：**两面的明暗要拉开**。
+                // 上一版是 shadeBase(0.88) + 0.30*lam —— 而 lam 只由水平光分量给（俯角 48° 时
+                // Lx/Lz 本来就不大），两面墙算出来常常只差 3~4 个色阶 ⇒ 放大看就是一张折纸。
+                // 现在：向阳面 1.00、背光面 0.62，跨度足够让人一眼分出「这是个立体的盒子」。
                 double lam = Math.Max(0.0, nxv * lt.Lx + nzv * lt.Lz);
-                double shade = shadeBase + 0.30 * lam;
+                double shade = kWallShadeMin + (kWallShadeMax - kWallShadeMin) * lam;
                 string wall = ShadeColor(BUILDING_WALL, shade);
 
                 double[] fxs = new double[4], fys = new double[4];
@@ -1366,6 +1440,31 @@ namespace BlueprintHub.Bpc
                 fd *= 0.25;
 
                 sink.Poly(ORD_BUILDING + 2, fd, fxs, fys, 4, wall, 1.0, null, 0, 1.0);
+
+                // v0.13.0 需求 7：**墙脚压暗**（假的环境光遮蔽）。楼与地面之间没有这条过渡时，
+                // 整栋楼看起来像贴上去的贴纸；一条 18% 高的暗带就足够让它"坐"在地上。
+                // 高度按屏幕像素算（不按世界高度）：远近距离不同，但视觉上都是"贴着地的那一窄条"。
+                {
+                    double[] bxs = new double[4], bys = new double[4];
+                    double band = Math.Min(0.22, 6.0 / Math.Max(4.0, h * (fd > 1e-6 ? 1.0 : 1.0)));
+                    for (int t = 0; t < 4; t++)
+                    {
+                        int src = (t < 2) ? t : 5 - t;      // 0,1 是墙脚两点；再把另外两点沿墙高按 band 抬起
+                        bxs[t] = fxs[src];
+                        bys[t] = fys[src];
+                    }
+                    // 上沿 = 下沿 + (顶-底)*band
+                    bxs[2] = fxs[2] + (fxs[3] - fxs[2]) * 0.0;
+                    for (int t = 2; t < 4; t++)
+                    {
+                        int foot = (t == 2) ? 1 : 0;
+                        int top = (t == 2) ? 2 : 3;
+                        bxs[t] = fxs[foot] + (fxs[top] - fxs[foot]) * band;
+                        bys[t] = fys[foot] + (fys[top] - fys[foot]) * band;
+                    }
+                    sink.Poly(ORD_BUILDING + 2, fd - 0.005, bxs, bys, 4,
+                        ShadeColor(wall, 0.72), 1.0, null, 0, 1.0);
+                }
 
                 // 窗格：按真实墙面长度定数量（需求 6：占地真实 ⇒ 窗数跟着真实）
                 double wallLenM = Math.Sqrt(ex * ex + ez * ez);

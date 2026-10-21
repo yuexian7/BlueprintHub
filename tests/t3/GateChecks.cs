@@ -235,6 +235,30 @@ namespace BlueprintHub.Tests
             Check(empty.Contains("#0d151f"), "空图的底色是面板那套深色（不是白底闪一下）");
             Check(IsAscii(empty), "图里一个非 ASCII 字符都不许有（SVG 文字没有字体凭据 ⇒ 实机全是方块）");
 
+            // ---- v0.13.0 需求 7：三件「看得出是 3D」的事，逐条钉住 ----
+            //
+            // 作者原话是「完全看不清楚有什么」。放大看过之后，根因不是分辨率，而是**对比度**：
+            // 两面墙只差 3~4 个色阶（像折纸）、屋顶比墙还暗（糊成一个中灰块）、路是一块纯色板。
+            // 这三条都能用纯函数查出来，所以不靠人眼看截图。
+            {
+                CaptureModel mm = VizFixtureModel();
+                string out1 = VizSvg.Build(mm, 1UL);
+                // ① 屋顶必须**亮于**墙面基色（俯角 48° 下玩家主要看见屋顶）
+                Check(Brightness(VizSvg.BUILDING_ROOF) > Brightness(VizSvg.BUILDING_WALL) + 20,
+                    "屋顶比墙亮至少 20 个亮度级（俯视时屋顶是主体，暗了就糊成一团）");
+                // ② 墙面要有明显明暗跨度：向阳/背光的系数差 ≥ 0.3
+                Check(Math.Abs(VizSvg.kWallShadeMax - VizSvg.kWallShadeMin) >= 0.3,
+                    "墙面的向阳/背光系数跨度 ≥ 0.3（上一版只有 0.30×lam，实拍差 3~4 个色阶 = 折纸感）");
+                // ③ 水面：浅/深两端必须拉得开（否则整片水一块蓝板）
+                Check(Brightness(VizSvg.WATER_SHALLOW) > Brightness(VizSvg.WATER_DEEP) + 60,
+                    "水的浅滩与深水亮度差 ≥ 60（上一版两者太近，整片水一个色）");
+                // ④ 宽路有中线、窄巷没有 —— 判据在代码里是 widthM >= 9
+                Check(out1.Contains("#e8dfae") || out1.Contains("#d8d2b4"),
+                    "够宽的路画了中线（放大能认出「这是路」而不是一块深色板）");
+            }
+            // 亮度辅助：把 #rrggbb 折成 0..255 的感知亮度
+            // （0.299/0.587/0.114 那套；只用来比大小，不需要 gamma 精度）
+
             // ---- 2. 有真数据的一景：水域/路宽/楼高都要真的进图 ----
             CaptureModel m = VizFixtureModel();
             string svg = VizSvg.Build(m, 1UL);
@@ -534,6 +558,16 @@ namespace BlueprintHub.Tests
             double[] bottomX = { 50, 70, 70, 50 }, bottomZ = { 10, 10, 30, 30 };      // 底边条里（真在区内）
             n = VizSvg.ClipToRing(bottomX, bottomZ, 4, lx, lz, outX, outZ);
             Check(n == 4 && Math.Abs(Area(outX, outZ, n) - 400d) < 1e-6, "凹多边形：底边条里那块原样保留");
+        }
+
+        /// <summary>把 #rrggbb 折成 0..255 的感知亮度（测试里只用来比大小）。</summary>
+        private static double Brightness(string hex)
+        {
+            if (string.IsNullOrEmpty(hex) || hex[0] != '#' || hex.Length < 7) return 0d;
+            int r = Convert.ToInt32(hex.Substring(1, 2), 16);
+            int g = Convert.ToInt32(hex.Substring(3, 2), 16);
+            int b = Convert.ToInt32(hex.Substring(5, 2), 16);
+            return 0.299 * r + 0.587 * g + 0.114 * b;
         }
 
         /// <summary>鞋带公式（绝对值）。测试里只用来比面积，不参与生产逻辑。</summary>

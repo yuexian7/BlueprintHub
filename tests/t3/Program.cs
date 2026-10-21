@@ -39,6 +39,13 @@ namespace BlueprintHub.Tests
                 // v0.12.0 需求 6：把面貌图按一份**造出来的**采集结果画出来落盘，人眼验收用。
                 // 它是纯逻辑（VizSvg 吃 CaptureModel + 种子），所以不用进游戏也能看这张图长什么样。
                 if (args[i] == "--viz") return WriteVizSamples(args[i + 1]);
+                // v0.13.0 需求 7：按指定米数造一块方形地的样张，人工验收极端尺寸的观感
+                if (args[i].StartsWith("--viz-size=", StringComparison.Ordinal))
+                {
+                    double sz;
+                    if (double.TryParse(args[i].Substring(11), NumberStyles.Float, CultureInfo.InvariantCulture, out sz))
+                        return WriteVizSized(args[i + 1], sz);
+                }
                 // v0.13.0 需求 10：用**真的**草稿造一份**真的**上传请求体落盘，
                 // 由 tools/check-worker-e2e.mjs 喂进真的 Worker 校验函数（不需要 Cloudflare 账号）。
                 if (args[i] == "--pkg-body") return WritePackageBody(args[i + 1]);
@@ -1296,6 +1303,35 @@ namespace BlueprintHub.Tests
         ///  · 一片树林（植被单独一层）。
         /// 这不是「好看样张」，是**回归夹具**：以后改渲染，把这四样跑一遍就知道还在不在。
         /// </summary>
+        /// <summary>
+        /// v0.13.0 需求 7：把面貌图按**指定边长**的一块方形地画出来（人工验收极端尺寸用）。
+        /// 与门禁里的两条断言配套：断言保证「不抛、不空白、图元在预算内」，这里给人看观感。
+        /// </summary>
+        private static int WriteVizSized(string outDir, double sizeM)
+        {
+            try
+            {
+                Directory.CreateDirectory(outDir);
+                CaptureModel m = VizFixture();
+                double k = sizeM / (m.MaxX - m.MinX);
+                for (int i = 0; i < m.RingX.Length; i++) { m.RingX[i] *= k; m.RingZ[i] *= k; }
+                m.MinX *= k; m.MaxX *= k; m.MinZ *= k; m.MaxZ *= k;
+                m.CenterX *= k; m.CenterZ *= k;
+                m.TerrainStepM *= k;
+                m.AreaM2 = m.WidthM * m.DepthM;
+                string svg = VizSvg.Build(m, 1UL);
+                string f = Path.Combine(outDir, "viz-" + ((int)sizeM) + "m.svg");
+                File.WriteAllText(f, svg, new UTF8Encoding(false));
+                Console.WriteLine(f + "（" + svg.Length + " 字符）");
+                return 0;
+            }
+            catch (Exception e)
+            {
+                Console.Error.WriteLine("--viz-size 失败：" + e.GetType().Name + " " + e.Message);
+                return 1;
+            }
+        }
+
         private static int WriteVizSamples(string outDir)
         {
             try

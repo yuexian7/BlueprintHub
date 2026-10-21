@@ -256,6 +256,33 @@ namespace BlueprintHub.Tests
                 Check(out1.Contains("#e8dfae") || out1.Contains("#d8d2b4"),
                     "够宽的路画了中线（放大能认出「这是路」而不是一块深色板）");
             }
+            // ---- v0.13.0 需求 7：两种**极端尺寸**下的取景 ----
+            //
+            // 相机拟合一直只在小夹具（256m 见方）上验过。真实的区可以小到几十米、大到几公里，
+            // 而"同一套 Fit"在两端都可能出问题：太小的区会被放大到糊（拍出来全是地形格子），
+            // 太大的区会被缩到看不见（楼只剩一两个像素）。这两条是纯几何，能离线量。
+            {
+                foreach (var size in new[] { 40.0, 4000.0 })
+                {
+                    CaptureModel mm = VizFixtureModel();
+                    // 把整块地按比例缩放（地形栅格、包围盒、区界一起），模拟极小/极大的区
+                    double k = size / 256.0;
+                    for (int i = 0; i < mm.RingX.Length; i++) { mm.RingX[i] *= k; mm.RingZ[i] *= k; }
+                    mm.MinX *= k; mm.MaxX *= k; mm.MinZ *= k; mm.MaxZ *= k;
+                    mm.CenterX *= k; mm.CenterZ *= k;
+                    mm.TerrainStepM *= k;
+                    mm.AreaM2 = mm.WidthM * mm.DepthM;
+                    string extSvg = VizSvg.Build(mm, 3UL);
+                    Check(extSvg.StartsWith("<svg") && extSvg.Contains("<polygon"),
+                        "极端尺寸 " + (int)size + "m：仍然出得了一张有图元的图（不抛、不空白）");
+                    Check(IsAscii(extSvg), "极端尺寸 " + (int)size + "m：图里仍然没有非 ASCII 字符");
+                    // 节点预算：再大的区也不许把图撑到几万个图元（Cohtml 会卡）
+                    int polys = CountOccurrences(extSvg, "<polygon");
+                    Check(polys > 0 && polys < 20000,
+                        "极端尺寸 " + (int)size + "m：图元数 " + polys + " 在预算内（< 20000）");
+                }
+            }
+
             // 亮度辅助：把 #rrggbb 折成 0..255 的感知亮度
             // （0.299/0.587/0.114 那套；只用来比大小，不需要 gamma 精度）
 
@@ -558,6 +585,15 @@ namespace BlueprintHub.Tests
             double[] bottomX = { 50, 70, 70, 50 }, bottomZ = { 10, 10, 30, 30 };      // 底边条里（真在区内）
             n = VizSvg.ClipToRing(bottomX, bottomZ, 4, lx, lz, outX, outZ);
             Check(n == 4 && Math.Abs(Area(outX, outZ, n) - 400d) < 1e-6, "凹多边形：底边条里那块原样保留");
+        }
+
+        /// <summary>数子串出现次数（只用于图元预算这类断言）。</summary>
+        private static int CountOccurrences(string haystack, string needle)
+        {
+            if (string.IsNullOrEmpty(haystack) || string.IsNullOrEmpty(needle)) return 0;
+            int n = 0, i = 0;
+            while ((i = haystack.IndexOf(needle, i, StringComparison.Ordinal)) >= 0) { n++; i += needle.Length; }
+            return n;
         }
 
         /// <summary>把 #rrggbb 折成 0..255 的感知亮度（测试里只用来比大小）。</summary>

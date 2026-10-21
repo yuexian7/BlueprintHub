@@ -167,7 +167,8 @@ node scripts/preflight-publish.mjs --expect-private --allow-released  # 8 项；
 |---|---|---|
 | 读侧算术与判据 | `dotnet run --project tests/t3 -c Release` | 426 条：解析 / 排序 / 分页 / 量化 / 桥层键名 / 地形晕渲 / BPC1 编解码 / 套用计划 / **评论排布（三级排序、回复升顶层、楼中楼封顶、清洗与计数）48 条** / **登录态真值表 16 格** / **实拍调度** / **选图白名单与封顶**；同一份 `Bpc/*.cs` 两边编，不写桩 |
 | 端到端投递 | `dotnet run --project tests/t3 -c Release -- --draft <目录>` → `BLUEPRINTHUB_WORKSHOP=<仓库副本> BPH_STATE=<state 副本> node scripts/ingest-draft.mjs <该目录>`（只发署名：加 `--profile-only`） | 用**真的**编码链造一张草稿，再走 ingest + 工坊 builder：格式一改这条就会红。署名档脏了必须「跳过且不消费」（`--profile-only` 下退出码 1） |
-| 文案 | `node tools/check-copy.mjs` | 核心两份（zh-HANS / en-US）**243 × 2 键集完全一致**；其余十份只许是 en-US 的子集（**缺 = 由英文兜底，可发布**；多 = 打字错误，拦）—— v0.11.0 作者定案本轮只进中英，**61 条待补翻译**记在这里；没有裸 slug、没有硬编码句子、占位符白名单、CAT_/DESC_/SORT_ 与 id 表对得上、三处版本号一致、每条 toast 有词条且不带占位符、`worker/README.md` 那 16 条服务端回包 slug 双向对账 |
+| 文案 | `node tools/check-copy.mjs` | **12 种官方语言全部 254 条、缺口 0**（0.13.8 补齐）；多出来的键 = 打字错误（拦）、没有裸 slug、没有硬编码句子、占位符白名单、CAT_/DESC_/SORT_ 与 id 表对得上、三处版本号一致、每条 toast 有词条且不带占位符、`worker/README.md` 那 16 条服务端回包 slug 双向对账 |
+| 译文缺口 | `node tools/i18n-gap.mjs [--lang=de-DE] [--tsv]` | 按语言列出「哪个键还没翻、英文原文是什么」—— 补翻译是机械活，但**得先知道缺哪几条**；补完再用上面那道门禁兜 |
 | 字形 | `node tools/check-glyphs.mjs` | 玩家可见文案的**每一个非 ASCII 字符**都在游戏 UI 那 17 份 ttf 的 cmap 里 —— 查不到就是实机方块（需求 9）。`--probe=→▾✓` 可以手查单个字符 |
 | CSS | `node tools/check-css.mjs` | Cohtml 吃不下的一切写法（shorthand 里的 `var()`、逗号兜底、data URI、未支持属性、token 白名单） |
 | 类名对账 | `node tools/check-classes.mjs` | `styles.ts` 里定义的每个 `.bph-*` 都被某个 `.tsx` 用到、每个用到的类都在 CSS 里有定义 |

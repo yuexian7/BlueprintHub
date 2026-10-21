@@ -39,6 +39,9 @@ namespace BlueprintHub.Tests
                 // v0.12.0 需求 6：把面貌图按一份**造出来的**采集结果画出来落盘，人眼验收用。
                 // 它是纯逻辑（VizSvg 吃 CaptureModel + 种子），所以不用进游戏也能看这张图长什么样。
                 if (args[i] == "--viz") return WriteVizSamples(args[i + 1]);
+                // v0.13.0 需求 10：用**真的**草稿造一份**真的**上传请求体落盘，
+                // 由 tools/check-worker-e2e.mjs 喂进真的 Worker 校验函数（不需要 Cloudflare 账号）。
+                if (args[i] == "--pkg-body") return WritePackageBody(args[i + 1]);
             }
 
             JsonBasics();
@@ -520,6 +523,71 @@ namespace BlueprintHub.Tests
         /// 整条链跑一遍的办法 —— 那条链上任何一处格式不对（哈希不自洽、meta 缺字段、路径形状不符）都会被抓出来。
         /// 它不碰 ECS，所以**采集本身仍然只能在实机验**；这里验的是采集之后的那半条。
         /// </summary>
+        /// <summary>
+        /// v0.13.0 需求 10：造一份**真的** `/bp-publish` 请求体落盘（`--pkg-body &lt;文件&gt;`）。
+        ///
+        /// 为什么要它：请求体是客户端与服务端之间唯一的那份合同，而「拼出来的 JSON 服务端收不收」
+        /// 原先只能等实机传一次看回执。这条把两边**离线接起来**：
+        /// 真的采集模型 → 真的 BPC1 编码 → 真的 meta.json → 真的 PackageBody.Build → 落盘；
+        /// 然后 `tools/check-worker-e2e.mjs` 把它喂进**真的** `worker/src/index.js` 的 fetch handler
+        /// （内存版 KV），断言 `ok:true`。没有 Cloudflare 账号也能证明这件事。
+        /// </summary>
+        private static int WritePackageBody(string outFile)
+        {
+            try
+            {
+                CaptureModel c = MiniModel();
+                SectionResult[] sec = BpcCodec.Encode(c);
+                BlueprintDraft d = new BlueprintDraft();
+                d.AuthorId = "0f3c9a51be7d2486";
+                d.BpId = BlueprintId.New(Guid.NewGuid(), d.AuthorId);
+                d.AuthorName = "离线夹具";
+                d.Name = "夹具·枢纽";
+                d.Description = "t3 --pkg-body 造的请求体，只用来验「客户端拼的、服务端收」。";
+                d.Categories = new[] { "transit", "park" };
+                d.DistrictName = "夹具区";
+                d.GameBuild = "0.0.0-offline";
+                d.GeneratorVersion = "t3-pkg-body";
+                d.CreatedUtc = DateTime.UtcNow;
+                d.Model = c;
+                d.Sections = sec;
+                d.Cover = "preview/cover.svg";
+                string meta = MetaWriter.ToJson(d);
+
+                // 分节：只搬非空的那几节（与 UploadService 落 blob/*.bin 的口径一致）
+                var blobs = new List<PackageBody.Blob>();
+                for (int i = 0; i < sec.Length; i++)
+                {
+                    if (sec[i] == null || sec[i].Empty) continue;
+                    blobs.Add(new PackageBody.Blob { Sha16 = sec[i].Sha16, Bytes = sec[i].Bytes });
+                }
+                // 预览图：封面那张 SVG（文件名必须是安全形状 —— 与 Worker 的 RE_PREV_NAME 同一条）
+                var previews = new List<PackageBody.Preview>();
+                previews.Add(new PackageBody.Preview
+                {
+                    Name = "cover.svg",
+                    Bytes = new UTF8Encoding(false).GetBytes(CoverSvg.Build(c, d.Categories[0], d.Name)),
+                });
+
+                string err;
+                string body = PackageBody.Build(MetaWriter.SCHEMA_VERSION, d.BpId, d.AuthorId, meta, blobs, previews, out err);
+                if (!string.IsNullOrEmpty(err)) { Console.Error.WriteLine("--pkg-body 拼装失败：" + err); return 1; }
+
+                string dir = Path.GetDirectoryName(Path.GetFullPath(outFile));
+                if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+                File.WriteAllText(outFile, body, new UTF8Encoding(false));
+                Console.WriteLine(outFile);
+                Console.Error.WriteLine("  bpId " + d.BpId + " / meta " + meta.Length + " 字符 / 分节 " + blobs.Count
+                    + " 个 / 预览 " + previews.Count + " 张 / 请求体 " + body.Length + " 字符");
+                return 0;
+            }
+            catch (Exception e)
+            {
+                Console.Error.WriteLine("--pkg-body 失败：" + e.GetType().Name + " " + e.Message);
+                return 1;
+            }
+        }
+
         private static int WriteDraftFixture(string outRoot)
         {
             try

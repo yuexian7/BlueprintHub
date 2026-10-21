@@ -700,104 +700,81 @@ namespace BlueprintHub.Workshop
             string userId = IdentityKit.PlayerKey();
             if (string.IsNullOrEmpty(userId) || !BlueprintId.IsAuthorKey(userId)) return "no-user";
 
+            // 请求体的拼装搬进了纯逻辑层 Bpc/PackageBody（那边的注释解释了为什么）：
+            // 这里只读盘、发请求。字段名与体积帽两边一次都不用改 —— `check-worker-contract` 与
+            // `--pkg-body` 那条端到端断言一起钉着「拼出来的东西服务端真的收」。
+            string meta = LocalLibrary.ReadText(Path.Combine(draftDir, "meta.json"));
+            if (string.IsNullOrEmpty(meta)) return "no-meta";
+
+            var blobs = new List<PackageBody.Blob>();
             try
             {
-                string meta = LocalLibrary.ReadText(Path.Combine(draftDir, "meta.json"));
-                if (string.IsNullOrEmpty(meta)) return "no-meta";
-                if (meta.Length > 64 * 1024) return "meta-too-big";
-
-                StringBuilder sb = new StringBuilder(meta.Length * 2 + 4096);
-                sb.Append("{\"v\":").Append(kProto)
-                  .Append(",\"bpId\":").Append(Json.Quote(bpId))
-                  .Append(",\"userId\":").Append(Json.Quote(userId))
-                  .Append(",\"meta\":").Append(Json.Quote(meta));
-
-                sb.Append(",\"blobs\":[");
-                bool firstBlob = true;
-                long total = 0L;
-                try
+                string blobDir = Path.Combine(draftDir, "blob");
+                if (Directory.Exists(blobDir))
                 {
-                    string blobDir = Path.Combine(draftDir, "blob");
-                    if (Directory.Exists(blobDir))
+                    foreach (string file in Directory.GetFiles(blobDir, "*.bin"))
                     {
-                        foreach (string file in Directory.GetFiles(blobDir, "*.bin"))
-                        {
-                            string sha = Path.GetFileNameWithoutExtension(file);
-                            if (!IsHex16(sha)) continue;
-                            byte[] bytes = File.ReadAllBytes(file);
-                            total += bytes.LongLength;
-                            if (total > MAX_PACKAGE_BYTES) return "too-big";
-                            if (!firstBlob) sb.Append(',');
-                            firstBlob = false;
-                            sb.Append("{\"sha16\":").Append(Json.Quote(sha))
-                              .Append(",\"b64\":").Append(Json.Quote(Convert.ToBase64String(bytes))).Append('}');
-                        }
+                        string sha = Path.GetFileNameWithoutExtension(file);
+                        if (!IsHex16(sha)) continue;
+                        blobs.Add(new PackageBody.Blob { Sha16 = sha, Bytes = File.ReadAllBytes(file) });
                     }
                 }
-                catch (Exception ex) { BlueprintHubMod.log.Warn("publish blobs: " + ex.GetType().Name); return "io"; }
-                sb.Append(']');
-
-                sb.Append(",\"previews\":[");
-                bool firstPrev = true;
-                try
-                {
-                    string prevDir = Path.Combine(draftDir, "preview");
-                    if (Directory.Exists(prevDir))
-                    {
-                        foreach (string file in Directory.GetFiles(prevDir))
-                        {
-                            string name = Path.GetFileName(file);
-                            if (name.Length == 0 || name.IndexOf("..", StringComparison.Ordinal) >= 0) continue;
-                            byte[] bytes = File.ReadAllBytes(file);
-                            if (bytes.LongLength > MAX_PREVIEW_BYTES) continue;
-                            if (!firstPrev) sb.Append(',');
-                            firstPrev = false;
-                            sb.Append("{\"name\":").Append(Json.Quote(name))
-                              .Append(",\"b64\":").Append(Json.Quote(Convert.ToBase64String(bytes))).Append('}');
-                        }
-                    }
-                }
-                catch (Exception ex) { BlueprintHubMod.log.Warn("publish previews: " + ex.GetType().Name); return "io"; }
-                sb.Append("]}");
-
-                string body = sb.ToString();
-                string resp;
-                using (var cts = new CancellationTokenSource())
-                {
-                    cts.CancelAfter(TimeSpan.FromSeconds(90));
-                    using (HttpRequestMessage req = new HttpRequestMessage(HttpMethod.Post, BaseUrl + "/bp-publish"))
-                    {
-                        req.Content = new StringContent(body, Encoding.UTF8, "application/json");
-                        using (HttpResponseMessage r = s_http.SendAsync(req, cts.Token)
-                            .ConfigureAwait(false).GetAwaiter().GetResult())
-                        {
-                            resp = r.Content.ReadAsStringAsync().ConfigureAwait(false).GetAwaiter().GetResult();
-                            if (!r.IsSuccessStatusCode)
-                            {
-                                JsonValue bad;
-                                string err;
-                                string slug = (Json.TryParse(resp, out bad, out err) && bad.IsObject) ? bad.Str("slug") : string.Empty;
-                                BlueprintHubMod.log.Warn("上传蓝图包失败：" + (int)r.StatusCode + " " + slug);
-                                return slug.Length > 0 ? slug : "http-" + (int)r.StatusCode;
-                            }
-                        }
-                    }
-                }
-
-                JsonValue v;
-                string perr;
-                if (!Json.TryParse(resp, out v, out perr) || !v.IsObject) return "bad-response";
-                if (!v.Bool("ok", false)) return v.Str("slug", "rejected");
-                BlueprintHubMod.log.Info("蓝图包已上传到 Worker：" + bpId + "（" + total + " 字节 / "
-                    + v.Int("blobs", 0) + " 节）");
-                return string.Empty;
             }
-            catch (OperationCanceledException) { return "timeout"; }
-            catch (Exception ex)
+            catch (Exception ex) { BlueprintHubMod.log.Warn("publish blobs: " + ex.GetType().Name); return "io"; }
+
+            var previews = new List<PackageBody.Preview>();
+            try
             {
-                BlueprintHubMod.log.Warn("PublishPackage: " + ex.GetType().Name + " " + ex.Message);
-                return "io";
+                string prevDir = Path.Combine(draftDir, "preview");
+                if (Directory.Exists(prevDir))
+                {
+                    foreach (string file in Directory.GetFiles(prevDir))
+                    {
+                        string name = Path.GetFileName(file);
+                        if (!PackageBody.IsSafePreviewName(name)) continue;
+                        previews.Add(new PackageBody.Preview { Name = name, Bytes = File.ReadAllBytes(file) });
+                    }
+                }
             }
+            catch (Exception ex) { BlueprintHubMod.log.Warn("publish previews: " + ex.GetType().Name); return "io"; }
+
+            string buildErr;
+            string body = PackageBody.Build(kProto, bpId, userId, meta, blobs, previews, out buildErr);
+            if (!string.IsNullOrEmpty(buildErr)) return buildErr;
+
+            long total = 0L;
+            for (int i = 0; i < blobs.Count; i++) total += blobs[i].Bytes.LongLength;
+
+            string resp;
+            using (var cts = new CancellationTokenSource())
+            {
+                cts.CancelAfter(TimeSpan.FromSeconds(90));
+                using (HttpRequestMessage req = new HttpRequestMessage(HttpMethod.Post, BaseUrl + "/bp-publish"))
+                {
+                    req.Content = new StringContent(body, Encoding.UTF8, "application/json");
+                    using (HttpResponseMessage r = s_http.SendAsync(req, cts.Token)
+                        .ConfigureAwait(false).GetAwaiter().GetResult())
+                    {
+                        resp = r.Content.ReadAsStringAsync().ConfigureAwait(false).GetAwaiter().GetResult();
+                        if (!r.IsSuccessStatusCode)
+                        {
+                            JsonValue bad;
+                            string err;
+                            string slug = (Json.TryParse(resp, out bad, out err) && bad.IsObject) ? bad.Str("slug") : string.Empty;
+                            BlueprintHubMod.log.Warn("上传蓝图包失败：" + (int)r.StatusCode + " " + slug);
+                            return slug.Length > 0 ? slug : "http-" + (int)r.StatusCode;
+                        }
+                    }
+                }
+            }
+
+            JsonValue v;
+            string perr;
+            if (!Json.TryParse(resp, out v, out perr) || !v.IsObject) return "bad-response";
+            if (!v.Bool("ok", false)) return v.Str("slug", "rejected");
+            BlueprintHubMod.log.Info("蓝图包已上传到 Worker：" + bpId + "（" + total + " 字节 / "
+                + v.Int("blobs", 0) + " 节）");
+            return string.Empty;
         }
 
         /// <summary>

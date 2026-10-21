@@ -39,6 +39,12 @@
 		  映射写错不报错、只是静默读不到东西 —— 这种错只能靠离线逐条钉。
 		-->
 		<Compile Include="..\..\Bpc\WorkerPathKit.cs" />
+		<!--
+		  v0.13.0 需求 10：蓝图包上传请求体的拼装（纯逻辑）。抽出来是为了让 pkg-body 那条命令行
+		  能落一份真的请求体，再由 tools/check-worker-e2e.mjs 喂进真的 Worker 校验函数。
+		  （XML 注释里不能出现连续两个减号，所以那几个命令行开关在这里不写成完整形式。）
+		-->
+		<Compile Include="..\..\Bpc\PackageBody.cs" />
 		<Compile Include="..\..\Bpc\CoverSvg.cs" />
 		<!-- 0.5.5 需求 5：地形晕渲是纯函数（解码 + 降采样 + Lambert 着色），离线钉死 -->
 		<Compile Include="..\..\Bpc\TerrainKit.cs" />

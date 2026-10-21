@@ -253,6 +253,7 @@ function cardOf(it, src) {
     cats: (it.categories || []).join(","),
     // v0.13.0 需求 4：草稿箱那一屏的「待上架」小标（C# 的 WriteItem 只在 true 时发）
     queued: !!it.queued,
+    own: !!it.own,
   };
 }
 
@@ -411,6 +412,8 @@ async function buildState() {
       coverRepoPath: "",
       // v0.13.0 需求 4：草稿卡上那枚「已排进投递队列」小标（只有本机草稿可能有）
       queued: d.queued === "1",
+      // v0.13.0：草稿是**自己的**内容 —— 卡片不画作者那一格（与 C# 的 it.Own 同名同义）
+      own: true,
     }));
   }
   const libTotal = pool.length;

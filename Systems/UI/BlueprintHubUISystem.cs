@@ -2068,7 +2068,13 @@ namespace BlueprintHub.Systems.UI
                 it.Tiles = 0L;
                 it.CreatedAt = r.CreatedAt ?? string.Empty;
                 it.UpdatedAt = r.CreatedAt ?? string.Empty;
+                // v0.13.0 需求 2 的**反面**：未登录时 `AuthorName()` 按设计返回空串（那是账号数据），
+                // 而草稿卡原来无条件用它 ⇒ 退出登录之后**自己的草稿全都显示成「匿名玩家」**，
+                // 看起来像别人的东西。草稿的作者永远是本机玩家，所以这里发 `own = true`，
+                // 卡片据此**不画作者那一格**（见 browse.tsx 的 Card）。
+                // 作者名还是照发（登录着就有名字，可以显示）；未登录时为空串，前端也不会画。
                 it.AuthorName = UploadService.AuthorName();
+                it.Own = true;
                 it.CoverUrl = r.CoverUrl ?? string.Empty;
                 // 草稿的真实面积在 r.AreaU 里（u 单位），分类就由它算 —— 与工坊卡片同一套判据
                 // （CatalogKit.AreaClass，t3 钉着它与 build-catalog.mjs 的 areaClassOf 逐字一致）。
@@ -2594,6 +2600,8 @@ namespace BlueprintHub.Systems.UI
             w.Str("cats", string.Join(",", it.Categories ?? new string[0]));   // 前端按 id 取色与取词
             // v0.13.0 需求 4：草稿箱那一屏的「已排进投递队列」小标（只有本机草稿会是 true）
             if (it.Queued) w.Bool("queued", true);
+            // v0.13.0：本机自己的内容（草稿）—— 卡片据此不画作者那一格
+            if (it.Own) w.Bool("own", true);
             w.End();
         }
 

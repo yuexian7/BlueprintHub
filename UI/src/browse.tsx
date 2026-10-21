@@ -244,6 +244,10 @@ export const Card = ({ it, t, lang, del, open }: {
 }) => {
   const catColor = CAT_COLOR[((it.cats || "").split(",")[0] || "").trim()] || C.accent;
   const areaText = t(areaSlugFor(it), areaArgs(it));
+  // v0.13.0：**本机自己的内容**（草稿）不画作者那一格。
+  // 退出登录后没有署名可显示，而画「匿名玩家」会让玩家以为那是别人发的东西 ——
+  // 草稿是自己的，这一点比「作者名」重要。工坊与本机库的条目照旧画（那些确实有作者）。
+  const own = !!it.own;
   const nick = it.author || t("ANONYMOUS");
   return (
     <div className="bph-card" title={open === "draft" ? t("DRAFT_OPEN_TIP") : ""}
@@ -275,11 +279,13 @@ export const Card = ({ it, t, lang, del, open }: {
           改高度会把所有玩家封面拉变形，所以「更大」只能靠减少脚注占的垂直空间来给）。 */}
       <div className="bph-foot">
         <span className="bph-name" title={it.desc || it.name}>{it.name}</span>
-        <span className="bph-by" title={nick}>
-          <span className="bph-mini-av" style={{ background: avatarColor(it.authorId || it.author) }}>
-            <span className="bph-mini-txt">{nick.substr(0, 1).toUpperCase()}</span>
-          </span>
-          <span>{nick}</span>
+        <span className={own ? "bph-by bph-by-own" : "bph-by"} title={own ? "" : nick}>
+          {own ? null : <>
+            <span className="bph-mini-av" style={{ background: avatarColor(it.authorId || it.author) }}>
+              <span className="bph-mini-txt">{nick.substr(0, 1).toUpperCase()}</span>
+            </span>
+            <span>{nick}</span>
+          </>}
         </span>
         <span className="bph-when">{agoText(t, it)}</span>
       </div>

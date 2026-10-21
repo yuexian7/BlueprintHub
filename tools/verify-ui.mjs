@@ -348,6 +348,13 @@ const CASES = [
     counts: [["bph-lib-on", 1], ["bph-card", 3]], budget: 4600,
   },
   {
+    // v0.13.0 req 2 (the other side): a draft is *your* content. With no signature after signing out,
+    // the card used to render "Anonymous", which made your own drafts look like someone else's.
+    name: "Own drafts do not show an author line (v0.13.0 req 2)",
+    q: "?demo=24&drafts=2&draftsgo=1",
+    has: ["bph-by-own"], not: ["匿名玩家"],
+  },
+  {
     // 空箱那句话与空库那句话**不能一样**（三个池子三句话：草稿箱 / 已下载 / 工坊）。
     // 这条是作者点名的「草稿箱入口要能进去」的另一半：进去了也得告诉他下一步该干什么。
     name: "草稿箱空着说的话不一样（v0.12.0 需求 2）", q: "?demo=24&draftsgo=1",

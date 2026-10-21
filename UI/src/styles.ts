@@ -169,6 +169,9 @@ export const PANEL_CSS = `
 .bph-mini-av{width:14rem;height:14rem;border-radius:7rem;display:flex;align-items:center;justify-content:center;flex:0 0 14rem;}
 .bph-mini-txt{font-size:9rem;color:#121a26;font-weight:bold;}
 .bph-by{font-size:10.5rem;color:#c4d2df;margin-left:6rem;display:flex;flex-direction:row;align-items:center;
+/* v0.13.0：本机自己的内容（草稿）不画作者那一格。
+   它只是把位置让出来（名字与时间各自贴边），不留一条空的高度差 —— 卡片脚注是一行 flex。 */
+.bph-by-own{flex:0 0 0;min-width:0;overflow:hidden;}
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:0 1 auto;max-width:96rem;line-height:1.2;}
 .bph-when{font-size:10rem;color:#b6c6d6;margin-left:6rem;white-space:nowrap;flex:0 0 auto;line-height:1.2;}
 

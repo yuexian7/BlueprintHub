@@ -75,6 +75,11 @@ export interface ItemCard {
   cats: string;         // 原始 id，逗号分隔：颜色与占位图按它取
   /** v0.13.0 需求 4：草稿箱那一屏的「已排进投递队列」（只有本机草稿可能为 true）。 */
   queued?: boolean;
+  /**
+   * v0.13.0：这一条是**本机自己的内容**（草稿箱）。
+   * 卡片据此不画作者那一格 —— 退出登录后没有署名，画「匿名玩家」会让人以为那是别人发的。
+   */
+  own?: boolean;
 }
 
 export interface AccountState {

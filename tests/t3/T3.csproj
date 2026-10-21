@@ -45,6 +45,8 @@
 		  （XML 注释里不能出现连续两个减号，所以那几个命令行开关在这里不写成完整形式。）
 		-->
 		<Compile Include="..\..\Bpc\PackageBody.cs" />
+		<!-- v0.13.0 需求 3：meta 预取的去重/排队/兑现判据（纯逻辑，三处都极容易写成新卡顿源）。 -->
+		<Compile Include="..\..\Bpc\PrefetchKit.cs" />
 		<Compile Include="..\..\Bpc\CoverSvg.cs" />
 		<!-- 0.5.5 需求 5：地形晕渲是纯函数（解码 + 降采样 + Lambert 着色），离线钉死 -->
 		<Compile Include="..\..\Bpc\TerrainKit.cs" />

@@ -2010,6 +2010,20 @@ namespace BlueprintHub.Systems.UI
             for (int i = 0; i < res.Slice.Count; i++) WriteItem(w, res.Slice[i], svc, now);
             w.End();
 
+            // v0.13.0 需求 3：**顺手把这一页每张的 meta 预取一遍**（后台串行）。
+            // 作者问的是「为什么每次点进首页的一张都要卡一会」——0.13.0 已经把「等网络」那半挡住了
+            // （页面立刻铺满），但点下去那一下仍要发一次请求，那一下是能感觉到的。预取把它抹掉。
+            // 放在**这里**而不是 getter 每帧：判据只有「这一页的 bpId 集合变了」才算换了一页
+            // （Build 只在 seq 变化时跑，而 seq 里已经含翻页/筛选/排序）。
+            // 只在工坊那一屏做：本机草稿/已下载的 meta 在盘上，翻页是异步扫的，预取它们没有收益。
+            // `Visible` 也是判据之一：面板关着时预取纯属白花流量（玩家看不见，下次开面板还会重新算一次 key）。
+            if (Visible && !local && m_View == "list" && !IsPrefetchCovered(res.Slice))
+            {
+                m_PrefetchKey = PrefetchKey(res.Slice);
+                try { DetailService.PrefetchPage(res.Slice); }
+                catch (Exception ex) { BlueprintHubMod.log.Warn("prefetch page: " + ex.GetType().Name); }
+            }
+
             // ---- 详情 / 个人页 / 上传：只在真站着那一屏时才发（需求 8：列表页每帧的 JSON 不该被资产表撑胖）----
             if (m_View == "detail") WriteDetail(w, svc, now);
             else if (m_View == "profile") WriteProfile(w, svc, now);
@@ -2097,6 +2111,30 @@ namespace BlueprintHub.Systems.UI
         ///  · 玩家自己填的东西（名称 / 作者 / 描述 / 区名）**原样发**，不翻译、不进词条（需求 5）；
         ///  · 数字与英文键（节名、相位名）发出来，句子全部由前端按 slug 取词 —— 本文件仍然不出现一句玩家可见文案。
         /// </summary>
+        /// <summary>
+        /// 上一次预取的那一页的指纹（bpId 拼起来）。只用来判「这一页是不是换过了」——
+        /// 没有它的话，每次 seq 变化（下载一张封面、拖一下透明度滑条）都会重新排一遍队。
+        /// </summary>
+        private string m_PrefetchKey = string.Empty;
+
+        private static string PrefetchKey(List<ListItem> slice)
+        {
+            if (slice == null || slice.Count == 0) return string.Empty;
+            var sb = new System.Text.StringBuilder(slice.Count * 40);
+            for (int i = 0; i < slice.Count; i++)
+            {
+                if (slice[i] == null) continue;
+                sb.Append(slice[i].Id).Append('|');
+            }
+            return sb.ToString();
+        }
+
+        private bool IsPrefetchCovered(List<ListItem> slice)
+        {
+            string key = PrefetchKey(slice);
+            return key.Length == 0 || key == m_PrefetchKey;
+        }
+
         private void WriteDetail(JsonWriter w, CatalogService svc, DateTime now)
         {
             w.BeginObj("detail");

@@ -26,6 +26,7 @@ namespace BlueprintHub.Tests
             Comments(Check);
             WorkerPaths(Check);
             Clip(Check);
+            Prefetch(Check);
         }
 
         // ---------------- v0.13.0 需求 4：「我评论的」那一栏的账本 ----------------
@@ -408,6 +409,68 @@ namespace BlueprintHub.Tests
                 e.Bezier[k * 3 + 2] = pz[k];
             }
             m.Edges.Add(e);
+        }
+
+        // ---------------- v0.13.0 需求 3：meta 预取的三条判据 ----------------
+
+        /// <summary>
+        /// <see cref="PrefetchKit"/> 的离线断言。三条判据各自对应一种「会把预取变成新卡顿源」的写法：
+        /// 不去重（同一页反复排）、不封顶（飞快翻页排两百个）、只记「拉过」不记内容（点进去还得重拉）。
+        /// </summary>
+        private static void Prefetch(Action<bool, string> Check)
+        {
+            Console.WriteLine();
+            Console.WriteLine("[PrefetchKit]");
+
+            string A = "b11111111-1111-1111-1111-111111111111-0123456789abcdef";
+            string B = "b22222222-2222-2222-2222-222222222222-0123456789abcdef";
+            string C = "b33333333-3333-3333-3333-333333333333-0123456789abcdef";
+            Func<string, bool> valid = BlueprintId.IsValid;
+
+            var done = new HashSet<string>();
+            var queued = new HashSet<string>();
+
+            // ① 全都要排
+            var p = PrefetchKit.Plan(new[] { A, B, C }, done, queued, 40, valid);
+            Check(p.Count == 3 && p[0] == A && p[1] == B && p[2] == C, "① 第一次：三张全排（且保持显示顺序）");
+
+            // ② 已经成功的、已经在队里的都不重排
+            done.Add(A);
+            queued.Add(B);
+            p = PrefetchKit.Plan(new[] { A, B, C }, done, queued, 40, valid);
+            Check(p.Count == 1 && p[0] == C, "② 已成功(A)与已在队(B)都跳过，只排 C —— 不重复拉、不重复排");
+
+            // ③ 封顶：room 用尽就一个都不排
+            Check(PrefetchKit.Plan(new[] { A, B, C }, new HashSet<string>(), new HashSet<string>(), 0, valid).Count == 0,
+                "③ room=0 时一个都不排（队列满了就别再往里塞）");
+            p = PrefetchKit.Plan(new[] { A, B, C }, new HashSet<string>(), new HashSet<string>(), 2, valid);
+            Check(p.Count == 2 && p[0] == A && p[1] == B, "③ room=2 时只排前两个（封顶生效，顺序不乱）");
+
+            // ④ 脏数据：坏 id、空 id、同一页重复
+            p = PrefetchKit.Plan(new[] { A, "not-a-bpid", "", A, null, B }, new HashSet<string>(), new HashSet<string>(), 40, valid);
+            Check(p.Count == 2 && p[0] == A && p[1] == B, "④ 坏 id / 空 id / 重复项全部跳过，好的一张不漏");
+            Check(PrefetchKit.Plan(null, done, queued, 40, valid).Count == 0, "④ null 输入 = 空计划（不抛）");
+
+            // ⑤ 失败**不**记成功 —— 下次翻回来还要再试
+            Check(PrefetchKit.ShouldMarkDone(false) == false && PrefetchKit.ShouldMarkDone(true),
+                "⑤ 只有真拉到了才记「已预取」；失败下次还会再试");
+
+            // ⑥ 软上限：超了整体清空（去重表丢了顶多重复拉一次，无限长才是问题）
+            Check(PrefetchKit.ShouldResetDone(PrefetchKit.DoneMax) == false
+                  && PrefetchKit.ShouldResetDone(PrefetchKit.DoneMax + 1), "⑥ 去重表超软上限才清");
+            Check(PrefetchKit.ShouldResetStash(PrefetchKit.StashMax) == false
+                  && PrefetchKit.ShouldResetStash(PrefetchKit.StashMax + 1), "⑥ 内容缓存超软上限才清");
+
+            // ⑦ 兑现**只一次**：取走即删。这一条是「预取到底有没有用」的唯一凭据 ——
+            //    如果取走不删，第二张点进去还会命中一份旧内容（而它可能已经被重新上传过）。
+            var stash = new Dictionary<string, string>();
+            stash[A] = "docA";
+            string got;
+            Check(PrefetchKit.Take(stash, A, out got) && got == "docA", "⑦ 预取过的：能兑现（内容是那份 meta）");
+            Check(stash.Count == 0, "⑦ 兑现之后缓存里就没它了（只兑现一次）");
+            Check(!PrefetchKit.Take(stash, A, out got) && got == null, "⑦ 再取一次拿不到（不会再命中旧内容）");
+            Check(!PrefetchKit.Take(stash, null, out got) && !PrefetchKit.Take(null, A, out got),
+                "⑦ null 缓存 / null id 都不抛，返回 false");
         }
 
         // ---------------- v0.13.0 需求 7：地形按区多边形裁剪（那条锯齿的修法） ----------------

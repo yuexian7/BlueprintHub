@@ -124,10 +124,156 @@ namespace BlueprintHub.Workshop
             Run(gen, cts.Token, bpId);
         }
 
+        // ---------------- v0.13.0 需求 3：meta 预取 ----------------
+        //
+        // 需求 3 的原话是「为什么每次点进首页的一张模拟蓝图都要卡一会？」。0.13.0 已经把「等网络」那半挡掉了
+        // （页面立刻铺满、只有 meta 那几项后补），但**点下去那一下仍然要发一次请求** —— 玩家能感到那一下。
+        // 所以再加一层：列表翻到哪一页，就顺手把这一页每张的 meta 拉一遍（后台、限流、可取消）。
+        //
+        // 四条纪律（缺一条就会变成新的卡顿源）：
+        //  · **一次只预取一张**（串行 + 一条线程）：并发 20 个请求会把连线和 CDN 都打满，首页封面反被挤；
+        //  · **只预取当前页**（最多 20 张）：预取的价值在「下一页我要点的那张」，翻页之外的预取是浪费；
+        //  · **点进详情优先**：预取队列遇到 Show 就整队作废（见 CancelInflight），否则两个人抢同一条链；
+        //  · **每个 bpId 只预取一次**（本机成功过就不再拉）：失败**不**记，下次翻到这一页还会再试。
+        private static readonly HashSet<string> s_Prefetched = new HashSet<string>(StringComparer.Ordinal);
+        private static readonly Queue<string> s_PrefetchQueue = new Queue<string>();
+        private static int s_Prefetching;
+
+        /// <summary>预取队列上限（判据在 <see cref="PrefetchKit.QueueMax"/>，t3 钉着）。</summary>
+        private const int PREFETCH_QUEUE_MAX = PrefetchKit.QueueMax;
+
+        /// <summary>
+        /// 把这一页还没预取过的 bpId 排进队，并确保一条后台线程在跑。
+        /// 由桥层在**列表结果换了一页**时调一次（不是每帧）。
+        /// </summary>
+        public static void PrefetchPage(IReadOnlyList<ListItem> slice)
+        {
+            if (slice == null || slice.Count == 0) return;
+            List<string> plan;
+            lock (s_Prefetched)
+            {
+                // 去重 / 排队 / 封顶三条判据全在 PrefetchKit（纯逻辑，t3 逐条钉着）—— 这里只负责喂数据。
+                if (PrefetchKit.ShouldResetDone(s_Prefetched.Count)) s_Prefetched.Clear();
+                var ids = new List<string>(slice.Count);
+                for (int i = 0; i < slice.Count; i++)
+                {
+                    ListItem it = slice[i];
+                    ids.Add(it == null ? null : it.Id);
+                }
+                var queued = new HashSet<string>(s_PrefetchQueue, StringComparer.Ordinal);
+                plan = PrefetchKit.Plan(ids, s_Prefetched, queued,
+                    PREFETCH_QUEUE_MAX - s_PrefetchQueue.Count, BlueprintId.IsValid);
+                for (int i = 0; i < plan.Count; i++) s_PrefetchQueue.Enqueue(plan[i]);
+            }
+            if (plan.Count == 0) return;
+            if (Interlocked.CompareExchange(ref s_Prefetching, 1, 0) != 0) return;
+            try
+            {
+                ThreadPool.QueueUserWorkItem(_ => PrefetchLoop());
+            }
+            catch (Exception ex)
+            {
+                Interlocked.Exchange(ref s_Prefetching, 0);
+                BlueprintHubMod.log.Warn("prefetch queue: " + ex.GetType().Name);
+            }
+        }
+
+        /// <summary>一条后台线程把队列抽干。每张一次请求、串行；失败只记一笔、**不进去重表**。</summary>
+        private static async void PrefetchLoop()
+        {
+            try
+            {
+                while (true)
+                {
+                    string bpId = null;
+                    lock (s_Prefetched)
+                    {
+                        if (s_PrefetchQueue.Count == 0) { Interlocked.Exchange(ref s_Prefetching, 0); return; }
+                        bpId = s_PrefetchQueue.Dequeue();
+                    }
+                    if (string.IsNullOrEmpty(bpId)) continue;
+                    // 已经在看这一张 / 已经缓存过：不用预取
+                    if (Open && BpId == bpId && (Loading || s_Doc != null)) { Mark(bpId); continue; }
+
+                    try
+                    {
+                        using (var cts = new CancellationTokenSource())
+                        {
+                            cts.CancelAfter(TimeSpan.FromSeconds(10));   // 预取比正式请求更急：拿不到就算了
+                            string text = await WorkshopClient
+                                .GetTextAsync(BlueprintId.MetaPath(bpId), cts.Token).ConfigureAwait(false);
+                            if (!string.IsNullOrEmpty(text) && text.Length <= MAX_META_CHARS)
+                            {
+                                JsonValue root; string err;
+                                if (Json.TryParse(text, out root, out err) && root.IsObject)
+                                {
+                                    // 只走解析（不碰地形预览）：那里要下分节，预取不做那么多
+                                    Stash(bpId, Parse(root));
+                                    Mark(bpId);
+                                }
+                            }
+                        }
+                    }
+                    catch (OperationCanceledException) { }
+                    catch (Exception ex) { BlueprintHubMod.log.Info("prefetch " + bpId + ": " + ex.GetType().Name); }
+                }
+            }
+            catch (Exception ex)
+            {
+                BlueprintHubMod.log.Warn("prefetch loop: " + ex.GetType().Name);
+                Interlocked.Exchange(ref s_Prefetching, 0);
+            }
+        }
+
+        private static void Mark(string bpId)
+        {
+            lock (s_Prefetched) s_Prefetched.Add(bpId);
+        }
+
+        /// <summary>
+        /// **预取到底换来了什么**（这是它唯一的兑现方式）：打开某张时如果预取已经拿到过那份 meta，
+        /// 就直接用它，不再发请求。判据只能靠一份「已预取的 bpId → 解析结果」的缓存 ——
+        /// 所以这里存的是 <see cref="Doc"/> 而不是 bool：只记「拉过」不记内容，点进去还是得重拉一次，
+        /// 那这一层就纯属白花流量（第一版险些写成那样）。
+        /// </summary>
+        private static readonly Dictionary<string, Doc> s_PrefetchDocs = new Dictionary<string, Doc>(StringComparer.Ordinal);
+
+        private static void Stash(string bpId, Doc d)
+        {
+            lock (s_Prefetched)
+            {
+                if (PrefetchKit.ShouldResetStash(s_PrefetchDocs.Count)) s_PrefetchDocs.Clear();
+                s_PrefetchDocs[bpId] = d;
+            }
+        }
+
+        private static Doc TakeStashed(string bpId)
+        {
+            lock (s_Prefetched)
+            {
+                Doc d;
+                // 取走即删（只兑现一次）—— 判据在 PrefetchKit.Take，t3 钉着
+                return PrefetchKit.Take(s_PrefetchDocs, bpId, out d) ? d : null;
+            }
+        }
+
         private static async void Run(int gen, CancellationToken token, string bpId)
         {
             try
             {
+                // v0.13.0 需求 3：预取过的那张，**这一次不发请求** —— 这就是预取唯一的价值。
+                Doc stashed = TakeStashed(bpId);
+                if (stashed != null && gen == Volatile.Read(ref s_Gen))
+                {
+                    await LoadTerrainPreview(stashed, gen, token).ConfigureAwait(false);
+                    if (gen != Volatile.Read(ref s_Gen)) return;
+                    s_Doc = stashed;
+                    Loading = false;
+                    Error = string.Empty;
+                    BlueprintHubUISystem.BumpIfAny();
+                    return;
+                }
+
                 string text = await WorkshopClient.GetTextAsync(BlueprintId.MetaPath(bpId), token)
                     .ConfigureAwait(false);
                 if (gen != Volatile.Read(ref s_Gen)) return;         // 已经被新的打开/关闭顶掉了
@@ -301,6 +447,9 @@ namespace BlueprintHub.Workshop
             Open = false;
             s_Doc = null;
             Item = null;
+            // v0.13.0 需求 3：预取队列也一起收（卸载之后不该还有线程在拉 meta）
+            lock (s_Prefetched) { s_PrefetchQueue.Clear(); s_PrefetchDocs.Clear(); s_Prefetched.Clear(); }
+            Interlocked.Exchange(ref s_Prefetching, 0);
         }
 
         private static void CancelInflight()

@@ -1394,7 +1394,8 @@ namespace BlueprintHub.Bpc
             double roofY = baseY + h;
             // 立面基准亮度：v0.12.0 第一版给 0.66 太暗，整栋楼糊成一块深灰板（实拍很明显）。
             // 现在墙面基调亮、只让背光面暗下来 —— 深色面板上「亮楼」才立得起来。
-            double shadeBase = 0.88;
+            // v0.13.0：墙面明暗改成 kWallShadeMin/Max 两个常量算（见下面立面循环），
+            // 这个旧的基准值已无人使用 —— 留着会让编译器报 CS0219，也让下一个人以为它还在起作用。
             // 屋顶
             double[] rxs = new double[4], rys = new double[4];
             double rdepth = 0;

@@ -211,6 +211,7 @@ node scripts/preflight-publish.mjs --expect-private --allow-released  # 8 项；
 |---|---|---|
 | 读侧算术与判据 | `dotnet run --project tests/t3 -c Release` | 426 条：解析 / 排序 / 分页 / 量化 / 桥层键名 / 地形晕渲 / BPC1 编解码 / 套用计划 / **评论排布（三级排序、回复升顶层、楼中楼封顶、清洗与计数）48 条** / **登录态真值表 16 格** / **实拍调度** / **选图白名单与封顶**；同一份 `Bpc/*.cs` 两边编，不写桩 |
 | 端到端投递 | `dotnet run --project tests/t3 -c Release -- --draft <目录>` → `BLUEPRINTHUB_WORKSHOP=<仓库副本> BPH_STATE=<state 副本> node scripts/ingest-draft.mjs <该目录>`（只发署名：加 `--profile-only`） | 用**真的**编码链造一张草稿，再走 ingest + 工坊 builder：格式一改这条就会红。署名档脏了必须「跳过且不消费」（`--profile-only` 下退出码 1） |
+| **桥层 JSON 结构** | `node tools/check-bridge-json.mjs` | **5 项**：每个 `WriteXxx(JsonWriter)` 里 `BeginObj/BeginArr` 与 `End()` 必须配对、方法结束时栈为空、`Begin` 不许跨 `try` 边界。**不编译不运行，纯静态数括号** —— 补的是「桥层从来不在离线范围里」那个洞（2026-10-21 少一个 `End()` 让整条状态坏掉，界面表现为"无法连接工坊 + 登录按钮消失"） |
 | 文案 | `node tools/check-copy.mjs` | **12 种官方语言全部 254 条、缺口 0**（0.13.8 补齐）；多出来的键 = 打字错误（拦）、没有裸 slug、没有硬编码句子、占位符白名单、CAT_/DESC_/SORT_ 与 id 表对得上、三处版本号一致、每条 toast 有词条且不带占位符、`worker/README.md` 那 16 条服务端回包 slug 双向对账 |
 | 译文缺口 | `node tools/i18n-gap.mjs [--lang=de-DE] [--tsv]` | 按语言列出「哪个键还没翻、英文原文是什么」—— 补翻译是机械活，但**得先知道缺哪几条**；补完再用上面那道门禁兜 |
 | 字形 | `node tools/check-glyphs.mjs` | 玩家可见文案的**每一个非 ASCII 字符**都在游戏 UI 那 17 份 ttf 的 cmap 里 —— 查不到就是实机方块（需求 9）。`--probe=→▾✓` 可以手查单个字符 |

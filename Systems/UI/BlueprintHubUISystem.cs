@@ -2396,6 +2396,12 @@ namespace BlueprintHub.Systems.UI
                         shownAssets++;
                     }
                 }
+                // v0.13.0 修复：**这个 End() 必须在这里** —— 它是上面 BeginArr("infoAssets") 的闭合。
+                // 少这一句的后果是整条状态 JSON 差一层没闭合（日志里 `JsonException: JSON 未闭合，剩 1 层`），
+                // Build() 于是抛异常、被兜底成「无法连接工坊 / JsonException」，
+                // 连右上角登录与区面板那颗上传按钮一起消失（它们都由同一条状态驱动）。
+                // 这是 t3 与 verify-ui 都抓不到的那一类：两边都不跑桥层这条 getter。
+                w.End();
                 w.Num("infoAssetTotal", info == null ? 0 : info.Assets.Count);
                 w.Bool("infoAssetsMore", info != null && info.AssetsTruncated);
 

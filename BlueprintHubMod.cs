@@ -21,7 +21,7 @@ namespace BlueprintHub
     public class BlueprintHubMod : IMod
     {
         /// <summary>与 &lt;ModVersion&gt;、<c>UI/mod.json</c> 三处一致，由 <c>node tools/check-copy.mjs</c> 的 [6] 钉死（本项目没有 scripts/verify.mjs）。</summary>
-        public const string kVersion = "0.13.12";
+        public const string kVersion = "0.13.13";
 
         public const string MOD_NAME = nameof(BlueprintHub);
 
@@ -39,6 +39,9 @@ namespace BlueprintHub
         /// </summary>
         private Colossal.IDictionarySource[] m_LocaleSources;
         private Colossal.IDictionarySource[] m_PanelSources;
+
+        /// <summary>有没有真的挂上「玩家在游戏里改语言」那条事件（挂上才需要在 OnDispose 里摘）。</summary>
+        private bool m_LocaleHooked;
 
         private BlueprintHubSetting m_Setting;
         private ProxyAction m_TogglePanelAction;
@@ -81,6 +84,21 @@ namespace BlueprintHub
                     GameManager.instance.localizationManager.AddSource(locales[i], ls);
                     GameManager.instance.localizationManager.AddSource(locales[i], ps);
                 }
+                // v0.13.0：**语言在游戏里改了之后，跟着改**。
+                //
+                // 0.13.0 之前这里只在 OnLoad 读一次 activeLocaleId —— 而游戏的「设置 → 界面 → 语言」
+                // 是**运行时就能改**的（FACT：`LocalizationManager.onActiveDictionaryChanged` 是公开事件，
+                // 游戏自己的 `LocaleMeshStateSystem` / PdxModsUI 都靠它，见 research 里那两处订阅）。
+                // 不跟随的后果：玩家把语言从中文换成英文（或反过来）之后，面板顶栏的 `lang` 还是旧值，
+                // 于是**数字缩写**（万/亿 vs k/m）仍按旧语言算 —— 而句子本身是游戏本地化管线现查的，
+                // 两边不一致。这一格就是「两处读者、只有一处跟得上」的又一处。
+                try
+                {
+                    GameManager.instance.localizationManager.onActiveDictionaryChanged += OnActiveLocaleChanged;
+                    m_LocaleHooked = true;
+                }
+                catch (Exception ex) { log.Warn("订阅语言切换失败（面板数字缩写将停在启动时那一套）：" + ex.GetType().Name); }
+
                 log.Info("词条已注册：" + locales.Length + " 个语言 × 2 份源，当前语言 " + active);
             }
             catch (Exception ex) { log.Warn("Locale register failed: " + ex.GetType().Name); }
@@ -266,6 +284,29 @@ namespace BlueprintHub
             catch (Exception ex) { log.Warn("Flush on " + reason + " failed: " + ex.GetType().Name); }
         }
 
+        /// <summary>
+        /// 玩家在游戏里切了语言：把本模组记的那份「当前语言」跟上，并让面板重出一遍 JSON。
+        ///
+        /// 为什么只需要这两步：面板里的**句子**是前端用 `cs2/l10n` 现查游戏本地化管线（我们不缓存），
+        /// 所以切语言时句子自己就对了；会停在旧值的只有两处 —— 我们这份 <see cref="LocaleTable"/> 的
+        /// 当前语言（它只影响 C# 侧取词与发出去的 `lang` 字段），以及桥层那条缓存（seq 没变就不重出）。
+        /// 所以：更新语言 + 让缓存作废，一次到位。
+        ///
+        /// 事件回调可能不在主线程以外的地方，但这两步都只写自己的静态字段（Bump 只是把缓存标记置 -1），
+        /// 不碰任何绑定 —— 与其余后台线程的写法同一条纪律。
+        /// </summary>
+        private void OnActiveLocaleChanged()
+        {
+            try
+            {
+                string active = GameManager.instance.localizationManager.activeLocaleId ?? "en-US";
+                LocaleTable.SetActiveLocale(active);
+                Systems.UI.BlueprintHubUISystem.BumpIfAny();
+                log.Info("语言已切换：" + active + "（面板数字缩写与 C# 取词一起跟上）");
+            }
+            catch (Exception ex) { log.Warn("OnActiveLocaleChanged: " + ex.GetType().Name); }
+        }
+
         public void OnDispose()
         {
             log.Info("BlueprintHub OnDispose");
@@ -302,6 +343,21 @@ namespace BlueprintHub
                 }
             }
             catch (Exception ex) { log.Warn("RemoveSource: " + ex.GetType().Name); }
+
+            // v0.13.0：语言切换那条事件单独摘，**不挂在上面那个 if 里** ——
+            // 上面的分支要求 m_LocaleSources != null（词条注册成功过），而订阅可能成功、注册却失败；
+            // 挂在里面就会漏摘，模组卸载之后游戏还在叫我们的回调（需求 9 的「不留尾巴」）。
+            if (m_LocaleHooked)
+            {
+                try
+                {
+                    Colossal.Localization.LocalizationManager lm2 =
+                        GameManager.instance != null ? GameManager.instance.localizationManager : null;
+                    if (lm2 != null) lm2.onActiveDictionaryChanged -= OnActiveLocaleChanged;
+                }
+                catch (Exception ex) { log.Warn("取消订阅语言切换: " + ex.GetType().Name); }
+                m_LocaleHooked = false;
+            }
 
             try
             {

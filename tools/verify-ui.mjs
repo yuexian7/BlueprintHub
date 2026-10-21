@@ -545,6 +545,20 @@ const CASES = [
 
   // ---------------- 语言表与降级 ----------------
   { name: "英文面板同一批词条", q: "?lang=en-US&cat=public_service", has: ["Public Services", "Blueprint Hub", "government offices"] },
+  {
+    // v0.13.0: the `lang` field drives number abbreviation (万/亿 vs k/m) and comes from C#.
+    // Before 0.13.12 C# only read the locale once at load, so switching language in-game left
+    // this field on the startup value. The fix subscribes to onActiveDictionaryChanged.
+    // These two pin that the field really follows the language.
+    name: "Counts use CJK units under zh (v0.13.0 locale follow)",
+    q: "?lang=zh-HANS&demo=24&applied=demo-12-transit:12000",
+    has: ["1.2万"],
+  },
+  {
+    name: "Counts use latin units under en (v0.13.0 locale follow)",
+    q: "?lang=en-US&demo=24&applied=demo-12-transit:12000",
+    has: ["12k"], not: ["1.2万"],
+  },
   { name: "切语言不动玩家数据（需求 5）", q: "?lang=en-US&demo=24", has: ["河滨住宅街区", "大学路文教片"], not: ["Riverside Residential"] },
   { name: "繁体界面下数据仍是原文（需求 5）", q: "?lang=zh-HANT&demo=24", has: ["老城产业片区", "临港仓储区"] },
   { name: "德文面板用的是德文表（需求 5）", q: "?lang=de-DE&cat=public_service", has: ["Öffentliche Dienste", "Blaupausen-Werkstatt"], not: ["CAT_public_service", "蓝图工坊"] },

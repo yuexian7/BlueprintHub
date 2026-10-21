@@ -39,6 +39,10 @@ namespace BlueprintHub
         public static void SetActiveLocale(string locale)
         {
             if (string.IsNullOrEmpty(locale)) return;
+            // v0.13.0：**幂等**（同一个语言重复设 = 什么都不做），并且**返回它有没有真的变**。
+            // 为什么要这条：游戏在启动期会连续触发几次 onActiveDictionaryChanged（词条源分批装载），
+            // 每一次都 Bump 会把面板缓存打穿好几遍 —— 而语言其实没变。
+            if (string.Equals(s_Active, locale, StringComparison.OrdinalIgnoreCase)) return;
             for (int i = 0; i < kLocales.Length; i++)
                 if (string.Equals(kLocales[i], locale, StringComparison.OrdinalIgnoreCase))
                 {

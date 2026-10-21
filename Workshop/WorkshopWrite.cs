@@ -670,14 +670,13 @@ namespace BlueprintHub.Workshop
 
         // ---------------- v0.13.0 需求 10：蓝图包（上传 / 回读）----------------
 
-        /// <summary>单张预览图的上限（与 Worker 侧 MAX_BP_PREV_BYTES 同值）。</summary>
-        public const long MAX_PREVIEW_BYTES = 3L * 1024L * 1024L;
+        // v0.13.0：这里的两个体积帽常量**搬去了 Bpc/PackageBody**（拼装与判帽现在同一处，纯逻辑、能离线测）。
+        // 宿主只转发一下名字，免得别处（界面/日志）引用的旧名一夜之间断掉 —— 但**唯一定义只有一份**。
+        /// <summary>单张预览图上限（定义在 <see cref="Bpc.PackageBody.MAX_PREVIEW_BYTES"/>）。</summary>
+        public const long MAX_PREVIEW_BYTES = Bpc.PackageBody.MAX_PREVIEW_BYTES;
 
-        /// <summary>
-        /// 整包上限（原始字节）。与 Worker 侧 MAX_BP_TOTAL_BYTES 同值 ——
-        /// 两边不一致的表现是「本地以为行、服务端 413」，玩家等了一场空。
-        /// </summary>
-        public const long MAX_PACKAGE_BYTES = 16L * 1024L * 1024L;
+        /// <summary>整包上限（定义在 <see cref="Bpc.PackageBody.MAX_TOTAL_BYTES"/>）。</summary>
+        public const long MAX_PACKAGE_BYTES = Bpc.PackageBody.MAX_TOTAL_BYTES;
 
         /// <summary>
         /// 把一份草稿目录（meta.json + blob/*.bin + preview/*）**直接上传到 Worker 的 KV**。

@@ -25,6 +25,8 @@ const CS = fs.readFileSync(path.join(ROOT, "Workshop", "WorkshopWrite.cs"), "utf
 const CLIENT = fs.readFileSync(path.join(ROOT, "Platform", "WorkshopClient.cs"), "utf8");
 // v0.13.0：读侧兜底的路径映射搬到了纯函数 Bpc/WorkerPathKit（t3 也钉它），端点字符串在那里
 const PATHS = fs.readFileSync(path.join(ROOT, "Bpc", "WorkerPathKit.cs"), "utf8");
+// v0.13.0：请求体的拼装搬进了纯逻辑层（Bpc/PackageBody.cs），字段名现在只在那一处
+const PKG = fs.readFileSync(path.join(ROOT, "Bpc", "PackageBody.cs"), "utf8");
 const WORKER = fs.readFileSync(path.join(ROOT, "blueprinthub-workshop", "worker", "src", "index.js"), "utf8");
 
 const fails = [];
@@ -56,11 +58,12 @@ for (const r of workerRoutes) {
 
 // ---------------- ② 蓝图包请求体字段 ----------------
 // 客户端：PublishPackage 里 sb.Append("{\"v\"…") 那一串
-const bodyStart = CS.indexOf("public static string PublishPackage");
-if (bodyStart < 0) bad("② 找不到 PublishPackage（门禁要跟着它的形状一起改）");
+const bodyStart = PKG.indexOf("public static string Build(");
+if (bodyStart < 0) bad("② 找不到 PackageBody.Build（门禁要跟着它的形状一起改）");
 else {
-  // 窗口要够长：PublishPackage 里嵌套的分节/预览对象在 4~5k 之后才出现
-  const seg = CS.slice(bodyStart, bodyStart + 12000);
+  // v0.13.0：拼装搬到了 Bpc/PackageBody.cs（纯逻辑，t3 能用 --pkg-body 落一份真的请求体）。
+  // 这一门禁跟着它走 —— 如果哪天拼装又被搬回宿主，这里会立刻红（那是**有意的**：宿主里的拼装测不到）。
+  const seg = PKG.slice(bodyStart);
   const sent = new Set();
   for (const m of seg.matchAll(/\\"([a-zA-Z][a-zA-Z0-9]*)\\":/g)) sent.add(m[1]);
   // Worker：handleBpPublish 里读的 body.xxx
@@ -96,14 +99,14 @@ else {
 
 // ---------------- ③ 体积帽同值 ----------------
 const csNum = (name) => {
-  const m = new RegExp("const\\s+long\\s+" + name + "\\s*=\\s*([0-9]+)L\\s*\\*\\s*([0-9]+)L\\s*\\*\\s*([0-9]+)L").exec(CS);
+  const m = new RegExp("const\\s+long\\s+" + name + "\\s*=\\s*([0-9]+)L\\s*\\*\\s*([0-9]+)L\\s*\\*\\s*([0-9]+)L").exec(PKG);
   return m ? Number(m[1]) * Number(m[2]) * Number(m[3]) : NaN;
 };
 const wkNum = (name) => {
   const m = new RegExp("const\\s+" + name + "\\s*=\\s*([0-9]+)\\s*\\*\\s*([0-9]+)\\s*\\*\\s*([0-9]+)").exec(WORKER);
   return m ? Number(m[1]) * Number(m[2]) * Number(m[3]) : NaN;
 };
-const pairs = [["MAX_PACKAGE_BYTES", "MAX_BP_TOTAL_BYTES"], ["MAX_PREVIEW_BYTES", "MAX_BP_PREV_BYTES"]];
+const pairs = [["MAX_TOTAL_BYTES", "MAX_BP_TOTAL_BYTES"], ["MAX_PREVIEW_BYTES", "MAX_BP_PREV_BYTES"]];
 for (const [c, w] of pairs) {
   const a = csNum(c), b = wkNum(w);
   if (!Number.isFinite(a)) bad("③ 读不到客户端常量 " + c);

@@ -79,6 +79,11 @@ namespace BlueprintHub.Workshop
             public int TerrainNx;
             public int TerrainNy;
             public string TerrainNote = string.Empty;     // "" | "big" | "missing"
+            /// <summary>
+            /// 地形这一步**做过没有**（v0.13.6 预取用）。判「要不要再补一次」只能靠它：
+            /// b64 为空既可能是「没动地形」也可能是「没试过」，两者不能混。
+            /// </summary>
+            public bool TerrainTried;
             public long TerrainKb;
         }
 
@@ -207,8 +212,16 @@ namespace BlueprintHub.Workshop
                                 JsonValue root; string err;
                                 if (Json.TryParse(text, out root, out err) && root.IsObject)
                                 {
-                                    // 只走解析（不碰地形预览）：那里要下分节，预取不做那么多
-                                    Stash(bpId, Parse(root));
+                                    // v0.13.6：**地形预览也在预取里做掉**。
+                                    // 只解析 meta 是不够的：地形晕渲要额外下一次 terrain 分节，
+                                    // 而那一趟在「点进详情」的主路径上（LoadTerrainPreview）——
+                                    // 不预取它，第一张点进去仍然要等一次网络，预取就只兑现了一半。
+                                    // 判据与正式路径**同一份**（MaxPreviewBytes 与哈希复核都在 GetSectionAsync 里），
+                                    // 所以这里多花的流量有明确上限（512 KB/张），超了那边会降级成「预览略过」。
+                                    Doc parsed = Parse(root);
+                                    try { await LoadTerrainPreviewForPrefetch(parsed, cts.Token).ConfigureAwait(false); }
+                                    catch (OperationCanceledException) { }
+                                    Stash(bpId, parsed);
                                     Mark(bpId);
                                 }
                             }
@@ -262,11 +275,18 @@ namespace BlueprintHub.Workshop
             try
             {
                 // v0.13.0 需求 3：预取过的那张，**这一次不发请求** —— 这就是预取唯一的价值。
+                //
+                // 两个来源：预取把 meta 与地形**都**取过（v0.13.6 起），所以这里通常一步到位；
+                // 但预取失败过（比如地形那一步超时）也可能只 stash 了 meta 而 TerrainTried=false，
+                // 那种情况就补一次地形 —— 判据是 `TerrainTried` 而不是「b64 空」（没动地形的蓝图 b64 本来就是空）。
                 Doc stashed = TakeStashed(bpId);
                 if (stashed != null && gen == Volatile.Read(ref s_Gen))
                 {
-                    await LoadTerrainPreview(stashed, gen, token).ConfigureAwait(false);
-                    if (gen != Volatile.Read(ref s_Gen)) return;
+                    if (!stashed.TerrainTried)
+                    {
+                        await LoadTerrainPreview(stashed, gen, token).ConfigureAwait(false);
+                        if (gen != Volatile.Read(ref s_Gen)) return;
+                    }
                     s_Doc = stashed;
                     Loading = false;
                     Error = string.Empty;
@@ -302,12 +322,65 @@ namespace BlueprintHub.Workshop
         }
 
         /// <summary>
+        /// 预取专用的地形加载：与 <see cref="LoadTerrainPreview"/> **同一套判据**，但没有 gen 检查
+        /// （预取不占世代号，拿到的结果存在 stash 里，点进去时直接兑现）。
+        /// 任何失败都只让它退回「预览略过」—— 预取**绝不允许**因为地形失败而丢掉整份 meta。
+        /// </summary>
+        private static async System.Threading.Tasks.Task LoadTerrainPreviewForPrefetch(Doc d, CancellationToken token)
+        {
+            d.TerrainTried = true;
+            int ti = Array.IndexOf(BpcCodec.kSectionNames, "terrain");
+            if (ti < 0) return;
+            long bytes = d.SectionBytes[ti];
+            string sha = d.SectionSha16[ti];
+            if (bytes <= 0L || string.IsNullOrEmpty(sha)) return;              // 没动地形
+            if (bytes > Bpc.TerrainKit.MaxPreviewBytes) { d.TerrainNote = "big"; d.TerrainKb = bytes / 1024L; return; }
+            try
+            {
+                string path = await WorkshopClient.GetSectionAsync(sha, bytes, token).ConfigureAwait(false);
+                if (string.IsNullOrEmpty(path)) { d.TerrainNote = "missing"; return; }
+                byte[] blob;
+                using (var fs = new System.IO.FileStream(path, System.IO.FileMode.Open, System.IO.FileAccess.Read))
+                {
+                    if (fs.Length > Bpc.TerrainKit.MaxPreviewBytes) { d.TerrainNote = "big"; d.TerrainKb = fs.Length / 1024L; return; }
+                    blob = new byte[fs.Length];
+                    int read = 0;
+                    while (read < blob.Length)
+                    {
+                        int n = fs.Read(blob, read, blob.Length - read);
+                        if (n <= 0) break;
+                        read += n;
+                    }
+                }
+                Bpc.TerrainKit.Grid g;
+                if (!Bpc.TerrainKit.TryParseGrid(blob, out g)) { d.TerrainNote = "missing"; return; }
+                int minCm, maxCm;
+                string b64 = Bpc.TerrainKit.HillshadeBase64(g, Bpc.TerrainKit.PreviewCells, out minCm, out maxCm);
+                if (string.IsNullOrEmpty(b64)) { d.TerrainNote = "missing"; return; }
+                d.TerrainB64 = b64;
+                d.TerrainCells = Bpc.TerrainKit.PreviewCells;
+                d.TerrainMinCm = minCm;
+                d.TerrainMaxCm = maxCm;
+                d.TerrainStepM = g.StepCm / 100d;
+                d.TerrainNx = g.Nx;
+                d.TerrainNy = g.Ny;
+            }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception ex)
+            {
+                BlueprintHubMod.log.Info("预取地形降级：" + ex.GetType().Name);
+                d.TerrainNote = "missing";
+            }
+        }
+
+        /// <summary>
         /// 地形晕渲预览（0.5.5 需求 5）。只在地形节存在且不超过上限时下载；
         /// 任何一步失败都降级成「预览略过」的一句实话，绝不让整页详情跟着失败。
         /// 下载走 GetSectionAsync：哈希复核 + 本机 blob 缓存，第二次打开零网络请求。
         /// </summary>
         private static async System.Threading.Tasks.Task LoadTerrainPreview(Doc d, int gen, CancellationToken token)
         {
+            d.TerrainTried = true;      // 做过一次就别再补（无论成没成 —— 失败时的降级句已经写进 TerrainNote）
             int ti = Array.IndexOf(BpcCodec.kSectionNames, "terrain");
             if (ti < 0) return;
             long bytes = d.SectionBytes[ti];

@@ -122,6 +122,11 @@ node scripts/preflight-publish.mjs --expect-private --allow-released  # 8 项；
 素材文件不存在 = 发布器**静默**换成官方占位图。
 
 **发布（只有作者本人执行）**
+
+> **作者 2026-10-21 定规：不要每个小版本都发布 —— 需求全部完成再发一次。**
+> 0.13.0~0.13.15 是「每修一条就发一版」，节奏过快（15 个版本号里大部分只改一句话）。
+> 之后的规矩：**本地构建 + 门禁全绿 + 部署到本机 Mods 目录**就算一次可验收的进展；
+> 抬版本号与上线攒到「这一批需求做完」时一次做。线上当前停在 **0.13.15**（Private）。
 - **红线：`Properties/PublishConfiguration.xml` 的 `<ModId Value="162361">` 绝不能丢** —— 丢了发布器会当首发重新 `Publish`，线上造出重复条目。之后一律走 `node scripts/publish.mjs --new-version`（publish.mjs 有硬闸：ModId 非空时拒绝再 Publish）。
 - **流程一句话**：发布前先 `node scripts/pull-live.mjs` 把线上数据拉下来核对、同步到本地（**不直接动线上数据**），有出入以线上为准写回 xml —— 发布文案的真值就是它的 `ChangeLog` —— 然后再推新版。
 - 访问控制照旧：Private，匿名打 `api.paradox-interactive.com/mods?modId=162361` 回 **403 "User does not have access to this mod"**（= 条目在、且是 Private），测试者由作者加白。**注意这条 403 带 SessionToken 也一样**（2026-10-20 实测：`mods?modId=` 与两个 `mods/search` 三个接口都不吃 `{"session":…,"type":"Session"}` 这套认证，只有 `mods/versions?modId=` 是匿名 200）⇒ **线上描述类字段有没有被网页端手改过，脚本判不了**，只能作者自己开模组页对一眼；而发布是无条件覆盖元数据的。

@@ -94,11 +94,24 @@ node tools/use-api.mjs off       # 关掉写入通道（改名成 .off，不删�
 node tools/use-api.mjs           # 只显示现在指向哪
 ```
 
-**已部署状态（2026-10-21）**：Worker `blueprinthub-write` 在线、KV 命名空间 `blueprinthub`
-（`95694eb8a9434e0baeb07e1b1a30a562`）已绑定、子域 `1097566435` 已开。
-地址 `https://blueprinthub-write.1097566435.workers.dev` —— 但**本机网络把这个域名污染了**
-（四个公共 DNS 都返回 Facebook/Dropbox 的 IP 段，关 VPN 也不恢复），所以本机验收走 `local`。
-这两件事是分开的：**部署成功 ≠ 本机能连**。
+**已部署状态（2026-10-21，走通了）**：Worker `blueprinthub-write` 在线、KV 命名空间 `blueprinthub`
+（`95694eb8a9434e0baeb07e1b1a30a562`）已绑定，**入口是自有域名 `https://bp.deepsuck.icu`**：
+
+| 项 | 值 |
+|---|---|
+| 域名 | `deepsuck.icu`（腾讯云注册，NS 改到 `meg` / `terin.ns.cloudflare.com`，Cloudflare 状态 active，Free 套餐） |
+| 证书 | Let's Encrypt，自动签发（Universal SSL，免费），有效期至 2027-01-19 |
+| 路由 | DNS `bp` AAAA `100::`（proxied）+ Worker 路由 `bp.deepsuck.icu/*` → `blueprinthub-write` |
+| 端到端 | `POST /bp-publish` → `BP_OK`（5 分节 / 1 预览）；`/bp-meta` 与发出去的**逐字节相同**；`/bp-blob` 每个分节重算 sha256 前 16 位都对得上 |
+
+**为什么不走 `*.workers.dev`**：那台机器上整个 `workers.dev` 域被 DNS 污染（四个公共 DNS 都返回
+Facebook/Dropbox 的 IP 段，重启与关 VPN 都不恢复），而 **`*.pages.dev`、`blueprinthub` 自有域名都正常**
+—— 所以换成自有域名，这条路是唯一可靠的。`workers.dev` 地址仍然在，只是本机用不了。
+
+**两件容易混的事**：① `pages.dev` 上试过用 direct-upload 部署同一份 worker，**跑不起来**
+（`uses_functions: false`，连最小 worker 也 500 —— direct-upload 不编译 Functions），已删掉那个项目；
+② 模组的 User-Agent 是 `BlueprintHub/<版本>`，实测**能过** Cloudflare 的机器人拦截
+（`Python-urllib` 会被 403，空 UA 反而 200 —— 所以别改成奇怪的 UA）。
 
 **想连「写入服务」那条路一起验（不需要 Cloudflare）**
 

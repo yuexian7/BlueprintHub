@@ -23,7 +23,9 @@ const CFG = path.join(CFG_DIR, "write-config.json");
 const OFF = CFG + ".off";
 
 /** 已部署的地址（与 scripts/deploy-worker.mjs 打印的一致）。 */
-const CLOUD = "https://blueprinthub-write.1097566435.workers.dev";
+// v0.13.0：**自有域名**（`*.workers.dev` 在部分网络被 DNS 污染，自有域名不走那条路）。
+// 绑定方式：Cloudflare 里加一条 AAAA `bp` → `100::`（proxied）+ Worker 路由 `bp.deepsuck.icu/*`。
+const CLOUD = "https://bp.deepsuck.icu";
 const LOCAL = "http://127.0.0.1:8701";
 
 const want = (process.argv[2] || "").toLowerCase();

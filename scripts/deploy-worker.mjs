@@ -17,7 +17,9 @@
  * 做四件事（顺序与 wrangler 的 deploy 等价）：
  *  ① 找一个同名 KV 命名空间，没有就建一个（键值是 `DB`，与 worker/src/index.js 里 env.DB 对应）；
  *  ② 把 worker/src/index.js 作为 **ES module** 上传，绑定 KV；
- *  ③ 打开 workers.dev 子域路由；
+ *  ③ 打开 workers.dev 子域路由；**若给了 --domain，再把它绑成自有域名**
+ *     （v0.13.0 实测：`*.workers.dev` 在部分网络被 DNS 污染 —— 解析到 Facebook/Dropbox 的 IP、
+ *      连接被拒；自有域名不走那条路，是唯一可靠入口）；
  *  ④ 打一次 /healthz 确认线上真的活着（不是「上传成功」就算完）。
  *
  * 纪律：token 只从命令行/环境变量进，**不写盘、不进日志、不进 git**。
@@ -127,14 +129,63 @@ async function cf(method, rel, body, isForm) {
     }
   }
 
-  // ④ 拼地址 + 健康检查
+  // ④ 绑自有域名（可选，但这是 `workers.dev` 被污染时的唯一可靠入口）
+  let customUrl = "";
+  if (DOMAIN) {
+    let zoneId = ZONE;
+    if (!zoneId) {
+      // 没给 zone id 就按域名后缀自己找（找最长的那个 zone，sub.example.com 也能匹配 example.com）
+      const zl = await cf("GET", "/zones?per_page=50");
+      const zones = (zl && zl.result) || [];
+      const hit = zones
+        .filter((z) => DOMAIN === z.name || DOMAIN.endsWith("." + z.name))
+        .sort((a, b) => b.name.length - a.name.length)[0];
+      if (!hit) die("找不到 " + DOMAIN + " 归属的 zone —— 这个域名还没加进 Cloudflare，或用 --zone=<id> 指定");
+      zoneId = hit.id;
+      log("  · 域名归 " + hit.name + "（zone " + zoneId + "）");
+    }
+    const zoneName = (DOMAIN.indexOf(".") > 0) ? DOMAIN : DOMAIN;
+    // 子域名（bp.example.com → name=bp）
+    const zoneBase = (await cf("GET", "/zones/" + zoneId)).result.name;
+    const recName = DOMAIN.endsWith("." + zoneBase) ? DOMAIN.slice(0, -(zoneBase.length + 1)) : "@";
+    if (DRY) {
+      log("  · 会建 DNS 记录 " + DOMAIN + " AAAA 100::（proxied）+ 路由 " + DOMAIN + "/* → " + NAME);
+    } else {
+      // DNS：先查有没有同名的（有就复用，不重复建）
+      const existing = await cf("GET", "/zones/" + zoneId + "/dns_records?name=" + encodeURIComponent(DOMAIN));
+      const rec = ((existing && existing.result) || [])[0];
+      if (!rec) {
+        await cf("POST", "/zones/" + zoneId + "/dns_records", {
+          type: "AAAA", name: recName, content: "100::", proxied: true, ttl: 1,
+          comment: "BlueprintHub write service (worker route)",
+        });
+        log("  ✓ DNS 记录已建：" + DOMAIN + " AAAA 100::（proxied）");
+      } else {
+        log("  · DNS 记录已存在（" + rec.type + " " + rec.content + " proxied=" + rec.proxied + "）");
+      }
+      // 路由
+      const routes = await cf("GET", "/zones/" + zoneId + "/workers/routes");
+      const pat = DOMAIN + "/*";
+      const have = ((routes && routes.result) || []).find((r) => r.pattern === pat);
+      if (!have) {
+        await cf("POST", "/zones/" + zoneId + "/workers/routes", { pattern: pat, script: NAME });
+        log("  ✓ Worker 路由已建：" + pat + " → " + NAME);
+      } else {
+        log("  · Worker 路由已存在：" + pat + " → " + have.script);
+      }
+    }
+    customUrl = "https://" + DOMAIN;
+  }
+
+  // ⑤ 拼地址 + 健康检查（有自有域名就用它，workers.dev 只当备选）
   let sub = "";
   try {
     const r = await cf("GET", "/accounts/" + ACCOUNT + "/workers/subdomain");
     sub = (r && r.subdomain) || "";
   } catch (e) { log("  · 读不到 workers.dev 子域：" + e.message); }
-  const url = sub ? "https://" + NAME + "." + sub + ".workers.dev" : "";
-  if (!url) die("拿不到 workers.dev 子域 —— 请在控制台确认账号已启用 workers.dev（Workers & Pages → 你的子域）");
+  const devUrl = sub ? "https://" + NAME + "." + sub + ".workers.dev" : "";
+  const url = customUrl || devUrl;
+  if (!url) die("既没有 --domain，也拿不到 workers.dev 子域 —— 请给 --domain，或在控制台启用 workers.dev");
 
   if (DRY) { log("\n（dry-run）部署后会得到：" + url); return; }
 
@@ -147,7 +198,10 @@ async function cf(method, rel, body, isForm) {
     } catch (e) { log("  · /healthz 连不上（边缘传播中）：" + e.message); }
     if (!healthy) await new Promise((r) => setTimeout(r, 3000));
   }
-  if (!healthy) log("  ! /healthz 仍未通 —— 边缘传播可能要几分钟；地址先按下面写，稍后自己 curl 一下。");
+  if (!healthy) {
+    log("  ! /healthz 仍未通 —— 边缘传播可能要几分钟；地址先按下面写，稍后自己 curl 一下。");
+    if (!customUrl) log("    如果这台机器的网络污染了 workers.dev，加 --domain=bp.你的域名 再跑一次。");
+  }
   else log("  ✓ /healthz 通过：" + url);
 
   log("\nWorker 地址：" + url);

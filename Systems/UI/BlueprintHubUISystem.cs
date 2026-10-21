@@ -1449,6 +1449,12 @@ namespace BlueprintHub.Systems.UI
             {
                 string err = LibraryService.Remove(bpId);
                 Toast(err.Length == 0 ? "DEL_DONE" : "DEL_FAIL", err.Length == 0 ? "ok" : "warn");
+                // v0.13.0 需求 9：详情页那颗「删除」走的就是这一条（与本机库同一份数据）。
+                // 删完如果人正站在那张蓝图的详情页上，这一屏的 `downloaded` 必须跟着变 ——
+                // 否则按钮还写着「套用」，点下去必然失败（本机已经没有那份包了）。
+                // 之前这里只刷了 `m_Lib` 那一屏，详情页那一格靠下一帧 getter 自然重算；
+                // 而 getter 的缓存判据里**没有** library 的版本号 ⇒ 界面会一直停在旧状态。
+                if (m_View == "detail" && DetailService.BpId == bpId) Bump();
                 if (m_Lib) PrepareLibrary(true);
                 return;
             }
@@ -1800,6 +1806,10 @@ namespace BlueprintHub.Systems.UI
             // 实拍那一代号：不把它算进缓存判据，界面就永远停在「拍摄中」。
             int vizVer = Workshop.VizRender.Version;
             seq = seq * 1021 + vizVer;
+            // v0.13.0 需求 9：本机库内容的版本也要进缓存判据。
+            // 少了它，从详情页删掉已下载的那张之后，那颗按钮仍写着「套用」（而本机已经没有那份包）；
+            // 这正是「缓存判据漏一格 = 界面停在旧状态」这一类问题的标准形状（与 0.9.0 的面貌图同病）。
+            seq = seq * 1013 + Workshop.LibraryService.Revision;
 
             // 区面板那一行的按钮/面积跟着**玩家的选中动作**变，而玩家选区不会经过我们的任何命令通道，
             // 所以这三个值必须自己参与缓存判据 —— 少了这一条，表现就是「换了一块地，按钮上还是上一块的面积」。

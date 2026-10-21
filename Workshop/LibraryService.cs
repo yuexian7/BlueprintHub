@@ -53,6 +53,20 @@ namespace BlueprintHub.Workshop
 
         private static readonly object s_gate = new object();
         private static List<Row> s_rows = new List<Row>();
+
+        /// <summary>
+        /// v0.13.0 需求 9：本机库内容的**版本号**（任何一次增删都 +1）。
+        ///
+        /// 为什么必须有它：几处界面完全依赖「本机库这一份变没变」——
+        /// 详情页那颗按钮在「下载」与「套用」之间切换（`LibraryService.Has`）、
+        /// 本机库那一屏的卡片。而桥层那条 getter 是**带缓存**的（seq 没变就返回同一个字符串），
+        /// 缓存判据里原先只有目录 seq、可见性、透明度…… **没有本机库这一份**。
+        /// 于是「在详情页删掉已下载的那张」之后，界面仍写着「套用」，点下去必然失败。
+        /// 加这一格是让「本机库变了」能被 getter 看见 —— 与 CatalogService.Seq 同一个用途。
+        /// </summary>
+        private static int s_rev;
+        public static int Revision { get { return Volatile.Read(ref s_rev); } }
+        private static void Touch() { Interlocked.Increment(ref s_rev); }
         private static int s_gen;
         private static CancellationTokenSource s_cts;
 
@@ -133,6 +147,7 @@ namespace BlueprintHub.Workshop
             }
             Sort(rows);
             lock (s_gate) s_rows = rows;
+            Touch();     // 列表换了：让依赖「本机库有没有这张」的界面（详情页那颗按钮）跟着重算
             if (wiped > 0) BlueprintHubMod.log.Info("读盘时滤掉本轮已删除的 " + wiped + " 张（旧快照回放）");
             if (rows.Count > 0) BlueprintHubMod.log.Info("已下载的蓝图：" + rows.Count + " 张");
         }
@@ -432,6 +447,7 @@ namespace BlueprintHub.Workshop
                 s_removed.Add(bpId);                 // 墓碑先记：之后任何一条 Load 都不许把它带回来
                 s_rows.RemoveAll(r => r == null || r.BpId == bpId);
             }
+            Touch();
             TryClean(LocalLibrary.ContentOf(bpId));
             // v0.12.0 需求 1 的根因：这里原来是 SaveAsync()（丢给线程池）+ 调用方紧接着
             // PrepareLibrary(true) → RefreshFromDisk() → 又一个线程池任务 Load()。

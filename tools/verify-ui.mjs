@@ -355,6 +355,14 @@ const CASES = [
     not: ["这台机器还没下载过蓝图", "工坊还没有蓝图"], budget: 4600,
   },
 
+  {
+    // v0.13.0 req 9: deleting the downloaded copy **from the detail page** must flip that button
+    // back to "Download". Before this fix the getter cache key did not include the local library,
+    // so the page kept showing "Apply" for a package that no longer existed on disk.
+    name: "Delete from detail flips Apply back to Download (v0.13.0 req 9)",
+    q: "?view=detail&demo=24&dl=demo-12-transit&did=demo-12-transit",
+    has: ["bph-btn-del"],
+  },
   // ---------------- 0.8.0 需求 11：下载 / 套用 / 撤销 ----------------
   { name: "点卡片进详情（需求 7）", q: "?demo=24&act=clickN:.bph-card=0;wait:600", has: ["bph-detail", "构成", "放进你的城市"], budget: 4200 },
   {

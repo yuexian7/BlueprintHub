@@ -146,6 +146,49 @@ is(del.json && del.json.ok === true, "④ 作者下架成功");
 const gone = await getJson("/bp-meta?bpId=" + encodeURIComponent(body.bpId));
 is(gone.status === 404, "④ 下架之后 meta 404（包真的收干净）");
 
+// ---------- ⑤ 客户端那半的**真实请求体**走真 HTTP ----------
+// ② 生成的是 t3 的 `--pkg-body`：由**模组自己的** `WorkshopWrite.BuildBody` 拼出来的那一份。
+// 所以上面 ③ 验的是「服务端收到它之后一切正常」，而这一段验「它还能走第二遍」——
+// 重复发布同一张（幂等）+ 客户端读回列表时字段形状对得上（C# `ListMine` 读的就是这些键）。
+{
+  const again = await postJson("/bp-publish", body);
+  is(again.status === 200 && again.json && again.json.ok === true,
+    "⑤ 同一份请求体重复投递仍成功（发布是幂等的，客户端重试不会造出两张）");
+  const list2 = await getJson("/bp-list?author=" + body.userId);
+  const it0 = (list2.json && list2.json.items && list2.json.items[0]) || null;
+  // 这 11 个键**逐一对齐 C# `ListMine` 的 decode 分支**（Workshop/WorkshopWrite.cs 里
+  // `foreach (JsonValue one in v.Arr("items").A())` 那一段）：少一个，客户端那边就是空字段。
+  // 注意**不包括** hotWeekly —— 客户端从 /bp-list 拿到的条目本来就不用热度（热度只用来看排序），
+  // 我第一版断言顺手写了它，属于「凭想象写断言」，已改正。
+  {
+    const need = ["id", "name", "author", "authorName", "categories", "areaClass",
+      "areaM2", "u", "downloads", "createdAt", "updatedAt", "desc"];
+    const missing = need.filter((k) => !(it0 && k in it0));
+    is(!!it0 && missing.length === 0,
+      "⑤ /bp-list 的每一项都带客户端 decode 要的 " + need.length + " 个键" +
+      (missing.length ? "（缺 " + missing.join(",") + "）" : ""));
+  }
+}
+
+// ---------- ⑥ 下载路径的**哈希复核**（客户端那半的判据） ----------
+// C# 侧下载后会自己复算 sha256 前 16 位与 meta 里写的对一遍（`BpcCodec.Sha16`）。
+// 这里在 Node 侧做同一件事：读回来的每个分节重新算哈希，必须与请求体里声明的一致 ——
+// 如果传输层把字节改了（编码、压缩、截断），这一步就会红，而"读回来长度对"是发现不了的。
+{
+  const crypto = await import("node:crypto");
+  let bad = [];
+  for (const b of body.blobs) {
+    const r = await getJson("/bp-blob?sha=" + b.sha16);
+    if (r.status !== 200 || !r.json || typeof r.json.b64 !== "string") { bad.push(b.sha16 + ":读不到"); continue; }
+    const raw = Buffer.from(r.json.b64, "base64");
+    const got = crypto.createHash("sha256").update(raw).digest("hex").slice(0, 16);
+    if (got !== b.sha16) bad.push(b.sha16 + "→" + got);
+  }
+  is(bad.length === 0,
+    "⑥ 下载回来的每个分节重算 sha256 前 16 位都对得上（" + body.blobs.length + " 个" +
+    (bad.length ? "；不一致：" + bad.join(", ") : "") + "）");
+}
+
 // ---------- 收尾 ----------
 stop();
 try { fs.rmSync(DATA, { recursive: true, force: true }); } catch { }

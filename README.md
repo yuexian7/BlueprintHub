@@ -70,7 +70,7 @@ node tools/dev-preview.mjs                       # 不起游戏、不写任何�
 ```bash
 npm --prefix UI ci && npm --prefix UI run build   # 前端：UI/dist/BlueprintHub.mjs + BlueprintHub.css（改 UI/src 后要重跑）
 dotnet build -c Release                           # 模组：0 警告 0 错误；后处理补三平台桩，并把 .mjs + .css + mod.json + images/ 一起部署
-dotnet run --project tests/t3 -c Release          # 离线 T3 回归：428 条断言（零游戏 DLL、零网络）
+dotnet run --project tests/t3 -c Release          # 离线 T3 回归（零游戏 DLL、零网络；条数每次不同，看尾行）
 ```
 
 **五道日常门禁**（改完最低门槛；其余闸门见《门禁表》）
@@ -209,7 +209,7 @@ node scripts/preflight-publish.mjs --expect-private --allow-released  # 8 项；
 
 | 闸门 | 命令 | 钉住什么 |
 |---|---|---|
-| 读侧算术与判据 | `dotnet run --project tests/t3 -c Release` | 426 条：解析 / 排序 / 分页 / 量化 / 桥层键名 / 地形晕渲 / BPC1 编解码 / 套用计划 / **评论排布（三级排序、回复升顶层、楼中楼封顶、清洗与计数）48 条** / **登录态真值表 16 格** / **实拍调度** / **选图白名单与封顶**；同一份 `Bpc/*.cs` 两边编，不写桩 |
+| 读侧算术与判据 | `dotnet run --project tests/t3 -c Release` | 解析 / 排序 / 分页 / 量化 / 桥层键名 / 地形晕渲 / BPC1 编解码（含**颜色变体号的格式三态**）/ 套用计划 / **评论排布（三级排序、回复升顶层、楼中楼封顶、清洗与计数）** / **登录态真值表** / **实拍调度** / **选图白名单与封顶**；同一份 `Bpc/*.cs` 两边编，不写桩。条数不写死在文档里（会漂） |
 | 端到端投递 | `dotnet run --project tests/t3 -c Release -- --draft <目录>` → `BLUEPRINTHUB_WORKSHOP=<仓库副本> BPH_STATE=<state 副本> node scripts/ingest-draft.mjs <该目录>`（只发署名：加 `--profile-only`） | 用**真的**编码链造一张草稿，再走 ingest + 工坊 builder：格式一改这条就会红。署名档脏了必须「跳过且不消费」（`--profile-only` 下退出码 1） |
 | **桥层 JSON 结构** | `node tools/check-bridge-json.mjs` | **5 项**：每个 `WriteXxx(JsonWriter)` 里 `BeginObj/BeginArr` 与 `End()` 必须配对、方法结束时栈为空、`Begin` 不许跨 `try` 边界。**不编译不运行，纯静态数括号** —— 补的是「桥层从来不在离线范围里」那个洞（2026-10-21 少一个 `End()` 让整条状态坏掉，界面表现为"无法连接工坊 + 登录按钮消失"） |
 | 文案 | `node tools/check-copy.mjs` | **12 种官方语言全部 254 条、缺口 0**（0.13.8 补齐）；多出来的键 = 打字错误（拦）、没有裸 slug、没有硬编码句子、占位符白名单、CAT_/DESC_/SORT_ 与 id 表对得上、三处版本号一致、每条 toast 有词条且不带占位符、`worker/README.md` 那 16 条服务端回包 slug 双向对账 |
@@ -230,7 +230,16 @@ node scripts/preflight-publish.mjs --expect-private --allow-released  # 8 项；
 
 ## 版本状态与本轮修订
 
-**0.13.15 已发到线上（Private，ModId 162361）**，本地 Mods 目录同一版本。
+**0.13.16 只做了本机构建 + 部署（线上仍是 0.13.15，Private，ModId 162361）**：按作者「这批需求做完再发」的定规，这一版没有上线、没有打 tag，本地 Mods 目录已是 0.13.16。
+
+**本轮（0.13.16）：适配游戏 1.7.0f1**（本机实测：`Cities2_Data/globalgamemanagers` 里是 `1.7.0f1`，Unity `2022.3.71f1`）。
+1.7 给 `Game.Tools.ObjectDefinition` 末尾加了一个 `byte m_ColorVariationNumber`，而
+`GenerateObjectsSystem.TryGetMeshColorVariation` 只在它 `!= 0` 时才给实体加 `Game.Rendering.MeshColorVariation`
+组件 —— 之前回放时这个字段恒为 0，于是**1.7 的颜色变体既存不进蓝图、也还原不了**（每栋楼都回到默认配色）。
+现在：采集侧从实体的 `MeshColorVariation.m_Number` 读（ECS 侧，`Workshop/DistrictCapture.cs`），
+写进物体记录的预留字节（偏移 26，记录长度仍是 32）；回放侧写回 `ObjectDefinition.m_ColorVariationNumber`。
+0 与「没有该组件」在游戏里是同一件事，所以旧蓝图（那个字节恒为 0）照旧能套、按默认变体还原；
+新蓝图被旧版模组读也不会报错，只是把它当默认变体。发布元数据相应改成 `<GameVersion Value="1.7.*" />`。
 
 线上序列（每条的根因、证据与断言都冻结在 `docs/history/版本史.md`）：
 0.13.0 主体 8 条 → 0.13.1 预览落点跟手 + 底部提示条 + 蓝图包端点 → 0.13.2 凹形区界渲染修复
@@ -239,7 +248,7 @@ node scripts/preflight-publish.mjs --expect-private --allow-released  # 8 项；
 → 0.13.9 两页同一个字段同词 → 0.13.10 资产清单两页同源（200 上限 + 同一句截断说明）
 → 0.13.11 预览台补上多选筛选（先前是假绿）→ 0.13.12 本机库版本号进缓存判据
 → 0.13.13 跟随游戏内语言切换 → 0.13.14 自己的草稿不再显示「匿名玩家」
-→ 0.13.15 下载失败终于会说话（状态有人写、没人读）。
+→ 0.13.15 下载失败终于会说话（状态有人写、没人读）→ **0.13.16（仅本机，未上线）适配游戏 1.7.0f1 的颜色变体**。
 
 **这一轮反复在修的是同一类缺陷**：某个状态有两处读者，只有一处在变的时候被通知。
 已抓到的七种形态 —— 两页各写一遍数字（0.13.9/10）、测试台与产品语义不同步（0.13.11）、
@@ -257,6 +266,7 @@ node scripts/preflight-publish.mjs --expect-private --allow-released  # 8 项；
 | 社区类型是**一组**（空集合 = 全部），多选筛选 = **并集** | 「全部 + 某个具体类」这种自相矛盾的状态在类型上就不该存在；左栏是筛选器不是交集 |
 | 「蓝图信息」的行序/单位/取整**只有一处**（`Bpc/BlueprintInfo.cs`），上传页与详情页共用 | 作者要求两页对上；两处各算一遍必然分叉 |
 | 数据包大小用 `BpcCodec.Measure`（定长记录算术），**不真的编码** | 它跑在「进上传页那一帧」；t3 钉住「算的 == 编的」 |
+| 颜色变体号复用物体记录里**一直写 0 的预留字节**（偏移 26），不加长记录、不加新表 | 加长记录会让旧版的 stride 与 `Measure` 算术同时失真；预留字节就是为这种事留的（`BpcCodec.EncodeObjects`）。旧版从不读这个偏移 ⇒ 两个方向都兼容 |
 | 地形边界 = **Sutherland–Hodgman 裁到区多边形**；水深采样**双线性**；水面**不透明** | 只画整格 ⇒ 8m 台阶（作者说的锯齿）；取最近格 ⇒ 河岸马赛克；半透明相邻格 ⇒ 网格 |
 | 读侧 Worker 兜底只在**三条镜像都失败之后**发生，且只认 `blob/<sha16>.bin` 与 `blueprints/<a>/<id>/meta.json` 两种路径 | 公共仓库仍是一等来源；不让 Worker 假装成镜像会把「数据在哪」这条边界糊掉 |
 | 蓝图包上限三处同值：客户端打包前 16 MB / Worker 解码后 16 MB / 单节 6 MB | 两边不一致的表现是「本地以为行、服务端 413」，玩家白等 |

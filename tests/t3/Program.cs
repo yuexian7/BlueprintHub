@@ -65,6 +65,7 @@ namespace BlueprintHub.Tests
             DisplayText();
             CodecRoundTrip();
             DecodeRoundTrip();
+            ColorVariationFormat();
             TerrainPreview();
             GateChecks.Run(Check);        // v0.10.0：登录态 / 面貌图调度 / 选图收口三条判据（见 GateChecks.cs 文件头）
             MetaAndCover();
@@ -397,6 +398,72 @@ namespace BlueprintHub.Tests
             try { BpcDecode.Read(null, nul); BpcDecode.Read(new List<BpcCodec.CapturedTable>(), null); }
             catch (Exception) { threw = true; }
             Check(!threw, "空输入（没下载完 / 空节）不抛：调用方拿到的是空表，自己判「这节没有」");
+        }
+
+        /// <summary>
+        /// v0.13.16（游戏 1.7）：颜色变体号的格式兼容三态。
+        ///
+        /// 这一版唯一的格式动作是：物体记录里 0.4.0 起一直写 0 的**留白低位**（偏移 26）改成变体号，
+        /// 记录长度仍是 32。所以三条断言各自对着一件真事：
+        ///  ① 新包：变体号原样进出（采集 → blob → 读回），且同记录的 asset/option 一位不动；
+        ///  ② 旧包：把那个字节清零 = 0.13.15 及以前编出来的形状 ⇒ 读回 0 = 没有变体，其余字段完全一致；
+        ///  ③ 旧版读新包：记录长度恒为 kObject(32) ⇒ 旧版按 stride 跳读不错位，它读的 23/24/25/28 与新包完全一样。
+        /// 这三条就是 BPC 兼容承诺的可执行定义，改格式的人必须在这里看到它们。
+        /// </summary>
+        private static void ColorVariationFormat()
+        {
+            CaptureModel a = MiniModel();
+            CaptureModel b = MiniModel();
+            b.Objects[0].ColorVariation = 5;
+
+            SectionResult[] sa = BpcCodec.Encode(a);
+            SectionResult[] sb = BpcCodec.Encode(b);
+
+            int code;
+            List<BpcCodec.CapturedTable> tb = BpcCodec.Decode(sb[2].Bytes, out code);
+            Check(code == 2 && tb[0].RecordSize == BpcCodec.kObject && tb[0].RecordSize == 32,
+                "颜色变体没有加长物体记录：仍是 32 字节（旧版 stride 与 Measure 的算术都不用动）");
+            Check(tb[0].U8(0, 26) == 5, "变体号写在留白低位（偏移 26）：编出来就是 5");
+            Check(tb[0].U16(0, 20) == 0 && tb[0].U32(0, 28) == 9u && tb[0].U8(0, 27) == 0,
+                "同一记录的 asset / option / 留白高位一位不动（改的是预留字节，不是字段偏移）");
+
+            // ② 两份 blob 只许差一个字节，且正好是那条记录的 26 偏移
+            int diffAt = -1, diffs = 0;
+            for (int i = 0; i < sa[2].Bytes.Length; i++)
+                if (sa[2].Bytes[i] != sb[2].Bytes[i]) { diffs++; diffAt = i; }
+            const int objPayload = 4 + 1 + 1 + 3 + 2 + 4;   // BPC1 + 节码 + nameLen + "obj" + recordSize + count
+            Check(diffs == 1 && diffAt == objPayload + 26,
+                "只差 1 个字节，正落在第 0 条记录的偏移 26（差在别处就说明动了别人的偏移：" + diffs + " 处 @ " + diffAt + "）");
+
+            // ① + ② 旧包形状：把那个字节清零再读，必须是「没有变体」，且其它字段与新包一模一样
+            byte[] oldBlob = (byte[])sb[2].Bytes.Clone();
+            oldBlob[objPayload + 26] = 0;
+            BpcDecode.Section oldRows = new BpcDecode.Section();
+            BpcDecode.Read(BpcCodec.Decode(oldBlob, out code), oldRows);
+            BpcDecode.Section newRows = new BpcDecode.Section();
+            BpcDecode.Read(BpcCodec.Decode(sb[2].Bytes, out code), newRows);
+            Check(oldRows.Objects.Count == 1 && oldRows.Objects[0].ColorVariation == 0,
+                "旧包（留白恒为 0）读回 ColorVariation = 0 = 没有变体：旧蓝图照旧能套");
+            Check(newRows.Objects[0].ColorVariation == 5 && newRows.Objects[0].Option == 9u
+                  && newRows.Objects[0].ColorIndex == 2 && newRows.Objects[0].ColorValue == 7
+                  && newRows.Objects[0].SubColor,
+                "新包读回变体 5，且三个配色 + 选项掩码如旧（新老字段互不挤占）");
+            Check(oldRows.Objects[0].Asset == newRows.Objects[0].Asset
+                  && oldRows.Objects[0].Kind == newRows.Objects[0].Kind,
+                "旧包与新包解出的资产/种类完全一致（偏移 20/22 没被挪动）");
+
+            // 两条记录才看得出 stride 有没有错位（单条记录时 26 偏移那条断言其实是「第一条碰巧对」）
+            CaptureModel m2 = MiniModel();
+            m2.Objects.Add(new CaptureObject { X = 70d, Z = 80d, GroundY = 10.5d, Asset = 1, Kind = "tree", ColorVariation = 3 });
+            SectionResult[] s2 = BpcCodec.Encode(m2);
+            List<BpcCodec.CapturedTable> t2 = BpcCodec.Decode(s2[2].Bytes, out code);
+            Check(t2[0].Count == 2 && t2[0].U8(0, 26) == 0 && t2[0].U8(1, 26) == 3,
+                "两条记录各带各的变体号（第 0 条 0、第 1 条 3）：stride 仍是 32，没串记录");
+            BpcDecode.Section rows2 = new BpcDecode.Section();
+            BpcDecode.Read(t2, rows2);
+            Check(rows2.Objects.Count == 2 && rows2.Objects[1].ColorVariation == 3 && rows2.Objects[0].Asset == 0
+                  && rows2.Objects[1].Kind == 3,
+                "读侧同样按 32 步进：第二个物体的变体 3 挂在第二个物体上（kind 3 = 树）");
         }
 
         /// <summary>

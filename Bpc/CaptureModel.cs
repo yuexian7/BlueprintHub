@@ -257,6 +257,22 @@ namespace BlueprintHub.Bpc
         public bool SubColor;
         public uint OptionMask;
 
+        /// <summary>
+        /// v0.13.16（游戏 1.7）：颜色变体号。0 = 没有变体。
+        ///
+        /// 出处：`Game.Tools.ObjectDefinition` 在 1.7.0f1 末尾新增了一个 `byte m_ColorVariationNumber`
+        /// （ilspycmd 实测），而 `GenerateObjectsSystem.TryGetMeshColorVariation` 的判据是
+        /// `if (objectDefinition.m_ColorVariationNumber != 0)` 才给实体加 `Game.Rendering.MeshColorVariation`
+        /// 组件 —— 所以 0 与「没有那个组件」在游戏里是**同一件事**（玩家手里的工具 `ObjectToolSystem.m_ColorVariationNumber`
+        /// 默认就是 0，`RenderingUtils.TryGetColorVariationColors` 也把 0 当「没有变体」）。
+        /// 这也正是旧蓝图（这个字节一直是 0）在新版里天然等价于「没有变体」的原因。
+        ///
+        /// 采集侧读的是实体上的 `MeshColorVariation.m_Number`（ECS 组件，只能在 Workshop/DistrictCapture.cs 读）；
+        /// 这里只留一个纯数字（Bpc/ 零游戏类型的硬规则 14）。
+        /// 取值范围由游戏夹住：`RenderingUtils.GetMaxColorVariationNumber` 返回 `min(..., 255)`，所以 u8 够。
+        /// </summary>
+        public byte ColorVariation;
+
         // ---- 下面三个字段**只给渲染用**（Bpc/VizSvg.cs 画「3D 面貌图」时读），一个都不进 BPC1 编码格式：
         //      BpcCodec / BpcDecode 不认识它们，所以蓝图分节哈希、跨玩家一致性、套用结果都不受影响。
         //      谁负责填：Workshop/DistrictCapture.cs 在 ECS 侧从 prefab 实体的几何数据读（ObjectGeometryData

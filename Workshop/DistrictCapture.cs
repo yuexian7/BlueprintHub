@@ -25,6 +25,7 @@ using NetElevation = Game.Net.Elevation;
 using ObjTransform = Game.Objects.Transform;
 using ObjElevation = Game.Objects.Elevation;
 using ObjColor = Game.Objects.Color;
+using MeshColorVariation = Game.Rendering.MeshColorVariation;   // v0.13.16（游戏 1.7）：颜色变体组件
 using NetSearchSystem = Game.Net.SearchSystem;
 using ObjectsSearchSystem = Game.Objects.SearchSystem;
 using ZonesSearchSystem = Game.Zones.SearchSystem;
@@ -451,6 +452,19 @@ namespace BlueprintHub.Workshop
                             }
                         }
                         catch (Exception) { }
+
+                        // v0.13.16（游戏 1.7）：颜色变体。1.7 的 ObjectDefinition 末尾多了 `byte m_ColorVariationNumber`，
+                        // 而 GenerateObjectsSystem.TryGetMeshColorVariation 只在它 `!= 0` 时才给实体加
+                        // Game.Rendering.MeshColorVariation 组件 —— 不采集它，回放出来的每栋楼都是默认变体。
+                        // 组件是 ECS 类型（`struct MeshColorVariation { byte m_Number; }`，1.7.0f1 ilspycmd 实测），
+                        // 所以只能在这一侧读；Bpc/ 里只留一个纯数字。
+                        // 0 与「没有这个组件」在游戏里是同一件事（工具默认值就是 0），所以读不到就留 0，不另设哨兵值。
+                        try
+                        {
+                            if (em.HasComponent<MeshColorVariation>(e))
+                                o.ColorVariation = em.GetComponentData<MeshColorVariation>(e).m_Number;
+                        }
+                        catch (Exception) { /* 读不到就留 0 = 没有变体，绝不让一个物体因为读变体失败而漏采 */ }
 
                         if (em.HasComponent<PrefabRef>(e))
                         {

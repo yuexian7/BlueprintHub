@@ -617,6 +617,12 @@ namespace BlueprintHub.Systems.Apply
             def.m_Probability = 100;
             def.m_PrefabSubIndex = -1;
 
+            // v0.13.16（游戏 1.7）：颜色变体。1.7 给 ObjectDefinition 末尾加了 `byte m_ColorVariationNumber`，
+            // GenerateObjectsSystem.TryGetMeshColorVariation 只在它 != 0 时才给实体加 Game.Rendering.MeshColorVariation
+            // 组件；写 0 = 不加组件（与旧蓝图、与「玩家没选过变体」是同一件事），所以这里不需要任何 if。
+            // 显式赋值而不是依赖 default：这个字段是这一版唯一的 1.7 新增写入点，写出来才有人看得见它被管着。
+            def.m_ColorVariationNumber = o.ColorVariation;
+
             CreationDefinition cd = default(CreationDefinition);
             cd.m_Prefab = prefab;
             cd.m_RandomSeed = NextSeed();

@@ -40,7 +40,7 @@ namespace BlueprintHub.Bpc
         public const int kNode = 28;          // x:i32 z:i32 y:i16 elev:i16 q:4*i16 flags:u32 pad:u32
         public const int kEdge = 20;          // start:u32 end:u32 asset:u16 pad:u16 lenCm:i32 flags:u32
         public const int kCurve = 84;         // edge:u32 + 8 × (x:i32 y:i16 z:i32) —— 控制点按 x,y,z 顺序
-        public const int kObject = 32;        // x:i32 z:i32 y:i16 elev:i16 q:4*i16 asset:u16 kind:u8 ci:u8 cv:u8 sub:u8 pad:u16 option:u32
+        public const int kObject = 32;        // x:i32 z:i32 y:i16 elev:i16 q:4*i16 asset:u16 kind:u8 ci:u8 cv:u8 sub:u8 cvn:u8 pad:u8 option:u32
         public const int kUpgrade = 12;       // obj:u32 asset:u16 pad:u16 option:u32
         public const int kBlock = 20;         // x:i32 z:i32 y:i16 pad:u16 dirX:i16 dirY:i16 sx:u16 sz:u16
         public const int kCell = 16;          // blk:u32 cx:u8 cz:u8 state:u16 h:i16 asset:u16 zoneIdx:u16 pad:u16
@@ -288,7 +288,15 @@ namespace BlueprintHub.Bpc
                     w.Write(o.ColorIndex);
                     w.Write(o.ColorValue);
                     w.Write((byte)(o.SubColor ? 1 : 0));
-                    w.Write((ushort)0);
+                    // v0.13.16（游戏 1.7）：这一对字节原来是纯留白 `pad:u16`（0.4.0 起一直写 0），
+                    // 现在把低位用成颜色变体号、高位仍然写 0。选这里而不是「加字段 / 加新表」的理由：
+                    //  · 记录长度 kObject 仍是 32 ⇒ 旧版的 stride、Measure 的算术、分节哈希口径全都不用动；
+                    //  · 旧版读取端从来不读这两个字节（它只读 23/24/25 与 28 的 option）⇒
+                    //    新包被旧版读：字节位不动，只是看不到变体，优雅降级；
+                    //  · 旧包（≤0.13.15）这里恒为 0 ⇒ 读回来就是「没有变体」，
+                    //    而游戏自己的判据正是 `m_ColorVariationNumber != 0`，语义完全对齐（见 CaptureModel.ColorVariation）。
+                    w.Write(o.ColorVariation);
+                    w.Write((byte)0);
                     w.Write(o.OptionMask);
                 }
                 EndTable(w);

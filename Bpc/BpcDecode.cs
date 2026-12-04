@@ -137,6 +137,9 @@ namespace BlueprintHub.Bpc
                     ColorIndex = tb.U8(i, 23),
                     ColorValue = tb.U8(i, 24),
                     SubColor = tb.U8(i, 25) != 0,
+                    // v0.13.16：26 是物体记录里原来的留白低位，现在放颜色变体号（见 BpcCodec.EncodeObjects）。
+                    // 旧包这里恒为 0 ⇒ 读回 0 = 没有变体；旧版读新包时根本不读这个偏移，所以两个方向都安全。
+                    ColorVariation = tb.U8(i, 26),
                     Option = tb.U32(i, 28),
                 };
                 into.Objects.Add(o);
@@ -264,6 +267,8 @@ namespace BlueprintHub.Bpc
             public int Kind;                 // BpcCodec.KindCode：0 未知 1 建筑 2 道具 3 树
             public byte ColorIndex, ColorValue;
             public bool SubColor;
+            /// <summary>v0.13.16（游戏 1.7）：颜色变体号；0 = 没有变体（旧蓝图恒为 0）。</summary>
+            public byte ColorVariation;
             public uint Option;
         }
 

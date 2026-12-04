@@ -212,7 +212,7 @@ try {
       areaClass: it.areaClass,
       createdAt: created,
       updatedAt: updated,
-      gameBuild: "1.6.2f1",
+      gameBuild: "1.7.0f1",
       generatorVersion: "dev-seed",
       districtName: it.name + "区",
       bounds: {

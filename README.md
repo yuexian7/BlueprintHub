@@ -165,7 +165,7 @@ node scripts/preflight-publish.mjs --expect-private --allow-released  # 8 项；
 > **作者 2026-10-21 定规：不要每个小版本都发布 —— 需求全部完成再发一次。**
 > 0.13.0~0.13.15 是「每修一条就发一版」，节奏过快（15 个版本号里大部分只改一句话）。
 > 之后的规矩：**本地构建 + 门禁全绿 + 部署到本机 Mods 目录**就算一次可验收的进展；
-> 抬版本号与上线攒到「这一批需求做完」时一次做。线上当前停在 **0.13.15**（Private）。
+> 抬版本号与上线攒到「这一批需求做完」时一次做。线上当前是 **0.13.16**（Private，2026-12-07 推送）。
 - **红线：`Properties/PublishConfiguration.xml` 的 `<ModId Value="162361">` 绝不能丢** —— 丢了发布器会当首发重新 `Publish`，线上造出重复条目。之后一律走 `node scripts/publish.mjs --new-version`（publish.mjs 有硬闸：ModId 非空时拒绝再 Publish）。
 - **流程一句话**：发布前先 `node scripts/pull-live.mjs` 把线上数据拉下来核对、同步到本地（**不直接动线上数据**），有出入以线上为准写回 xml —— 发布文案的真值就是它的 `ChangeLog` —— 然后再推新版。
 - 访问控制照旧：Private，匿名打 `api.paradox-interactive.com/mods?modId=162361` 回 **403 "User does not have access to this mod"**（= 条目在、且是 Private），测试者由作者加白。**注意这条 403 带 SessionToken 也一样**（2026-10-20 实测：`mods?modId=` 与两个 `mods/search` 三个接口都不吃 `{"session":…,"type":"Session"}` 这套认证，只有 `mods/versions?modId=` 是匿名 200）⇒ **线上描述类字段有没有被网页端手改过，脚本判不了**，只能作者自己开模组页对一眼；而发布是无条件覆盖元数据的。
@@ -230,7 +230,7 @@ node scripts/preflight-publish.mjs --expect-private --allow-released  # 8 项；
 
 ## 版本状态与本轮修订
 
-**0.13.16 只做了本机构建 + 部署（线上仍是 0.13.15，Private，ModId 162361）**：按作者「这批需求做完再发」的定规，这一版没有上线、没有打 tag，本地 Mods 目录已是 0.13.16。
+**0.13.16 已于 2026-12-07 推送线上（Private，ModId 162361）**：按作者「这批需求做完再发」的定规很久没有发版，这一轮他一并说了「直接上传」，于是本地门禁全绿后直接 PublishNewVersion。回读凭据：mods/versions 出现 0.13.16(2026-12-07)，AccessLevel 未动仍是 Private；同一轮把 GitHub 也推了（git push origin main + git push origin v0.13.16）。本地 Mods 目录与本版一致。
 
 **本轮（0.13.16）：适配游戏 1.7.0f1**（本机实测：`Cities2_Data/globalgamemanagers` 里是 `1.7.0f1`，Unity `2022.3.71f1`）。
 1.7 给 `Game.Tools.ObjectDefinition` 末尾加了一个 `byte m_ColorVariationNumber`，而
@@ -248,7 +248,7 @@ node scripts/preflight-publish.mjs --expect-private --allow-released  # 8 项；
 → 0.13.9 两页同一个字段同词 → 0.13.10 资产清单两页同源（200 上限 + 同一句截断说明）
 → 0.13.11 预览台补上多选筛选（先前是假绿）→ 0.13.12 本机库版本号进缓存判据
 → 0.13.13 跟随游戏内语言切换 → 0.13.14 自己的草稿不再显示「匿名玩家」
-→ 0.13.15 下载失败终于会说话（状态有人写、没人读）→ **0.13.16（仅本机，未上线）适配游戏 1.7.0f1 的颜色变体**。
+→ 0.13.15 下载失败终于会说话（状态有人写、没人读）→ **0.13.16（2026-12-07 上线，Private）适配游戏 1.7.0f1 的颜色变体**。
 
 **这一轮反复在修的是同一类缺陷**：某个状态有两处读者，只有一处在变的时候被通知。
 已抓到的七种形态 —— 两页各写一遍数字（0.13.9/10）、测试台与产品语义不同步（0.13.11）、
